@@ -76,6 +76,7 @@ namespace LettList
             };
             pulse.Tick += (_, __) => Tick();
             pulse.Start();
+            StartBridge();
             feedbackTimer.Tick += (_, __) =>
             {
                 feedbackTimer.Stop();
@@ -194,6 +195,8 @@ namespace LettList
             var hasDemo = library.Titles.Any(t => t.Demo);
             var more = Button("Список и примеры", () => { }, "more", null, iconOnly: true);
             more.Click += (_, __) => Menu(more,
+                ("Мост LettList", BridgeDialog),
+                ("Синхронизировать сейчас", () => SyncBridge(true)),
                 ("Открыть папку данных", OpenData),
                 (hasDemo ? "Убрать демонстрационные тайтлы" : "Загрузить демонстрационные тайтлы", ToggleDemo));
             var add = Button("Добавить", () => AddTitle(), "plus", "Accent", "DarkInk", compact);
@@ -536,7 +539,9 @@ namespace LettList
         private bool Save()
         {
             dirty = true;
-            return SavePending();
+            var saved = SavePending();
+            if (saved) ScheduleBridge();
+            return saved;
         }
 
         internal bool SavePending()

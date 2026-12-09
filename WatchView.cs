@@ -33,7 +33,7 @@ namespace LettList
         {
             library.History.Add(new WatchEvent
             {
-                TitleId = title.Id, TitleName = title.Name, Action = action, EpisodeKey = episode?.Key,
+                Id = Guid.NewGuid().ToString("N"), TitleId = title.Id, TitleName = title.Name, Action = action, EpisodeKey = episode?.Key,
                 Description = episode?.Short, Minutes = action == "watched" ? episode?.Minutes ?? 0 : 0,
                 At = DateTime.UtcNow.Ticks, Demo = title.Demo
             });

@@ -13,6 +13,7 @@ namespace LettList
         public List<WatchEvent> History { get; set; } = new List<WatchEvent>();
         public List<DeskTask> Tasks { get; set; } = new List<DeskTask>();
         public FocusTimer Focus { get; set; } = new FocusTimer();
+        public BridgeSettings Bridge { get; set; } = new BridgeSettings();
     }
 
     internal sealed class Title
@@ -89,6 +90,7 @@ namespace LettList
 
     internal sealed class WatchEvent
     {
+        public string Id { get; set; }
         public string TitleId { get; set; }
         public string TitleName { get; set; }
         public string Action { get; set; }
