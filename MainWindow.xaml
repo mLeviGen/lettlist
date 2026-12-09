@@ -9,6 +9,10 @@
                             UseAeroCaptionButtons="True" CornerRadius="{StaticResource WindowCorners}"/>
     </shell:WindowChrome.WindowChrome>
     <Grid x:Name="Outer" Background="{DynamicResource Ground}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
         <DockPanel Panel.ZIndex="1" Height="47" VerticalAlignment="Top" Margin="10,0" LastChildFill="True">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
@@ -72,10 +76,21 @@
                 </Border>
             </Grid>
         </Grid>
-        <Grid x:Name="WindowMenuLayer" Panel.ZIndex="2" Visibility="Collapsed" ClipToBounds="True"
+        <ContentPresenter x:Name="ContinueDock" Grid.Row="1" HorizontalAlignment="Center" Margin="12,4,12,10">
+            <ContentPresenter.Style>
+                <Style TargetType="ContentPresenter">
+                    <Style.Triggers>
+                        <Trigger Property="Content" Value="{x:Null}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </ContentPresenter.Style>
+        </ContentPresenter>
+        <Grid x:Name="WindowMenuLayer" Grid.RowSpan="2" Panel.ZIndex="2" Visibility="Collapsed" ClipToBounds="True"
               Background="Transparent" PreviewMouseDown="WindowMenuLayerMouseDown"
               shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-        <Border x:Name="WindowOutline" Panel.ZIndex="3" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+        <Border x:Name="WindowOutline" Grid.RowSpan="2" Panel.ZIndex="3" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
                 CornerRadius="{StaticResource WindowCorners}" IsHitTestVisible="False" SnapsToDevicePixels="True">
             <Border.Style>
                 <Style TargetType="Border">

@@ -194,6 +194,7 @@ namespace LettList
             selectedQueueRow = null;
             selectedQueueTitleId = null;
             collectionGrid = null;
+            ContinueDock.Content = null;
             Page.Children.Clear();
             if (PageHeader.ColumnDefinitions.Count == 0)
             {

@@ -25,7 +25,7 @@ namespace LettList
 
         private async Task RenderQueueAsync(CancellationToken token)
         {
-            var watching = library.Titles.Count(t => t.IsWatchTitle && t.Status == "watching");
+            var watching = library.Titles.Count(IsActiveTitle);
             var planned = library.Titles.Count(t => t.IsWatchTitle && t.Status == "planned");
             var hasDemo = library.Titles.Any(t => t.Demo);
             var more = Button("Список и примеры", () => { }, "more", null, iconOnly: true);
@@ -39,8 +39,7 @@ namespace LettList
                 Button("Импорт закладок", ImportBookmarks, "import", background: null, iconOnly: compact),
                 Button("Добавить тайтл", () => AddTitle(), "plus", "Accent", "DarkInk", compact), more);
 
-            if (category == "Тайтлы" && ContinueCard() is FrameworkElement next)
-                Page.Children.Add(next);
+            if (category == "Тайтлы") ContinueDock.Content = ContinueCard();
 
             var section = new StackPanel { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
             var title = category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки";
@@ -277,16 +276,16 @@ namespace LettList
 
         private static int StatusOrder(string status) => status == "watching" ? 0 : status == "planned" ? 1 : 2;
 
-        private Title UpNext() => library.Titles.Where(t => t.IsWatchTitle && t.Status == "watching")
-            .OrderByDescending(t => t.LastOpened).FirstOrDefault();
+        private static bool IsActiveTitle(Title title) => title.IsWatchTitle && title.Status == "watching";
 
         private FrameworkElement ContinueCard()
         {
-            var (title, resume) = LastAnime();
+            var active = library.Titles.Where(IsActiveTitle).ToList();
+            if (active.Count == 0) return null;
+            var (title, resume) = LastActiveAnime(active);
             if (title == null)
             {
-                title = UpNext();
-                if (title == null) return null;
+                title = active.OrderByDescending(t => t.LastOpened).First();
                 resume = title.Next;
             }
 
@@ -303,26 +302,26 @@ namespace LettList
             var label = Split(cover, labels, GridLength.Auto, new GridLength(1, GridUnitType.Star));
             var marker = new ContentControl
             {
-                Content = Ui.Icon("down", 14, "Dim"),
+                Content = Ui.Icon("up", 14, "Dim"),
                 VerticalContentAlignment = VerticalAlignment.Center
             };
             details = Button("Сведения о тайтле", () =>
             {
                 if (summary == null)
                 {
-                    var info = new StackPanel { Margin = new Thickness(47, 6, 8, 4) };
+                    var info = new StackPanel { Margin = new Thickness(47, 4, 8, 6) };
                     info.Children.Add(Text(TitleMetadata(title), 12, "Dim", wrap: true));
                     info.Children.Add(Text(StatusName(title) + " · " + title.Progress, 12, "Dim", wrap: true));
                     if (!string.IsNullOrWhiteSpace(resume?.Name))
                         info.Children.Add(Text(resume.Name, 12, "Ink", wrap: true));
                     summary = info;
-                    card.Children.Add(summary);
+                    card.Children.Insert(0, summary);
                 }
                 expanded = !expanded;
                 summary.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-                marker.Content = Ui.Icon(expanded ? "up" : "down", 14, "Dim");
+                marker.Content = Ui.Icon(expanded ? "down" : "up", 14, "Dim");
                 AutomationProperties.SetItemStatus(details, expanded ? "Раскрыто" : "Свёрнуто");
-                if (expanded) Motion.Reveal(summary, -4, 150, .5);
+                if (expanded) Motion.Reveal(summary, 4, 150, .5);
             }, background: null);
             details.Content = Split(label, marker);
             details.Height = 46;
@@ -336,9 +335,7 @@ namespace LettList
             card.Children.Add(Split(details, play));
             var border = Card(card, padding: new Thickness(6), outlined: true);
             border.MaxWidth = 560;
-            border.HorizontalAlignment = HorizontalAlignment.Left;
             border.MinWidth = compact ? 320 : 420;
-            border.Margin = new Thickness(0, 0, 0, 10);
             return border;
         }
 
@@ -470,9 +467,9 @@ namespace LettList
             return Split(cover, labels, GridLength.Auto, new GridLength(1, GridUnitType.Star));
         }
 
-        private (Title Item, Episode Resume) LastAnime()
+        private (Title Item, Episode Resume) LastActiveAnime(List<Title> active)
         {
-            var watched = library.Titles.Where(t => t.Watched?.Count > 0 && CoverCatalog.IsAnime(t) && t.Seen != 0).ToList();
+            var watched = active.Where(t => t.Watched?.Count > 0 && CoverCatalog.IsAnime(t) && t.Seen != 0).ToList();
             if (watched.Any(t => !t.Demo)) watched.RemoveAll(t => t.Demo);
             if (watched.Count == 0) return (null, null);
             var titles = watched.ToDictionary(t => t.Id);
