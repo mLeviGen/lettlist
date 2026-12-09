@@ -188,6 +188,11 @@ namespace LettList
                     token.ThrowIfCancellationRequested();
                     if (entry.Demo != demo) continue;
                     if (entry.Action == "opened") starts++;
+                    if (entry.Action == "time")
+                    {
+                        minutes += entry.Minutes;
+                        continue;
+                    }
                     if (entry.Action != "watched") continue;
                     watched++;
                     minutes += entry.Minutes;
@@ -243,7 +248,9 @@ namespace LettList
             FrameworkElement RecentRow(int index)
             {
                 var entry = stats.Recent[index];
-                var action = entry.Action == "watched" ? "Просмотрено" : entry.Action == "link" ? "Открыта ссылка" : "Открыта карточка";
+                var action = entry.Action == "watched" ? "Просмотрено"
+                    : entry.Action == "time" ? $"Просмотр · {entry.Minutes} мин"
+                    : entry.Action == "link" ? "Открыта ссылка" : "Открыта карточка";
                 var name = new StackPanel();
                 name.Children.Add(Text(entry.TitleName, 15, bold: true));
                 name.Children.Add(Text(action + (entry.Description == null ? "" : " · " + entry.Description), 12, "Dim"));

@@ -781,6 +781,17 @@ namespace LettList
 
             trackedSeconds.TryGetValue(title.Id, out var acc);
             acc += delta;
+
+            int addedMin = 0;
+            bool changed = statusChanged;
+            if (acc >= 60)
+            {
+                int wholeMin = (int)(acc / 60.0);
+                acc -= wholeMin * 60.0;
+                addedMin = wholeMin;
+                RecordWatchedTime(title, ep, wholeMin);
+                changed = true;
+            }
             trackedSeconds[title.Id] = acc;
 
             bool validDuration = !double.IsNaN(ev.duration) && !double.IsInfinity(ev.duration) && ev.duration > 0;
@@ -788,12 +799,12 @@ namespace LettList
             bool reachedThreshold = ev.ended || (validDuration && validTime && ev.duration >= 120 && ev.currentTime / ev.duration >= 0.85);
             string markKey = $"{title.Id}:{ep?.Key ?? ev.pageUrl ?? ""}";
             bool marked = false;
-            int addedMin = 0;
 
             if (reachedThreshold && ep != null && !title.Watched.Contains(ep.Key) && autoMarkedKeys.Add(markKey))
             {
+                bool alreadyLoggedTime = HasRecentTimeEntry(title.Id, ep.Key);
                 double fallbackMin = ep.Minutes > 0 ? ep.Minutes : (validDuration ? ev.duration / 60.0 : 0);
-                int mins = Math.Max(1, (int)Math.Round(acc >= 60 ? acc / 60.0 : fallbackMin));
+                int mins = alreadyLoggedTime ? 0 : Math.Max(1, (int)Math.Round(acc >= 30 ? acc / 60.0 : fallbackMin));
                 trackedSeconds[title.Id] = 0;
                 title.SetWatched(ep, true);
                 library.History.Add(new WatchEvent
@@ -808,7 +819,7 @@ namespace LettList
                     At = DateTime.UtcNow.Ticks,
                     Demo = title.Demo
                 });
-                addedMin = mins;
+                addedMin += mins;
                 marked = true;
                 Save();
                 Message($"Автоотметка: {title.Name} · {ep.Short}");
@@ -816,8 +827,9 @@ namespace LettList
             }
             else if (reachedThreshold && title.Episodes.Count == 0 && title.IsWatchTitle && autoMarkedKeys.Add(markKey))
             {
+                bool alreadyLoggedTime = HasRecentTimeEntry(title.Id, null);
                 double fallbackMin = validDuration ? ev.duration / 60.0 : 0;
-                int mins = Math.Max(1, (int)Math.Round(acc >= 60 ? acc / 60.0 : fallbackMin));
+                int mins = alreadyLoggedTime ? 0 : Math.Max(1, (int)Math.Round(acc >= 30 ? acc / 60.0 : fallbackMin));
                 trackedSeconds[title.Id] = 0;
                 library.History.Add(new WatchEvent
                 {
@@ -831,40 +843,54 @@ namespace LettList
                     At = DateTime.UtcNow.Ticks,
                     Demo = title.Demo
                 });
-                addedMin = mins;
+                addedMin += mins;
                 marked = true;
                 Save();
                 Message($"Засчитан просмотр: {title.Name}");
                 RefreshAfterTracker(title);
             }
-            else if (ep == null && title.IsWatchTitle && acc >= 15 * 60)
-            {
-                int mins = (int)(acc / 60.0);
-                trackedSeconds[title.Id] = acc - mins * 60.0;
-                library.History.Add(new WatchEvent
-                {
-                    Id = Guid.NewGuid().ToString("N"),
-                    TitleId = title.Id,
-                    TitleName = title.Name,
-                    Action = "watched",
-                    EpisodeKey = null,
-                    Description = null,
-                    Minutes = mins,
-                    At = DateTime.UtcNow.Ticks,
-                    Demo = title.Demo
-                });
-                addedMin = mins;
-                Save();
-                RefreshAfterTracker(title);
-            }
-            else if (statusChanged)
+            else if (changed)
             {
                 Save();
-                RefreshAfterTracker(title);
+                if (addedMin > 0 && page == "stats") Render(false);
+                else if (statusChanged) RefreshAfterTracker(title);
             }
 
             lastTrackedSummary = ep != null ? $"{title.Name} · {ep.Short}" : title.Name;
             return new { ok = true, matched = title.Name, episode = ep?.Short, minutesAdded = addedMin, autoWatched = marked };
+        }
+
+        private void RecordWatchedTime(Title title, Episode ep, int minutes)
+        {
+            long now = DateTime.UtcNow.Ticks;
+            long cutoff = now - TimeSpan.FromMinutes(30).Ticks;
+            var recent = library.History.LastOrDefault(h =>
+                h.Action == "time" && h.TitleId == title.Id && h.EpisodeKey == ep?.Key && h.At >= cutoff);
+            if (recent != null)
+            {
+                recent.Minutes += minutes;
+                recent.At = now;
+                return;
+            }
+            library.History.Add(new WatchEvent
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                TitleId = title.Id,
+                TitleName = title.Name,
+                Action = "time",
+                EpisodeKey = ep?.Key,
+                Description = ep?.Short,
+                Minutes = minutes,
+                At = now,
+                Demo = title.Demo
+            });
+        }
+
+        private bool HasRecentTimeEntry(string titleId, string episodeKey)
+        {
+            long cutoff = DateTime.UtcNow.Ticks - TimeSpan.FromMinutes(45).Ticks;
+            return library.History.Any(h =>
+                h.Action == "time" && h.TitleId == titleId && h.EpisodeKey == episodeKey && h.At >= cutoff);
         }
 
         private void RefreshAfterTracker(Title title)

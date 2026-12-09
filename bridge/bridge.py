@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""LettList HTTP sync bridge (Python 3 standard library, zero dependencies).
+
+Protocol-compatible with bridge/bin/bridge.dart:
+  GET /v1/ping
+  GET /v1/library  (Bearer auth, ETag, If-None-Match -> 304)
+  PUT /v1/library  (Bearer auth, If-Match -> 204 / 409 / 428)
+"""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+MAX_BODY = 16 * 1024 * 1024
+MAX_RECORDS = 100_000
+KEY_PATTERN = re.compile(r"^[!-~]{24,}$")
+
+
+def make_secret(nbytes: int = 32) -> str:
+    return secrets.token_urlsafe(nbytes).rstrip("=")
+
+
+def validate_records(value: object) -> dict[str, str]:
+    if not isinstance(value, dict) or len(value) > MAX_RECORDS:
+        raise ValueError("invalid records")
+    out: dict[str, str] = {}
+    for k, v in value.items():
+        if not isinstance(k, str) or not k or len(k) > 512 or not isinstance(v, str):
+            raise ValueError("invalid record entry")
+        out[k] = v
+    return out
+
+
+class LibraryBridge:
+    def __init__(self, folder: Path, key: str) -> None:
+        self.folder = folder
+        self.key = key
+        self._data_path = folder / "library.json"
+        self._lock = threading.Lock()
+        self._records: dict[str, str] = {}
+        self._etag: str = f'"{make_secret(12)}"'
+
+    def load(self) -> None:
+        if not self._data_path.exists():
+            return
+        raw = json.loads(self._data_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("invalid library.json")
+        self._records = validate_records(raw.get("records"))
+        etag = raw.get("etag")
+        if isinstance(etag, str) and etag:
+            self._etag = etag
+
+    def check_auth(self, header: str | None) -> bool:
+        if not header or not header.startswith("Bearer "):
+            return False
+        return hmac.compare_digest(header[7:].encode("utf-8"), self.key.encode("utf-8"))
+
+    def get_snapshot(self, if_none_match: str | None) -> tuple[int, str, dict | None]:
+        with self._lock:
+            etag = self._etag
+            if if_none_match == etag:
+                return 304, etag, None
+            return 200, etag, {"records": dict(self._records)}
+
+    def put_snapshot(self, expected_etag: str, records: dict[str, str]) -> int:
+        with self._lock:
+            if expected_etag != self._etag:
+                return 409
+            revision = f'"{make_secret(12)}"'
+            payload = json.dumps({"etag": revision, "records": records}, ensure_ascii=False)
+            tmp = self.folder / "library.json.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._data_path)
+            self._records = records
+            self._etag = revision
+            return 204
+
+
+def make_handler(bridge: LibraryBridge):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt: str, *args) -> None:
+            sys.stdout.write(f"[bridge] {self.address_string()} - {fmt % args}\n")
+            sys.stdout.flush()
+
+        def _reply(
+            self,
+            code: int,
+            body: dict | None = None,
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
+            raw = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else b""
+            self.send_response(code)
+            self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            if body is not None:
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            if raw:
+                self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            path = urlsplit(self.path).path
+            if path == "/v1/ping":
+                self._reply(200, {"service": "lettlist", "version": 1})
+                return
+            if path != "/v1/library":
+                self._reply(404)
+                return
+            if not bridge.check_auth(self.headers.get("Authorization")):
+                self._reply(401)
+                return
+            code, etag, payload = bridge.get_snapshot(self.headers.get("If-None-Match"))
+            self._reply(code, payload, {"ETag": etag})
+
+        def do_PUT(self) -> None:
+            path = urlsplit(self.path).path
+            if path != "/v1/library":
+                self._reply(404)
+                return
+            if not bridge.check_auth(self.headers.get("Authorization")):
+                self._reply(401)
+                return
+            expected = self.headers.get("If-Match")
+            if expected is None:
+                self._reply(428)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._reply(400)
+                return
+            if length < 0 or length > MAX_BODY:
+                self._reply(413)
+                return
+            try:
+                raw = self.rfile.read(length)
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    self._reply(400)
+                    return
+                records = validate_records(data.get("records"))
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                self._reply(400)
+                return
+            try:
+                status = bridge.put_snapshot(expected, records)
+            except OSError as exc:
+                sys.stderr.write(f"[bridge] failed to persist data: {exc}\n")
+                sys.stderr.flush()
+                self._reply(503)
+                return
+            self._reply(status)
+
+        def _method_not_allowed(self) -> None:
+            path = urlsplit(self.path).path
+            if path != "/v1/library":
+                self._reply(404)
+                return
+            self._reply(405, extra_headers={"Allow": "GET, PUT"})
+
+        do_POST = _method_not_allowed
+        do_DELETE = _method_not_allowed
+        do_PATCH = _method_not_allowed
+
+    return Handler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="LettList HTTP sync bridge")
+    parser.add_argument("--host", default=os.environ.get("LETTLIST_BRIDGE_HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("LETTLIST_BRIDGE_PORT", "4535")))
+    parser.add_argument("--data-dir", default=os.environ.get("LETTLIST_BRIDGE_DATA"))
+    args = parser.parse_args()
+
+    if args.data_dir:
+        folder = Path(args.data_dir)
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+        folder = Path(xdg) / "LettListBridge"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    key_file = folder / "bridge-key.txt"
+    env_key = os.environ.get("LETTLIST_BRIDGE_KEY")
+    key = env_key.strip() if env_key else None
+    display_key = key is None
+    if key is None and key_file.exists():
+        key = key_file.read_text(encoding="utf-8").strip()
+    if not key:
+        key = make_secret()
+        key_file.write_text(key + "\n", encoding="utf-8")
+    if not KEY_PATTERN.match(key):
+        sys.stderr.write("Bridge key must be at least 24 printable ASCII characters without spaces.\n")
+        return 1
+
+    bridge = LibraryBridge(folder, key)
+    bridge.load()
+
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(bridge))
+    print(f"LettList Bridge (Python) listening on http://{args.host}:{args.port}", flush=True)
+    print(f"Data directory: {folder}", flush=True)
+    if display_key:
+        print(f"Key: {key}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
