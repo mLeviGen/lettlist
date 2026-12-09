@@ -56,6 +56,13 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Feedback" Property="Opacity" Value=".10"/>
                         </Trigger>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsKeyboardFocused" Value="True"/>
+                                <Condition Property="BorderThickness" Value="0"/>
+                            </MultiTrigger.Conditions>
+                            <Setter TargetName="Feedback" Property="Opacity" Value=".10"/>
+                        </MultiTrigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Feedback" Property="Opacity" Value=".19"/>
                         </Trigger>

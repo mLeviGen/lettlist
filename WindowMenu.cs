@@ -147,6 +147,7 @@ namespace LettList
                     run();
                 }, background: null);
                 button.Height = 34;
+                button.BorderThickness = new Thickness(0);
                 button.FontWeight = FontWeights.Normal;
                 button.HorizontalContentAlignment = HorizontalAlignment.Left;
                 button.Padding = new Thickness(12, 0, 12, 0);
