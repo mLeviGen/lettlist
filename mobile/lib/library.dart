@@ -92,18 +92,6 @@ class MobileLibrary extends ChangeNotifier {
   bool busy = false;
   bool get connected => address.isNotEmpty;
   DateTime? lastSync;
-  int durationMinutes = 25;
-  int focusEnd = 0;
-  int focusLeft = 0;
-  String? focusTask;
-  int get remaining {
-    final left = focusEnd == 0
-        ? focusLeft
-        : focusEnd - DateTime.now().millisecondsSinceEpoch;
-    return max(0, left);
-  }
-
-  bool get focused => focusEnd > 0 || focusLeft > 0;
   Timer? _poll;
   Timer? _push;
   Future<void> _writes = Future.value();
@@ -119,10 +107,6 @@ class MobileLibrary extends ChangeNotifier {
       _baseline = normalize(_recordsFrom(stored['baseline']));
       address = stored['address'] as String? ?? '';
       _key = stored['key'] as String? ?? '';
-      durationMinutes = stored['duration'] as int? ?? 25;
-      focusEnd = stored['focusEnd'] as int? ?? 0;
-      focusLeft = stored['focusLeft'] as int? ?? 0;
-      focusTask = stored['focusTask'] as String?;
     }
   }
 
@@ -424,39 +408,7 @@ class MobileLibrary extends ChangeNotifier {
 
   void removeTask(String id) {
     _records.remove('task/$id');
-    if (focusTask == id) focusTask = null;
     _changed(alerts: true);
-  }
-
-  void chooseDuration(int minutes) {
-    durationMinutes = minutes;
-    _changed(local: true);
-  }
-
-  void runTimer({String? task, int? minutes}) {
-    if (minutes != null) {
-      durationMinutes = minutes;
-      focusLeft = 0;
-      focusTask = task;
-    }
-    focusEnd =
-        DateTime.now().millisecondsSinceEpoch +
-        (focusLeft == 0 ? durationMinutes * 60000 : focusLeft);
-    focusLeft = 0;
-    _changed(local: true, alerts: true);
-  }
-
-  void pauseTimer() {
-    focusLeft = remaining;
-    focusEnd = 0;
-    _changed(local: true, alerts: true);
-  }
-
-  void resetTimer({bool elapsed = false}) {
-    focusEnd = 0;
-    focusLeft = 0;
-    focusTask = null;
-    _changed(local: true, alerts: !elapsed);
   }
 
   Future<void> _alerts() async {
@@ -470,13 +422,6 @@ class MobileLibrary extends ChangeNotifier {
             'name': task['Name'],
             'title': 'Напоминание LettList',
           },
-      if (focusEnd > 0)
-        {
-          'id': 'focus',
-          'at': focusEnd,
-          'title': 'Таймер завершён',
-          'name': _get('task/$focusTask')?['Name'] ?? 'Время вышло.',
-        },
     ];
     try {
       await device.invokeMethod<void>('alerts', entries);
@@ -487,9 +432,9 @@ class MobileLibrary extends ChangeNotifier {
     }
   }
 
-  void _changed({bool local = false, bool alerts = false}) {
+  void _changed({bool alerts = false}) {
     unawaited(_save());
-    if (!local) _schedule();
+    _schedule();
     if (alerts) unawaited(_alerts());
     _notify();
   }
@@ -508,10 +453,6 @@ class MobileLibrary extends ChangeNotifier {
       'baseline': _baseline,
       'address': address,
       'key': _key,
-      'duration': durationMinutes,
-      'focusEnd': focusEnd,
-      'focusLeft': focusLeft,
-      'focusTask': focusTask,
     });
     _writes = _writes.then((_) async {
       try {

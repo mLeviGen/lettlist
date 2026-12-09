@@ -13,7 +13,6 @@ namespace LettList
         public List<Title> Titles { get; set; } = new List<Title>();
         public List<WatchEvent> History { get; set; } = new List<WatchEvent>();
         public List<DeskTask> Tasks { get; set; } = new List<DeskTask>();
-        public FocusTimer Focus { get; set; } = new FocusTimer();
         public BridgeSettings Bridge { get; set; } = new BridgeSettings();
         public string ThemeId { get; set; } = "silver";
     }
@@ -123,15 +122,7 @@ namespace LettList
         public long Due { get; set; }
         public bool Notified { get; set; }
         public bool Done { get; set; }
-        public int FocusMinutes { get; set; } = 25;
-    }
-
-    internal sealed class FocusTimer
-    {
-        public int Minutes { get; set; } = 25;
-        public string TaskId { get; set; }
-        public long Ends { get; set; }
-        public long Left { get; set; }
+        public int FocusMinutes { get; set; } = 25; // Retained in the bridge record for older clients.
     }
 
     internal sealed class LibraryStore
@@ -171,7 +162,7 @@ namespace LettList
         {
             var library = json.Deserialize<Library>(File.ReadAllText(file));
             if (library == null || library.Version != 1 || library.Titles == null ||
-                library.History == null || library.Tasks == null || library.Focus == null)
+                library.History == null || library.Tasks == null)
                 throw new InvalidOperationException("Неизвестный формат данных LettList.");
             return library;
         }

@@ -43,6 +43,11 @@ void main() {
       find.text('Добавь первое дело и время напоминания.'),
       findsOneWidget,
     );
+    expect(find.text('Таймер'), findsNothing);
+    await tester.tap(find.byTooltip('Добавить дело'));
+    await tester.pumpAndSettle();
+    expect(find.text('Назначить напоминание'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     library.dispose();

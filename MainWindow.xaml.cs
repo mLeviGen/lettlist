@@ -20,7 +20,7 @@ namespace LettList
         private readonly LibraryStore store;
         private readonly Library library;
         private readonly HashSet<string> refreshing = new HashSet<string>();
-        private readonly DispatcherTimer pulse = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        private readonly DispatcherTimer reminderPoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private readonly DispatcherTimer feedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         private readonly Dictionary<string, string> statuses = new Dictionary<string, string>
         {
@@ -35,7 +35,6 @@ namespace LettList
         private Episode current;
         private ComboBox episodes;
         private StackPanel episodeActions;
-        private TextBlock timerDisplay;
         private bool compact;
         private bool dirty;
         private string query = "";
@@ -76,8 +75,8 @@ namespace LettList
                     Navigate(lastPage);
                 }
             };
-            pulse.Tick += (_, __) => Tick();
-            pulse.Start();
+            reminderPoll.Tick += (_, __) => CheckReminders();
+            reminderPoll.Start();
             StartBridge();
             feedbackTimer.Tick += (_, __) =>
             {
@@ -117,12 +116,10 @@ namespace LettList
             PageHeader.ColumnDefinitions.Clear();
             PageHeader.ColumnDefinitions.Add(new ColumnDefinition());
             PageHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            timerDisplay = null;
             switch (page)
             {
                 case "detail": RenderDetail(); break;
                 case "tasks": RenderTasks(); break;
-                case "clock": RenderTimer(); break;
                 case "stats": RenderStats(); break;
                 case "settings": RenderSettings(); break;
                 default: RenderQueue(); break;
@@ -138,7 +135,6 @@ namespace LettList
             Rail.Children.Clear();
             AddRail("queue", "Очередь");
             AddRail("tasks", "Дела");
-            AddRail("clock", "Таймер");
             AddRail("stats", "Статистика");
         }
 

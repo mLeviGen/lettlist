@@ -157,8 +157,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             Expanded(
               child: switch (tab) {
                 1 => _tasks(),
-                2 => TimerScreen(library: library),
-                3 => _stats(),
+                2 => _stats(),
                 _ => _queue(),
               },
             ),
@@ -174,10 +173,6 @@ class _LibraryScreenState extends State<LibraryScreen>
             label: 'Очередь',
           ),
           NavigationDestination(icon: Icon(Icons.checklist), label: 'Дела'),
-          NavigationDestination(
-            icon: Icon(Icons.timer_outlined),
-            label: 'Таймер',
-          ),
           NavigationDestination(
             icon: Icon(Icons.bar_chart),
             label: 'Статистика',
@@ -514,29 +509,9 @@ class _LibraryScreenState extends State<LibraryScreen>
               title: Text(task['Name']),
               subtitle: Text(
                 (task['Due'] as int? ?? 0) == 0
-                    ? '${task['FocusMinutes']} мин'
-                    : '${formatDate(fromTicks(task['Due']))} · ${task['FocusMinutes']} мин',
+                    ? 'Без напоминания'
+                    : formatDate(fromTicks(task['Due'])),
               ),
-              trailing: task['Done'] == true
-                  ? null
-                  : IconButton(
-                      tooltip: 'Таймер для дела',
-                      icon: const Icon(Icons.timer_outlined),
-                      onPressed: () async {
-                        if (library.focused &&
-                            !await _confirm(
-                              context,
-                              'Заменить текущий таймер?',
-                            )) {
-                          return;
-                        }
-                        library.runTimer(
-                          task: task['Id'],
-                          minutes: task['FocusMinutes'],
-                        );
-                        if (mounted) setState(() => tab = 2);
-                      },
-                    ),
             ),
           ),
       ],
@@ -882,9 +857,6 @@ class TaskEditor extends StatefulWidget {
 
 class _TaskEditorState extends State<TaskEditor> {
   late final name = TextEditingController(text: widget.task?['Name']);
-  late final duration = TextEditingController(
-    text: '${widget.task?['FocusMinutes'] ?? 25}',
-  );
   late DateTime? due = (widget.task?['Due'] as int? ?? 0) == 0
       ? null
       : fromTicks(widget.task!['Due']);
@@ -893,7 +865,6 @@ class _TaskEditorState extends State<TaskEditor> {
   @override
   void dispose() {
     name.dispose();
-    duration.dispose();
     super.dispose();
   }
 
@@ -921,11 +892,6 @@ class _TaskEditorState extends State<TaskEditor> {
             decoration: const InputDecoration(labelText: 'Название'),
           ),
           const SizedBox(height: 8),
-          TextField(
-            controller: duration,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Таймер в минутах'),
-          ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.notifications_outlined),
@@ -945,12 +911,8 @@ class _TaskEditorState extends State<TaskEditor> {
             Text(error!, style: const TextStyle(color: Colors.redAccent)),
           FilledButton(
             onPressed: () {
-              final minutes = int.tryParse(duration.text) ?? 0;
-              if (name.text.trim().isEmpty || minutes < 1 || minutes > 240) {
-                setState(
-                  () => error =
-                      'Введи название и длительность от 1 до 240 минут.',
-                );
+              if (name.text.trim().isEmpty) {
+                setState(() => error = 'Введи название дела.');
                 return;
               }
               Navigator.pop(context, <String, dynamic>{
@@ -958,7 +920,7 @@ class _TaskEditorState extends State<TaskEditor> {
                 'Name': name.text.trim(),
                 'Done': widget.task?['Done'] ?? false,
                 'Due': due == null ? 0 : ticks(due!),
-                'FocusMinutes': minutes,
+                'FocusMinutes': widget.task?['FocusMinutes'] ?? 25,
               });
             },
             child: const Text('Сохранить'),
@@ -997,132 +959,6 @@ class _TaskEditorState extends State<TaskEditor> {
     setState(
       () =>
           due = DateTime(day.year, day.month, day.day, time.hour, time.minute),
-    );
-  }
-}
-
-class TimerScreen extends StatefulWidget {
-  const TimerScreen({required this.library, super.key});
-  final MobileLibrary library;
-
-  @override
-  State<TimerScreen> createState() => _TimerScreenState();
-}
-
-class _TimerScreenState extends State<TimerScreen> {
-  late final Timer clock;
-  bool finished = false;
-
-  @override
-  void initState() {
-    super.initState();
-    clock = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (widget.library.focusEnd > 0) {
-        if (widget.library.remaining == 0) {
-          finished = true;
-          widget.library.resetTimer(elapsed: true);
-        }
-        setState(() {});
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    clock.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final library = widget.library;
-    final active = library.focused;
-    final seconds = finished
-        ? 0
-        : active
-        ? (library.remaining / 1000).ceil()
-        : library.durationMinutes * 60;
-    final clock =
-        '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
-    final task = library.tasks
-        .where((task) => task['Id'] == library.focusTask)
-        .firstOrNull;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(17, 7, 17, 16),
-      children: [
-        _heading(
-          'Таймер',
-          task?['Name'] ?? (finished ? 'Время вышло' : 'Фокус на одной задаче'),
-        ),
-        const SizedBox(height: 17),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              children: [
-                const Icon(Icons.timer_outlined, size: 28),
-                Text(
-                  clock,
-                  style: const TextStyle(
-                    fontSize: 60,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  children: [
-                    FilledButton(
-                      onPressed: () async {
-                        if (library.focusEnd > 0) {
-                          library.pauseTimer();
-                        } else {
-                          await enableAlerts();
-                          if (!mounted) return;
-                          setState(() => finished = false);
-                          library.runTimer();
-                        }
-                      },
-                      child: Text(
-                        library.focusEnd > 0
-                            ? 'Пауза'
-                            : active
-                            ? 'Продолжить'
-                            : 'Запустить',
-                      ),
-                    ),
-                    FilledButton.tonal(
-                      onPressed: () {
-                        setState(() => finished = false);
-                        library.resetTimer();
-                      },
-                      child: const Text('Сбросить'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Wrap(
-          spacing: 7,
-          children: [
-            for (final minutes in [5, 15, 25, 45, 60])
-              ChoiceChip(
-                label: Text('$minutes мин'),
-                selected: library.durationMinutes == minutes,
-                onSelected: active
-                    ? null
-                    : (_) {
-                        setState(() => finished = false);
-                        library.chooseDuration(minutes);
-                      },
-              ),
-          ],
-        ),
-      ],
     );
   }
 }
