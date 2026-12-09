@@ -122,9 +122,9 @@ namespace LettList
             var address = Field(panel, "Адрес моста", library.Bridge?.Address ?? "http://127.0.0.1:4535", 512);
             var secret = new System.Windows.Controls.PasswordBox
             {
-                Password = library.Bridge?.Key ?? "", Background = Brush("Raised"),
-                Foreground = Brush("Ink"), BorderBrush = Brush("Edge"), Padding = new Thickness(10, 7, 10, 7),
-                Height = 38, MaxLength = 512
+                Style = (Style)Application.Current.FindResource("SecretInput"),
+                Password = library.Bridge?.Key ?? "", MaxLength = 512,
+                Margin = new Thickness(0, 0, 0, 9)
             };
             AutomationName(secret, "Ключ моста");
             var caption = Text("Ключ моста", 12, "Dim", true);

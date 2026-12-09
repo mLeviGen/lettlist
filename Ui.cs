@@ -92,6 +92,7 @@ namespace LettList
             {
                 Style = (Style)Application.Current.FindResource("Pill"),
                 Background = background == null ? Brushes.Transparent : Brush(background),
+                BorderBrush = background == "Raised" || background == "Surface" ? Brush("Edge") : Brushes.Transparent,
                 Foreground = Brush(color), ToolTip = iconOnly ? label : null
             };
             AutomationProperties.SetName(button, label);

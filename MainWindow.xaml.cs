@@ -221,7 +221,7 @@ namespace LettList
             var search = Input("Фильтр по названию", query);
             search.Width = compact ? 160 : 211;
             search.ToolTip = "Фильтр по названию";
-            search.Padding = new Thickness(33, 7, 9, 7);
+            search.Padding = new Thickness(33, 0, 9, 0);
             var searchBox = new Grid();
             searchBox.Children.Add(search);
             var searchMark = Ui.Icon("search", 15, "Quiet");
@@ -494,7 +494,7 @@ namespace LettList
                     menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
                     continue;
                 }
-                var item = new MenuItem { Header = label, Foreground = Brush("Ink"), Padding = new Thickness(12, 6, 12, 6) };
+                var item = new MenuItem { Header = label };
                 item.Click += (_, __) => action();
                 menu.Items.Add(item);
             }
