@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -16,13 +19,36 @@ namespace LettList
 {
     internal static class Ui
     {
-        private static readonly HttpClient ArtClient = new HttpClient
+        private const int MaxArtCacheEntries = 512;
+        private static readonly HttpClient ArtClient = CreateArtClient();
+        private static readonly Dictionary<(string, int), Task<BitmapSource>> Artwork =
+            new Dictionary<(string, int), Task<BitmapSource>>(StringTupleComparer.Instance);
+        private static readonly Queue<(string, int)> ArtOrder = new Queue<(string, int)>();
+        private static string artCacheFolder;
+
+        private static HttpClient CreateArtClient()
         {
-            Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 8 * 1024 * 1024
-        };
-        private static readonly Dictionary<(Uri, int), Task<BitmapSource>> Artwork =
-            new Dictionary<(Uri, int), Task<BitmapSource>>();
-        private static readonly Queue<(Uri, int)> ArtOrder = new Queue<(Uri, int)>();
+            if (ServicePointManager.DefaultConnectionLimit < 16)
+                ServicePointManager.DefaultConnectionLimit = 16;
+            return new HttpClient
+            {
+                Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 8 * 1024 * 1024
+            };
+        }
+
+        public static void SetArtCacheFolder(string folder)
+        {
+            artCacheFolder = folder;
+        }
+
+        private sealed class StringTupleComparer : IEqualityComparer<(string Key, int Width)>
+        {
+            public static readonly StringTupleComparer Instance = new StringTupleComparer();
+            public bool Equals((string Key, int Width) x, (string Key, int Width) y) =>
+                x.Width == y.Width && string.Equals(x.Key, y.Key, StringComparison.Ordinal);
+            public int GetHashCode((string Key, int Width) obj) =>
+                unchecked((StringComparer.Ordinal.GetHashCode(obj.Key ?? "") * 397) ^ obj.Width);
+        }
 
         private static readonly Dictionary<string, Geometry> Icons = new Dictionary<string, string>
         {
@@ -144,7 +170,7 @@ namespace LettList
             return panel;
         }
 
-        public static Border Card(UIElement content, int radius = 16, string color = "Surface",
+        public static Border Card(UIElement content, int radius = 20, string color = "Surface",
             Thickness? padding = null, bool outlined = false) => new Border
         {
             Child = content, CornerRadius = new CornerRadius(radius), Background = Brush(color),
@@ -166,6 +192,11 @@ namespace LettList
         public static Border Art(string url, string icon, double radius, double decode, bool portrait = false)
         {
             return new ArtFrame(icon, radius, (int)decode, portrait) { ImageUrl = url };
+        }
+
+        public static void SetArtUrl(Border frame, string url)
+        {
+            if (frame is ArtFrame art) art.ImageUrl = url;
         }
 
         public static Border Poster(Title title, double radius, int decode)
@@ -213,54 +244,189 @@ namespace LettList
             private void LoadImage()
             {
                 var uri = Links.Parse(ImageUrl);
-                if (uri != null && uri.Scheme == "https" &&
-                    (uri.Host == "static.tvmaze.com" || CoverCatalog.IsShiki(uri)))
+                if (uri != null)
                     DisplayArtwork(this, uri, decode);
+                else if (!string.IsNullOrWhiteSpace(ImageUrl) && File.Exists(ImageUrl))
+                    DisplayLocalArtwork(this, ImageUrl, decode);
+            }
+        }
+
+        private static async void DisplayLocalArtwork(ArtFrame frame, string path, int width)
+        {
+            var key = ("local:" + path.ToLowerInvariant(), width);
+            if (TryApplyCached(frame, key)) return;
+            var pending = GetOrAddArtwork(key, () => Task.Run(() => LoadLocalBitmap(path, width)));
+            var image = await pending;
+            if (image == null)
+            {
+                EvictIfSame(key, pending);
+                return;
+            }
+            if (!frame.IsLoaded || !string.Equals(frame.ImageUrl, path, StringComparison.OrdinalIgnoreCase)) return;
+            ApplyArtwork(frame, image, animate: true);
+        }
+
+        private static BitmapSource LoadLocalBitmap(string path, int width)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists || info.Length > 16 * 1024 * 1024) return null;
+                return DecodeBitmap(File.ReadAllBytes(path), width);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                ex is NotSupportedException || ex is InvalidOperationException ||
+                ex is ArgumentException || ex is System.Runtime.InteropServices.COMException)
+            {
+                return null;
             }
         }
 
         private static async void DisplayArtwork(ArtFrame frame, Uri uri, int width)
         {
-            var key = (uri, width);
-            if (!Artwork.TryGetValue(key, out var pending))
-            {
-                Artwork[key] = pending = LoadArtwork(uri, width);
-                ArtOrder.Enqueue(key);
-                if (ArtOrder.Count > 64) Artwork.Remove(ArtOrder.Dequeue());
-            }
+            var key = (uri.AbsoluteUri, width);
+            if (TryApplyCached(frame, key)) return;
+            var pending = GetOrAddArtwork(key, () => LoadArtwork(uri, width));
             var image = await pending;
-            if (image == null || !frame.IsLoaded || Links.Parse(frame.ImageUrl) != uri) return;
+            if (image == null)
+            {
+                EvictIfSame(key, pending);
+                return;
+            }
+            if (!frame.IsLoaded || Links.Parse(frame.ImageUrl) != uri) return;
+            ApplyArtwork(frame, image, animate: true);
+        }
+
+        private static bool TryApplyCached(ArtFrame frame, (string, int) key)
+        {
+            if (!Artwork.TryGetValue(key, out var existing) ||
+                existing.Status != TaskStatus.RanToCompletion || existing.Result == null)
+                return false;
+            ApplyArtwork(frame, existing.Result, animate: false);
+            return true;
+        }
+
+        private static Task<BitmapSource> GetOrAddArtwork((string, int) key, Func<Task<BitmapSource>> factory)
+        {
+            if (Artwork.TryGetValue(key, out var pending)) return pending;
+            Artwork[key] = pending = factory();
+            ArtOrder.Enqueue(key);
+            while (ArtOrder.Count > MaxArtCacheEntries)
+                Artwork.Remove(ArtOrder.Dequeue());
+            return pending;
+        }
+
+        private static void EvictIfSame((string, int) key, Task<BitmapSource> task)
+        {
+            if (Artwork.TryGetValue(key, out var current) && ReferenceEquals(current, task))
+                Artwork.Remove(key);
+        }
+
+        private static void ApplyArtwork(ArtFrame frame, BitmapSource image, bool animate)
+        {
             var artwork = new Border
             {
                 CornerRadius = frame.CornerRadius,
                 Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill }
             };
             frame.Child = artwork;
-            if (frame.IsLoaded) Motion.Reveal(artwork, milliseconds: 220, from: 0);
+            if (animate && frame.IsLoaded) Motion.Reveal(artwork, milliseconds: 180, from: 0);
         }
 
         private static async Task<BitmapSource> LoadArtwork(Uri uri, int width)
         {
+            var cachePath = DiskCachePath(uri);
+            if (cachePath != null)
+            {
+                var cached = await Task.Run(() => TryReadDiskCache(cachePath, width)).ConfigureAwait(false);
+                if (cached != null) return cached;
+            }
             try
             {
                 var bytes = await ArtClient.GetByteArrayAsync(uri).ConfigureAwait(false);
-                using (var stream = new MemoryStream(bytes, writable: false))
-                {
-                    var image = new BitmapImage();
-                    image.BeginInit();
-                    image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.DecodePixelWidth = width;
-                    image.StreamSource = stream;
-                    image.EndInit();
-                    image.Freeze();
-                    return image;
-                }
+                var image = DecodeBitmap(bytes, width);
+                if (image != null && cachePath != null)
+                    _ = Task.Run(() => WriteDiskCache(cachePath, bytes));
+                return image;
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException ||
                 ex is IOException || ex is NotSupportedException || ex is InvalidOperationException ||
                 ex is ArgumentException || ex is System.Runtime.InteropServices.COMException)
             {
                 return null;
+            }
+        }
+
+        private static BitmapSource DecodeBitmap(byte[] bytes, int width)
+        {
+            if (bytes == null || bytes.Length == 0) return null;
+            using (var stream = new MemoryStream(bytes, writable: false))
+            {
+                var image = new BitmapImage();
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.DecodePixelWidth = width;
+                image.StreamSource = stream;
+                image.EndInit();
+                image.Freeze();
+                return image;
+            }
+        }
+
+        private static string DiskCachePath(Uri uri)
+        {
+            var folder = artCacheFolder;
+            if (string.IsNullOrEmpty(folder)) return null;
+            using (var sha = SHA256.Create())
+            {
+                var hash = sha.ComputeHash(Encoding.UTF8.GetBytes(uri.AbsoluteUri));
+                var sb = new StringBuilder(hash.Length * 2);
+                foreach (var b in hash) sb.Append(b.ToString("x2"));
+                return System.IO.Path.Combine(folder, sb.ToString() + ".img");
+            }
+        }
+
+        private static BitmapSource TryReadDiskCache(string path, int width)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var bytes = File.ReadAllBytes(path);
+                var image = DecodeBitmap(bytes, width);
+                if (image == null)
+                {
+                    try { File.Delete(path); } catch (IOException) { }
+                }
+                return image;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                ex is NotSupportedException || ex is InvalidOperationException ||
+                ex is ArgumentException || ex is System.Runtime.InteropServices.COMException)
+            {
+                return null;
+            }
+        }
+
+        private static void WriteDiskCache(string path, byte[] bytes)
+        {
+            try
+            {
+                var dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllBytes(tmp, bytes);
+                try
+                {
+                    if (!File.Exists(path)) File.Move(tmp, path);
+                    else File.Delete(tmp);
+                }
+                catch (IOException)
+                {
+                    try { File.Delete(tmp); } catch (IOException) { }
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
             }
         }
 

@@ -15,6 +15,23 @@ namespace LettList
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(3));
         private static readonly Regex Href = new Regex(@"\bhref\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))",
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(3));
+        private static readonly Regex MarkdownLink = new Regex(
+            @"\[(?<label>[^\]]*)\]\((?<url>https?://(?:[^()\s]+|\([^()\s]*\))+)\)",
+            RegexOptions.IgnoreCase, TimeSpan.FromSeconds(3));
+        private static readonly char[] DividerChars = { '-', '—', '–', '=', '_', '*', '•' };
+
+        private static string DividerName(string label)
+        {
+            if (string.IsNullOrWhiteSpace(label)) return null;
+            var trimmed = label.Trim();
+            while (trimmed.Length > 0)
+            {
+                var next = trimmed.Trim(DividerChars).Trim();
+                if (next.Length == trimmed.Length) break;
+                trimmed = next;
+            }
+            return trimmed.Length == 0 ? null : trimmed;
+        }
 
         public static List<Bookmark> Read(string path)
         {
@@ -25,6 +42,7 @@ namespace LettList
             var folder = new List<string>();
             var result = new List<Bookmark>();
             string pendingFolder = null;
+            string divider = null;
             foreach (Match tag in Tags.Matches(File.ReadAllText(path)))
             {
                 var label = WebUtility.HtmlDecode(tag.Groups["label"].Value).Trim();
@@ -34,6 +52,7 @@ namespace LettList
                         pendingFolder = label;
                         break;
                     case "DL":
+                        divider = null;
                         if (!tag.Groups["end"].Success)
                         {
                             folder.Add(pendingFolder);
@@ -47,12 +66,19 @@ namespace LettList
                         var raw = WebUtility.HtmlDecode(href.Groups.Cast<Group>().Skip(1).First(g => g.Success).Value);
                         var url = Links.Parse(raw);
                         if (url == null) break;
+                        if (url.AbsoluteUri == "http://./")
+                        {
+                            divider = DividerName(label);
+                            break;
+                        }
                         result.Add(new Bookmark
                         {
                             Name = string.IsNullOrWhiteSpace(label) ? url.Host : label,
                             Url = url.AbsoluteUri,
                             Kind = GuessKind(url),
-                            Folder = string.Join(" / ", folder.Where(f => !string.IsNullOrWhiteSpace(f)))
+                            Folder = !string.IsNullOrEmpty(divider)
+                                ? divider
+                                : string.Join(" / ", folder.Where(f => !string.IsNullOrWhiteSpace(f)))
                         });
                         break;
                 }
@@ -75,12 +101,23 @@ namespace LettList
             {
                 var line = raw.Trim();
                 if (line.Length == 0) continue;
-                if (line == "http://./")
+
+                var markdown = MarkdownLink.Matches(line);
+                if (markdown.Count > 0)
                 {
-                    group = null;
-                    nextGroup = true;
+                    foreach (Match match in markdown)
+                    {
+                        var link = Links.Parse(match.Groups["url"].Value);
+                        if (link == null) continue;
+                        var label = match.Groups["label"].Value.Trim();
+                        if (link.AbsoluteUri == "http://./")
+                            ApplyDivider(label);
+                        else
+                            AddItem(link, label, GuessKind(link));
+                    }
                     continue;
                 }
+
                 if (line[0] == '[' && line[line.Length - 1] == ']')
                 {
                     group = line.Substring(1, line.Length - 2).Trim();
@@ -91,14 +128,40 @@ namespace LettList
                 var columns = line.Split('\t');
                 var uri = Links.Parse(columns.Last());
                 if (uri == null) continue;
+                if (uri.AbsoluteUri == "http://./")
+                {
+                    ApplyDivider(columns.Length >= 2 ? columns[0].Trim() : "");
+                    continue;
+                }
+
+                var kind = columns.Length == 3 && Kinds.Contains(columns[1].Trim()) ? columns[1].Trim() : GuessKind(uri);
+                var name = columns.Length >= 2 ? columns[0].Trim() : "";
+                AddItem(uri, name, kind);
+            }
+            return result;
+
+            void ApplyDivider(string label)
+            {
+                var divider = DividerName(label);
+                if (!string.IsNullOrEmpty(divider))
+                {
+                    group = divider;
+                    nextGroup = false;
+                }
+                else
+                {
+                    group = null;
+                    nextGroup = true;
+                }
+            }
+
+            void AddItem(Uri uri, string name, string kind)
+            {
                 if (nextGroup)
                 {
                     group = $"Подборка {++groupNumber:00}";
                     nextGroup = false;
                 }
-
-                var kind = columns.Length == 3 && Kinds.Contains(columns[1].Trim()) ? columns[1].Trim() : GuessKind(uri);
-                var name = columns.Length >= 2 ? columns[0].Trim() : "";
                 result.Add(new Bookmark
                 {
                     Name = name.Length != 0 ? name : InferName(uri, kind),
@@ -107,7 +170,6 @@ namespace LettList
                     Kind = kind
                 });
             }
-            return result;
         }
 
         private static string GuessKind(Uri uri)

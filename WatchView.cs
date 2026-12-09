@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -44,11 +45,12 @@ namespace LettList
             var menu = Button("Действия с тайтлом", () => { }, "more", null, iconOnly: true);
             menu.Click += (_, __) =>
             {
-                var entries = new List<(string, Action)> { ("Изменить название и ссылку", () => EditTitle(title)) };
+                var entries = new List<(string, Action)> { ("Редактировать тайтл", () => EditTitle(title)) };
                 if (title.Category != "Ссылки")
                     entries.Add(("Найти обложку", () => QueueCover(title, retry: true, feedback: true)));
                 if (title.IsWatchTitle)
                 {
+                    entries.Add(("Дата продолжения", () => EditSequelDate(title)));
                     entries.Add(("Настроить сезоны вручную", () => EditSeasons(title)));
                     entries.Add(("Найти в каталоге", () => AddTitle(title)));
                 }
@@ -106,8 +108,21 @@ namespace LettList
                 Save();
             };
             info.Children.Add(status);
+            if (title.SequelDate > 0)
+            {
+                var when = LocalTime(title.SequelDate).Date;
+                var sequel = Text($"Продолжение · {when:dd.MM.yyyy} · {SequelStatusText(when)}", 13, "Dim", wrap: true);
+                sequel.Margin = new Thickness(0, 10, 0, 0);
+                info.Children.Add(sequel);
+            }
+            if (!string.IsNullOrWhiteSpace(title.Notes))
+            {
+                var notes = Text(title.Notes, 13, "Dim", wrap: true);
+                notes.Margin = new Thickness(0, 8, 0, 0);
+                info.Children.Add(notes);
+            }
 
-            var cover = Poster(title, 12, 200);
+            var cover = Poster(title, 14, 200);
             cover.Width = compact ? 87 : 108;
             cover.Height = compact ? 129 : 151;
             Page.Children.Add(Card(Split(cover, info, GridLength.Auto, new GridLength(1, GridUnitType.Star)),
@@ -133,35 +148,54 @@ namespace LettList
                 feature.Margin = new Thickness(0, 14, 0, 0);
                 part.Children.Add(feature);
                 List<Episode> seasonEpisodes = null;
+                bool updatingEpisodes = false;
+                int initialSeasonIndex = Math.Max(0, values.IndexOf(current?.Season ?? title.Next?.Season ?? values[0]));
+                seasons.SelectedIndex = initialSeasonIndex;
+                ChooseSeason(values[initialSeasonIndex], renderActions: false);
+
                 seasons.SelectionChanged += (_, __) =>
                 {
-                    if (seasons.SelectedIndex >= 0) ChooseSeason(values[seasons.SelectedIndex]);
+                    if (seasons.SelectedIndex >= 0) ChooseSeason(values[seasons.SelectedIndex], renderActions: true);
                 };
                 episodes.SelectionChanged += (_, __) =>
                 {
-                    int index = episodes.SelectedIndex;
-                    if (seasonEpisodes == null || index < 0 || index >= seasonEpisodes.Count) return;
-                    var ep = seasonEpisodes[index];
-                    current = ep;
-                    feature.Text = ep.Label + (ep.Minutes > 0 ? $"  ·  {ep.Minutes} мин" : "");
-                    RenderEpisodeActions();
+                    if (updatingEpisodes) return;
+                    SelectEpisode(episodes.SelectedIndex, renderActions: true);
                 };
-                seasons.SelectedIndex = Math.Max(0, values.IndexOf(current?.Season ?? title.Next?.Season ?? values[0]));
 
-                void ChooseSeason(int season)
+                void ChooseSeason(int season, bool renderActions)
                 {
                     var set = title.Episodes.Where(e => e.Season == season).ToList();
                     int preferred = set.FindIndex(e => e.Key == current?.Key);
                     if (preferred < 0) preferred = set.FindIndex(e => !title.Watched.Contains(e.Key));
+                    int targetIndex = Math.Max(0, preferred);
                     seasonEpisodes = set;
                     var watched = new HashSet<string>(title.Watched);
-                    episodes.ItemsSource = set.Select(ep =>
+                    updatingEpisodes = true;
+                    try
                     {
-                        var label = ep.Season == 0 ? "Фильм" : $"Серия {ep.Number}";
-                        var name = string.IsNullOrWhiteSpace(ep.Name) ? "" : " — " + ep.Name;
-                        return label + name + (watched.Contains(ep.Key) ? "  ✓" : "");
-                    }).ToArray();
-                    episodes.SelectedIndex = Math.Max(0, preferred);
+                        episodes.ItemsSource = set.Select(ep =>
+                        {
+                            var label = ep.Season == 0 ? "Фильм" : $"Серия {ep.Number}";
+                            var name = string.IsNullOrWhiteSpace(ep.Name) ? "" : " — " + ep.Name;
+                            return label + name + (watched.Contains(ep.Key) ? "  ✓" : "");
+                        }).ToArray();
+                        episodes.SelectedIndex = targetIndex;
+                    }
+                    finally
+                    {
+                        updatingEpisodes = false;
+                    }
+                    SelectEpisode(targetIndex, renderActions);
+                }
+
+                void SelectEpisode(int index, bool renderActions)
+                {
+                    if (seasonEpisodes == null || index < 0 || index >= seasonEpisodes.Count) return;
+                    var ep = seasonEpisodes[index];
+                    current = ep;
+                    feature.Text = ep.Label + (ep.Minutes > 0 ? $"  ·  {ep.Minutes} мин" : "");
+                    if (renderActions) RenderEpisodeActions();
                 }
             }
             else
@@ -256,7 +290,8 @@ namespace LettList
             library.Titles.Remove(title);
             if (title.Demo) library.History.RemoveAll(e => e.TitleId == title.Id && e.Demo);
             Save();
-            Navigate("queue");
+            if (page == "detail" && selected == title) Navigate("queue");
+            else Render(false);
         }
 
         private async void Refresh(Title title, bool quiet = false)
@@ -306,12 +341,55 @@ namespace LettList
             ex is HttpRequestException || ex is OperationCanceledException || ex is InvalidOperationException ||
             ex is ArgumentException;
 
-        private void EditTitle(Title title)
+        private void EditTitle(Title title, string defaultCollection = null)
         {
-            var dialog = Dialog(title == null ? "Добавить вручную" : "Изменить запись", 530, 420, out var panel);
+            var dialog = Dialog(title == null ? "Добавить вручную" : "Редактировать тайтл", 540, 560, out var panel);
             var name = Field(panel, "Название", title?.Name ?? "");
+
+            var coverCaption = Text("Обложка", 12, "Dim", true);
+            coverCaption.Margin = new Thickness(0, 8, 0, 5);
+            panel.Children.Add(coverCaption);
+
+            var preview = Art(title?.Poster, "film", 10, 128, portrait: true);
+            preview.Width = 48;
+            preview.Height = 64;
+            preview.VerticalAlignment = VerticalAlignment.Top;
+            preview.Margin = new Thickness(0, 0, 12, 0);
+
+            var cover = Input("Ссылка на обложку или путь к файлу", title?.Poster ?? "", 2200);
+            cover.ToolTip = "Ссылка http(s):// на изображение или путь к локальному файлу";
+            cover.TextChanged += (_, __) => Ui.SetArtUrl(preview, cover.Text.Trim());
+
+            var browse = Button("Выбрать файл…", () =>
+            {
+                var picker = new OpenFileDialog
+                {
+                    Filter = "Изображения (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+                    Title = "Выберите обложку"
+                };
+                if (picker.ShowDialog(dialog) == true) cover.Text = picker.FileName;
+            });
+            browse.Height = 32;
+            browse.FontSize = 12.5;
+            browse.Margin = new Thickness(0, 0, 8, 0);
+
+            var clearCover = Button("Убрать", () => cover.Clear(), background: null);
+            clearCover.Height = 32;
+            clearCover.FontSize = 12.5;
+
+            var coverButtons = Row(browse, clearCover);
+            coverButtons.Margin = new Thickness(0, 7, 0, 0);
+
+            var coverControls = new StackPanel();
+            coverControls.Children.Add(cover);
+            coverControls.Children.Add(coverButtons);
+
+            var coverSection = Split(preview, coverControls, GridLength.Auto, new GridLength(1, GridUnitType.Star));
+            coverSection.Margin = new Thickness(0, 0, 0, 9);
+            panel.Children.Add(coverSection);
+
             var source = Field(panel, "Ссылка на страницу", title?.SourceUrl, 2200);
-            var group = Field(panel, "Подборка", title?.Collection, 120);
+            var group = Field(panel, "Подборка", title?.Collection ?? defaultCollection, 120);
             var link = title?.Link == null ? null : Field(panel, "Дополнительная ссылка на эпизод", title.Link, 2200);
             var error = FormError(panel);
             var confirm = Button("Сохранить", () =>
@@ -336,10 +414,77 @@ namespace LettList
                     link.Focus();
                     return;
                 }
+                var coverInput = cover.Text.Trim();
+                var coverUri = Links.Parse(coverInput);
+                var coverExt = "";
+                if (coverInput.Length > 0 && coverUri == null)
+                {
+                    try { coverExt = Path.GetExtension(coverInput)?.ToLowerInvariant() ?? ""; }
+                    catch (ArgumentException) { coverExt = ""; }
+                    bool validImage = File.Exists(coverInput) &&
+                        (coverExt == ".png" || coverExt == ".jpg" || coverExt == ".jpeg" || coverExt == ".webp" || coverExt == ".bmp");
+                    if (!validImage)
+                    {
+                        error.Text = "Укажите ссылку http(s):// на картинку или выберите файл изображения.";
+                        cover.Focus();
+                        return;
+                    }
+                }
                 var saved = title ?? new Title();
+                string finalPoster = null;
+                if (coverInput.Length > 0)
+                {
+                    if (coverUri != null)
+                    {
+                        finalPoster = coverUri.AbsoluteUri;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            var coversFolder = Path.Combine(store.Folder, "covers");
+                            var fullSource = Path.GetFullPath(coverInput);
+                            var fullCovers = Path.GetFullPath(coversFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                + Path.DirectorySeparatorChar;
+                            if (fullSource.StartsWith(fullCovers, StringComparison.OrdinalIgnoreCase))
+                            {
+                                finalPoster = coverInput;
+                            }
+                            else
+                            {
+                                if (new FileInfo(coverInput).Length > 16 * 1024 * 1024)
+                                {
+                                    error.Text = "Файл обложки больше 16 МБ.";
+                                    cover.Focus();
+                                    return;
+                                }
+                                Directory.CreateDirectory(coversFolder);
+                                var destPath = Path.Combine(coversFolder, $"{saved.Id}_{DateTime.UtcNow.Ticks}{coverExt}");
+                                File.Copy(coverInput, destPath, overwrite: true);
+                                finalPoster = destPath;
+                            }
+                        }
+                        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                        {
+                            error.Text = "Не удалось сохранить файл обложки. " + ex.Message;
+                            cover.Focus();
+                            return;
+                        }
+                    }
+                }
                 var newName = name.Text.Trim();
                 var newSource = pageUrl.Length > 0 ? pageUrl : null;
-                if (saved.Name != newName || saved.SourceUrl != newSource) saved.PosterChecked = 0;
+                bool coverChanged = !string.Equals(saved.Poster ?? "", finalPoster ?? "", StringComparison.Ordinal);
+                if (coverChanged)
+                {
+                    saved.Poster = finalPoster;
+                    saved.PosterSource = finalPoster == null ? null : (Links.Parse(finalPoster) != null ? finalPoster : "local");
+                    saved.PosterChecked = DateTime.UtcNow.Ticks;
+                }
+                else if ((saved.Name != newName || saved.SourceUrl != newSource) && string.IsNullOrEmpty(saved.Poster))
+                {
+                    saved.PosterChecked = 0;
+                }
                 saved.Name = newName;
                 saved.Link = address.Length > 0 ? address : null;
                 saved.SourceUrl = newSource;

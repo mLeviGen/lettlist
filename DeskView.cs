@@ -132,14 +132,38 @@ namespace LettList
         {
             var now = DateTime.UtcNow.Ticks;
             var notices = library.Tasks.Where(t => !t.Done && !t.Notified && t.Due > 0 && t.Due <= now).ToList();
-            if (notices.Count == 0) return;
+            long lead = TimeSpan.FromDays(3).Ticks;
+            var sequels = library.Titles
+                .Where(t => !t.Demo && t.SequelDate > 0 && !t.SequelNotified && t.SequelDate <= now + lead)
+                .ToList();
+            if (notices.Count == 0 && sequels.Count == 0) return;
 
             foreach (var task in notices)
             {
                 task.Notified = true;
                 ((App)Application.Current).Notify("Напоминание LettList", task.Name);
             }
-            Message(notices.Count == 1 ? "Напоминание: " + notices[0].Name : $"Напоминаний: {notices.Count}.");
+            string lastSequelText = null;
+            foreach (var title in sequels)
+            {
+                title.SequelNotified = true;
+                var when = LocalTime(title.SequelDate).Date;
+                int daysLeft = (when - DateTime.Today).Days;
+                var text = daysLeft > 1
+                    ? $"Скоро продолжение «{title.Name}» — {when:dd.MM.yyyy} (через {daysLeft} дн.)"
+                    : daysLeft == 1
+                        ? $"Завтра продолжение «{title.Name}» ({when:dd.MM.yyyy})"
+                        : daysLeft == 0
+                            ? $"Сегодня продолжение «{title.Name}»!"
+                            : $"Продолжение «{title.Name}» — {when:dd.MM.yyyy}";
+                lastSequelText = text;
+                ((App)Application.Current).Notify("Продолжение LettList", text);
+            }
+            int total = notices.Count + sequels.Count;
+            if (total == 1)
+                Message(notices.Count == 1 ? "Напоминание: " + notices[0].Name : lastSequelText);
+            else
+                Message($"Напоминаний: {total}.");
             Save();
         }
 
@@ -176,7 +200,7 @@ namespace LettList
             token.ThrowIfCancellationRequested();
             var subtitle = stats.Demo ? "Демонстрационная история" : "Ваша история просмотра";
             var display = new List<Button>();
-            if (stats.HasDemo) display.Add(Button(stats.Demo ? "Мои данные" : "Демо", () => { showDemoStats = !stats.Demo; Render(); }));
+            if (stats.HasDemo) display.Add(Button(stats.Demo ? "Мои данные" : "Демо", () => { showDemoStats = !stats.Demo; Render(false); }));
             Header("Статистика", subtitle, display.ToArray());
             var metrics = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 18) };
             Metric(stats.Watched.ToString(Russian), "Просмотрено");
@@ -229,11 +253,15 @@ namespace LettList
                 var content = Split(name, date);
                 if (saved == null)
                 {
-                    return Card(content, padding: new Thickness(12, 8, 12, 8));
+                    var card = Card(content, padding: new Thickness(12, 8, 12, 8));
+                    card.Height = 52;
+                    return card;
                 }
                 var row = Button(entry.TitleName, () => OpenTitle(saved), background: null);
+                row.Style = (Style)FindResource("RowPill");
                 row.Height = 52;
                 row.Padding = new Thickness(11, 0, 11, 0);
+                row.BorderThickness = new Thickness(0);
                 row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 row.Content = content;
                 return row;

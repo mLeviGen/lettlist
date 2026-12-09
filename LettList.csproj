@@ -4,8 +4,8 @@
     <TargetFramework>net48</TargetFramework>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
-    <Version>0.5.4</Version>
-    <DefaultItemExcludes>$(DefaultItemExcludes);mobile/**;bridge/**</DefaultItemExcludes>
+    <Version>0.5.5</Version>
+    <DefaultItemExcludes>$(DefaultItemExcludes);mobile/**;bridge/**;extension/**</DefaultItemExcludes>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('Assets/LettList.ico')">Assets/LettList.ico</ApplicationIcon>
   </PropertyGroup>

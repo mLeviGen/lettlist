@@ -11,7 +11,7 @@ namespace LettList
     public sealed class PopupBackdrop : Grid
     {
         public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register(
-            nameof(Radius), typeof(double), typeof(PopupBackdrop), new PropertyMetadata(12d));
+            nameof(Radius), typeof(double), typeof(PopupBackdrop), new PropertyMetadata(16d));
 
         private readonly VisualBrush sample = new VisualBrush { ViewboxUnits = BrushMappingMode.Absolute };
         private readonly Rectangle blurred;
@@ -19,7 +19,7 @@ namespace LettList
 
         internal FrameworkElement BackdropSource { get; set; }
 
-        public double TintOpacity { get; set; } = .87;
+        public double TintOpacity { get; set; } = .79;
 
         public double Radius
         {
@@ -33,12 +33,16 @@ namespace LettList
             blurred = new Rectangle
             {
                 Fill = sample,
-                Effect = new BlurEffect { Radius = 9, RenderingBias = RenderingBias.Performance }
+                Effect = new BlurEffect { Radius = 10, RenderingBias = RenderingBias.Performance }
             };
             Children.Add(blurred);
             tint.SetResourceReference(Border.BackgroundProperty, "Surface");
             Children.Add(tint);
-            Loaded += (_, __) => Dispatcher.BeginInvoke((Action)Refresh, DispatcherPriority.Loaded);
+            Loaded += (_, __) => Dispatcher.BeginInvoke((Action)Refresh, DispatcherPriority.Render);
+            IsVisibleChanged += (_, __) =>
+            {
+                if (IsVisible) Dispatcher.BeginInvoke((Action)Refresh, DispatcherPriority.Render);
+            };
             Unloaded += (_, __) => sample.Visual = null;
             SizeChanged += (_, __) => Refresh();
         }
@@ -58,10 +62,25 @@ namespace LettList
                 return;
             }
 
-            var topLeft = root.PointFromScreen(PointToScreen(bounds.TopLeft));
-            var bottomRight = root.PointFromScreen(PointToScreen(bounds.BottomRight));
-            var region = new Rect(topLeft, bottomRight);
-            if (region.Width == 0 || region.Height == 0) return;
+            Rect region;
+            try
+            {
+                var topLeft = root.PointFromScreen(PointToScreen(bounds.TopLeft));
+                var bottomRight = root.PointFromScreen(PointToScreen(bounds.BottomRight));
+                region = new Rect(topLeft, bottomRight);
+            }
+            catch (InvalidOperationException)
+            {
+                sample.Visual = null;
+                tint.Opacity = 1;
+                return;
+            }
+            if (region.Width <= 0 || region.Height <= 0)
+            {
+                sample.Visual = null;
+                tint.Opacity = 1;
+                return;
+            }
             sample.Viewbox = region;
             sample.Visual = root;
             tint.Opacity = TintOpacity;

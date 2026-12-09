@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +22,7 @@ namespace LettList
         private bool showCollections;
         private Button selectedQueueRow;
         private string selectedQueueTitleId;
+        private string expandedContinueTitleId;
         private CollectionGrid collectionGrid;
 
         private async Task RenderQueueAsync(CancellationToken token)
@@ -32,6 +34,7 @@ namespace LettList
             more.Click += (_, __) => Menu(more,
                 ("Найти недостающие обложки", FindMissingCovers),
                 ("Мост LettList", BridgeDialog),
+                ("Трекер браузера", TrackerDialog),
                 ("Синхронизировать сейчас", () => SyncBridge(true)),
                 ("Открыть папку данных", OpenData),
                 (hasDemo ? "Убрать демонстрационные тайтлы" : "Загрузить демонстрационные тайтлы", ToggleDemo));
@@ -39,11 +42,11 @@ namespace LettList
                 Button("Импорт закладок", ImportBookmarks, "import", background: null, iconOnly: compact),
                 Button("Добавить тайтл", () => AddTitle(), "plus", "Accent", "DarkInk", compact), more);
 
-            if (category == "Тайтлы") ContinueDock.Content = ContinueCard();
+            ShowContinueCard(category == "Тайтлы" ? ContinueCard() : null);
 
             var section = new StackPanel { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
-            var title = category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки";
-            section.Children.Add(Text(title, 21, bold: true));
+            var sectionTitle = Text(SectionHeading(), 21, bold: true);
+            section.Children.Add(sectionTitle);
             var openHint = Text(OpenTitleHint, 12, "Dim", wrap: true);
             openHint.Margin = new Thickness(0, 2, 0, 0);
             section.Children.Add(openHint);
@@ -68,25 +71,36 @@ namespace LettList
             var line = Split(section, searchBox);
             line.Margin = new Thickness(0, 0, 0, 8);
             Page.Children.Add(line);
-            Page.Children.Add(QueueFilters());
             var rows = new StackPanel();
-            Page.Children.Add(rows);
             var titles = library.Titles.Select(t => (Title: t, t.Category, t.Name, t.SourceUrl, t.Collection, t.Status, t.LastOpened)).ToArray();
-            var area = category;
-            var state = filter;
-            var group = collection;
-            var grouped = showCollections;
             int revision = 0;
+            Page.Children.Add(QueueFilters(onFilterChanged: async categoryChanged =>
+            {
+                if (categoryChanged)
+                {
+                    sectionTitle.Text = SectionHeading();
+                    ShowContinueCard(category == "Тайтлы" ? ContinueCard() : null);
+                }
+                await RefreshResultsAsync(typing: false, fade: true);
+            }));
+            Page.Children.Add(rows);
             search.TextChanged += async (_, __) =>
             {
                 query = search.Text;
-                await RefreshResultsAsync(typing: true);
+                await RefreshResultsAsync(typing: true, fade: false);
             };
-            await RefreshResultsAsync(typing: false);
+            await RefreshResultsAsync(typing: false, fade: false);
 
-            async Task RefreshResultsAsync(bool typing)
+            string SectionHeading() =>
+                category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки";
+
+            async Task RefreshResultsAsync(bool typing, bool fade)
             {
                 int request = ++revision;
+                var area = category;
+                var state = filter;
+                var group = collection;
+                var grouped = showCollections;
                 var term = search.Text.Trim();
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 try
@@ -125,17 +139,20 @@ namespace LettList
                         var empty = term.Length > 0 ? "Ничего не найдено."
                             : titles.Length == 0 ? "Добавьте первый тайтл или импортируйте закладки." : "Здесь пока пусто.";
                         rows.Children.Add(Empty(empty));
+                        if (fade) Motion.Reveal(rows, offset: 0, milliseconds: 150, from: 0);
                         return;
                     }
                     if (!grouped)
                     {
                         rows.Children.Add(QueueRows(result.Titles, insideFolder: false));
+                        if (fade) Motion.Reveal(rows, offset: 0, milliseconds: 150, from: 0);
                         return;
                     }
 
                     var grid = new CollectionGrid();
                     collectionGrid = grid;
                     rows.Children.Add(grid);
+                    if (fade) Motion.Reveal(rows, offset: 0, milliseconds: 150, from: 0);
                     for (int i = 0; i < result.Folders.Length; i++)
                     {
                         if (i > 0 && i % 6 == 0)
@@ -153,11 +170,20 @@ namespace LettList
             }
         }
 
-        private WrapPanel QueueFilters()
+        private WrapPanel QueueFilters(Action<bool> onFilterChanged)
         {
             var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 2) };
-            toolbar.Children.Add(ViewMode("Все", false));
-            toolbar.Children.Add(ViewMode("Подборки", true));
+            bool updatingControls = false;
+            Button allButton = null;
+            Button collectionsButton = null;
+            ComboBox collectionsPicker = null;
+            ComboBox statusPicker = null;
+            var statusOptions = new[] { "all" }.Concat(statuses.Keys).ToList();
+
+            allButton = ViewMode("Все", false);
+            collectionsButton = ViewMode("Подборки", true);
+            toolbar.Children.Add(allButton);
+            toolbar.Children.Add(collectionsButton);
 
             if (library.Titles.Any(t => !t.IsWatchTitle))
             {
@@ -172,47 +198,68 @@ namespace LettList
                     category = (string)types.SelectedItem;
                     collection = null;
                     filter = "all";
-                });
+                }, categoryChanged: true);
                 toolbar.Children.Add(types);
             }
 
-            var groups = library.Titles.Where(t => t.Category == category && !string.IsNullOrWhiteSpace(t.Collection))
-                .Select(t => t.Collection).Distinct().OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
-            if (collection != null && !groups.Contains(collection)) collection = null;
-            if (!showCollections && groups.Count > 0)
+            collectionsPicker = Choice("Подборка");
+            collectionsPicker.Width = compact ? 137 : 172;
+            collectionsPicker.Height = 34;
+            collectionsPicker.Margin = new Thickness(0, 0, 8, 8);
+            ApplySelection(collectionsPicker, () =>
             {
-                var collections = Choice("Подборка");
-                collections.Width = compact ? 137 : 172;
-                collections.Height = 34;
-                collections.Margin = new Thickness(0, 0, 8, 8);
-                collections.ItemsSource = new[] { "Все подборки" }.Concat(groups).ToArray();
-                collections.SelectedIndex = groups.IndexOf(collection) + 1;
-                ApplySelection(collections, () =>
-                {
-                    collection = collections.SelectedIndex > 0 ? (string)collections.SelectedItem : null;
-                });
-                toolbar.Children.Add(collections);
-            }
+                collection = collectionsPicker.SelectedIndex > 0 ? (string)collectionsPicker.SelectedItem : null;
+            }, categoryChanged: false);
+            toolbar.Children.Add(collectionsPicker);
 
-            if (category == "Тайтлы")
+            statusPicker = Choice("Статус просмотра");
+            statusPicker.Width = 148;
+            statusPicker.Height = 34;
+            statusPicker.Margin = new Thickness(0, 0, 8, 8);
+            statusPicker.Items.Add("Все статусы");
+            foreach (var status in statuses.Values) statusPicker.Items.Add(status);
+            ApplySelection(statusPicker, () =>
             {
-                var state = Choice("Статус просмотра");
-                var options = new[] { "all" }.Concat(statuses.Keys).ToList();
-                state.Width = 148;
-                state.Height = 34;
-                state.Margin = new Thickness(0, 0, 8, 8);
-                state.Items.Add("Все статусы");
-                foreach (var status in statuses.Values) state.Items.Add(status);
-                state.SelectedIndex = Math.Max(0, options.IndexOf(filter));
-                ApplySelection(state, () =>
-                {
-                    filter = options[state.SelectedIndex];
-                });
-                toolbar.Children.Add(state);
-            }
+                filter = statusOptions[statusPicker.SelectedIndex];
+            }, categoryChanged: false);
+            toolbar.Children.Add(statusPicker);
+
+            SyncFilterControls();
             return toolbar;
 
-            void ApplySelection(ComboBox choice, Action update)
+            void SyncFilterControls()
+            {
+                updatingControls = true;
+                try
+                {
+                    StyleViewMode(allButton, !showCollections);
+                    StyleViewMode(collectionsButton, showCollections);
+
+                    var groups = library.Titles.Where(t => t.Category == category && !string.IsNullOrWhiteSpace(t.Collection))
+                        .Select(t => t.Collection).Distinct().OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                    if (collection != null && !groups.Contains(collection)) collection = null;
+                    collectionsPicker.ItemsSource = new[] { "Все подборки" }.Concat(groups).ToArray();
+                    collectionsPicker.SelectedIndex = groups.IndexOf(collection) + 1;
+                    collectionsPicker.Visibility = !showCollections && groups.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                    statusPicker.SelectedIndex = Math.Max(0, statusOptions.IndexOf(filter));
+                    statusPicker.Visibility = category == "Тайтлы" ? Visibility.Visible : Visibility.Collapsed;
+                }
+                finally
+                {
+                    updatingControls = false;
+                }
+            }
+
+            void StyleViewMode(Button button, bool active)
+            {
+                button.Background = Brush(active ? "Accent" : "Surface");
+                button.Foreground = Brush(active ? "DarkInk" : "Dim");
+                button.BorderBrush = active ? Brushes.Transparent : Brush("Edge");
+                AutomationProperties.SetItemStatus(button, active ? "Выбрано" : "");
+            }
+
+            void ApplySelection(ComboBox choice, Action update, bool categoryChanged)
             {
                 var dropDownVisible = false;
                 var refreshAfterClose = false;
@@ -222,26 +269,34 @@ namespace LettList
                     dropDownVisible = false;
                     if (!refreshAfterClose) return;
                     refreshAfterClose = false;
-                    if (choice.IsDescendantOf(Page)) Render(false);
+                    if (!choice.IsDescendantOf(Page)) return;
+                    SyncFilterControls();
+                    onFilterChanged(categoryChanged);
                 };
                 choice.SelectionChanged += (_, __) =>
                 {
-                    if (choice.SelectedIndex < 0) return;
+                    if (updatingControls || choice.SelectedIndex < 0) return;
                     update();
-                    // Rebuilding the toolbar would remove the popup before its fade-out finishes.
                     if (dropDownVisible) refreshAfterClose = true;
-                    else Render(false);
+                    else
+                    {
+                        SyncFilterControls();
+                        onFilterChanged(categoryChanged);
+                    }
                 };
             }
 
             Button ViewMode(string label, bool collectionsView)
             {
                 bool active = showCollections == collectionsView;
-                var button = Button(label, () =>
+                Button button = null;
+                button = Button(label, () =>
                 {
                     if (showCollections == collectionsView) return;
                     showCollections = collectionsView;
-                    Render(false);
+                    SyncFilterControls();
+                    if (button.IsMouseOver) System.Windows.Input.Keyboard.ClearFocus();
+                    onFilterChanged(false);
                 }, background: active ? "Accent" : "Surface", color: active ? "DarkInk" : "Dim");
                 button.Height = 34;
                 button.Padding = new Thickness(12, 0, 12, 0);
@@ -279,7 +334,116 @@ namespace LettList
                 if (!searchActive) expandedCollections.Remove(key);
                 expander.Content = null;
             };
+            expander.ContextMenu = name.Length > 0
+                ? CreateMenu(
+                    ("Переименовать подборку", () => EditCollection(name)),
+                    ("Добавить запись в подборку", () => EditTitle(null, name)),
+                    (null, null),
+                    ("Убрать подборку", () => ClearCollection(name)),
+                    ("Удалить подборку и записи", () => RemoveCollection(name)))
+                : CreateMenu(
+                    ("Назначить подборку", () => EditCollection("")));
             return expander;
+        }
+
+        private void EditCollection(string existingName)
+        {
+            var dialog = Dialog(existingName.Length == 0 ? "Назначить подборку" : "Редактировать подборку", 480, 320, out var panel);
+            var nameField = Field(panel, "Название подборки", existingName, 120);
+            List<Title> allMatches;
+            List<Title> catMatches;
+            CheckBox allSections = null;
+            if (existingName.Length > 0)
+            {
+                allMatches = library.Titles.Where(t => t.Collection == existingName).ToList();
+                catMatches = allMatches.Where(t => t.Category == category).ToList();
+                if (allMatches.Count > catMatches.Count)
+                {
+                    allSections = new CheckBox
+                    {
+                        Content = $"Применить ко всем разделам (всего {allMatches.Count})",
+                        Foreground = Brush("Ink"),
+                        IsChecked = true,
+                        Margin = new Thickness(0, 2, 0, 6)
+                    };
+                    panel.Children.Add(allSections);
+                }
+            }
+            else
+            {
+                catMatches = library.Titles.Where(t => t.Category == category && string.IsNullOrWhiteSpace(t.Collection)).ToList();
+                allMatches = catMatches;
+            }
+            var error = FormError(panel);
+            var confirm = Button("Сохранить", () =>
+            {
+                var next = nameField.Text.Trim();
+                if (next.Length == 0)
+                {
+                    error.Text = "Введите название подборки.";
+                    nameField.Focus();
+                    return;
+                }
+                if (next == existingName)
+                {
+                    dialog.Close();
+                    return;
+                }
+                var targets = allSections == null || allSections.IsChecked == true ? allMatches : catMatches;
+                var categories = new HashSet<string>();
+                foreach (var item in targets)
+                {
+                    item.Collection = next;
+                    categories.Add(item.Category);
+                }
+                foreach (var cat in categories)
+                {
+                    if (expandedCollections.Remove((cat, existingName)))
+                        expandedCollections.Add((cat, next));
+                }
+                if (collection == existingName) collection = next;
+                Save();
+                dialog.Close();
+                Render(false);
+                Message(existingName.Length == 0 ? $"Назначена подборка «{next}»." : $"Подборка переименована в «{next}».");
+            }, "check", "Accent", "DarkInk");
+            confirm.IsDefault = true;
+            DialogActions(panel, dialog, confirm);
+            dialog.Loaded += (_, __) => { nameField.Focus(); nameField.SelectAll(); };
+            dialog.ShowDialog();
+        }
+
+        private void ClearCollection(string name)
+        {
+            var targets = library.Titles.Where(t => t.Collection == name).ToList();
+            if (targets.Count == 0) return;
+            if (MessageBox.Show(this, $"Убрать подборку «{name}» у {targets.Count} записей? Сами записи останутся в списке.",
+                    "LettList", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            foreach (var item in targets) item.Collection = null;
+            expandedCollections.RemoveWhere(entry => entry.Folder == name);
+            if (collection == name) collection = null;
+            Save();
+            Render(false);
+            Message($"Подборка «{name}» убрана.");
+        }
+
+        private void RemoveCollection(string name)
+        {
+            var targets = library.Titles.Where(t => t.Collection == name).ToList();
+            if (targets.Count == 0) return;
+            if (MessageBox.Show(this, $"Удалить подборку «{name}» вместе с {targets.Count} записями?",
+                    "LettList", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            var removed = new HashSet<string>(targets.Select(t => t.Id));
+            var removedDemo = new HashSet<string>(targets.Where(t => t.Demo).Select(t => t.Id));
+            library.Titles.RemoveAll(t => removed.Contains(t.Id));
+            if (removedDemo.Count > 0)
+                library.History.RemoveAll(e => e.Demo && removedDemo.Contains(e.TitleId));
+            expandedCollections.RemoveWhere(entry => entry.Folder == name);
+            if (collection == name) collection = null;
+            if (!library.Titles.Any(t => t.Category == category)) category = "Тайтлы";
+            Save();
+            Render(false);
+            Message($"Удалена подборка «{name}» ({targets.Count}).");
         }
 
         private ViewportRows QueueRows(Title[] titles, bool insideFolder) =>
@@ -305,54 +469,213 @@ namespace LettList
                 resume = title.Next;
             }
 
-            var cover = Poster(title, 7, 100);
+            var cover = Poster(title, 10, 100);
             cover.Width = 34;
             cover.Height = 42;
             var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 10, 0) };
             labels.Children.Add(Text(title.Name, 14, bold: true));
             labels.Children.Add(Text(resume?.Short ?? title.Meta, 12, "Dim"));
             var card = new StackPanel();
+            var scale = new ScaleTransform(1, 1);
             FrameworkElement summary = null;
-            bool expanded = false;
+            bool expanded = expandedContinueTitleId == title.Id;
             Button details = null;
             var label = Split(cover, labels, GridLength.Auto, new GridLength(1, GridUnitType.Star));
             var marker = new ContentControl
             {
-                Content = Ui.Icon("up", 14, "Dim"),
+                Content = Ui.Icon(expanded ? "down" : "up", 14, "Dim"),
                 VerticalContentAlignment = VerticalAlignment.Center
             };
             details = Button("Сведения о тайтле", () =>
             {
-                if (summary == null)
-                {
-                    var info = new StackPanel { Margin = new Thickness(47, 4, 8, 6) };
-                    info.Children.Add(Text(TitleMetadata(title), 12, "Dim", wrap: true));
-                    info.Children.Add(Text(StatusName(title) + " · " + title.Progress, 12, "Dim", wrap: true));
-                    if (!string.IsNullOrWhiteSpace(resume?.Name))
-                        info.Children.Add(Text(resume.Name, 12, "Ink", wrap: true));
-                    summary = info;
-                    card.Children.Insert(0, summary);
-                }
+                Motion.Pulse(scale);
+                EnsureSummary();
                 expanded = !expanded;
+                expandedContinueTitleId = expanded ? title.Id : null;
                 summary.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
                 marker.Content = Ui.Icon(expanded ? "down" : "up", 14, "Dim");
                 AutomationProperties.SetItemStatus(details, expanded ? "Раскрыто" : "Свёрнуто");
                 if (expanded) Motion.Reveal(summary, 4, 150, .5);
             }, background: null);
             details.Content = Split(label, marker);
+            details.Style = (Style)FindResource("RowPill");
             details.Height = 46;
             details.Padding = new Thickness(4, 0, 8, 0);
             details.Margin = new Thickness(0, 0, 8, 0);
+            details.BorderThickness = new Thickness(0);
             details.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             details.ToolTip = "Сведения о тайтле";
 
-            var play = Button("Продолжить", () => OpenTitle(title, resume), "play", "Accent", "DarkInk");
+            var play = Button("Продолжить", () =>
+            {
+                expandedContinueTitleId = null;
+                DismissContinueCard(animate: true);
+                OpenTitle(title, resume);
+            }, "play", "Accent", "DarkInk");
             play.Height = 34;
             card.Children.Add(Split(details, play));
-            var border = Card(card, padding: new Thickness(6), outlined: true);
+            if (expanded)
+            {
+                EnsureSummary();
+                summary.Visibility = Visibility.Visible;
+                AutomationProperties.SetItemStatus(details, "Раскрыто");
+            }
+            var border = Card(card, radius: 22, padding: new Thickness(7), outlined: false);
+            border.RenderTransformOrigin = new Point(.5, .5);
+            border.RenderTransform = scale;
             border.MaxWidth = 560;
             border.MinWidth = compact ? 320 : 420;
             return border;
+
+            void EnsureSummary()
+            {
+                if (summary != null) return;
+                var info = new StackPanel { Margin = new Thickness(10, 6, 10, 8) };
+                info.Children.Add(Text(TitleMetadata(title), 12, "Dim", wrap: true));
+                info.Children.Add(Text(StatusName(title) + " · " + title.Progress, 12, "Dim", wrap: true));
+                if (!string.IsNullOrWhiteSpace(resume?.Name))
+                    info.Children.Add(Text(resume.Name, 12, "Ink", wrap: true));
+
+                var notesBox = Input("Заметки к тайтлу", title.Notes ?? "", 1000);
+                notesBox.AcceptsReturn = true;
+                notesBox.TextWrapping = TextWrapping.Wrap;
+                notesBox.Height = double.NaN;
+                notesBox.MinHeight = 52;
+                notesBox.MaxHeight = 108;
+                notesBox.VerticalContentAlignment = VerticalAlignment.Top;
+                notesBox.Padding = new Thickness(12, 8, 12, 8);
+                notesBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+                var notesHint = Text("Заметки к тайтлу…", 13, "Quiet");
+                notesHint.Margin = new Thickness(13, 9, 12, 8);
+                notesHint.VerticalAlignment = VerticalAlignment.Top;
+                notesHint.IsHitTestVisible = false;
+                notesHint.Visibility = string.IsNullOrEmpty(notesBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                var notesGrid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+                notesGrid.Children.Add(notesBox);
+                notesGrid.Children.Add(notesHint);
+                info.Children.Add(notesGrid);
+
+                var notesTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+                void CommitNotes()
+                {
+                    notesTimer.Stop();
+                    var trimmed = notesBox.Text.Trim();
+                    if (trimmed == (title.Notes ?? "")) return;
+                    title.Notes = trimmed.Length == 0 ? null : trimmed;
+                    Save();
+                }
+                notesTimer.Tick += (_, __) => CommitNotes();
+                notesBox.TextChanged += (_, __) =>
+                {
+                    notesHint.Visibility = string.IsNullOrEmpty(notesBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+                    notesTimer.Stop();
+                    notesTimer.Start();
+                };
+                notesBox.LostFocus += (_, __) => CommitNotes();
+                notesBox.Unloaded += (_, __) => CommitNotes();
+
+                if (title.SequelDate > 0)
+                {
+                    var when = LocalTime(title.SequelDate).Date;
+                    var sequelBtn = Button($"Продолжение · {when:dd.MM.yyyy}", () => EditSequelDate(title), "bell", "Raised", "Ink");
+                    sequelBtn.Height = 32;
+                    sequelBtn.FontSize = 12.5;
+                    var countdown = Text(SequelStatusText(when), 12, "Dim");
+                    countdown.Margin = new Thickness(9, 0, 0, 0);
+                    var sequelRow = Row(sequelBtn, countdown);
+                    sequelRow.Margin = new Thickness(0, 8, 0, 0);
+                    info.Children.Add(sequelRow);
+                }
+                else
+                {
+                    var sequelBtn = Button("Продолжение будет", () => EditSequelDate(title), "bell", "Raised", "Ink");
+                    sequelBtn.Height = 32;
+                    sequelBtn.FontSize = 12.5;
+                    sequelBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                    sequelBtn.Margin = new Thickness(0, 8, 0, 0);
+                    info.Children.Add(sequelBtn);
+                }
+
+                summary = info;
+                card.Children.Insert(0, summary);
+            }
+        }
+
+        private static string SequelStatusText(DateTime when)
+        {
+            int days = (when.Date - DateTime.Today).Days;
+            if (days > 1) return $"через {days} дн.";
+            if (days == 1) return "завтра";
+            if (days == 0) return "сегодня";
+            return "уже вышло";
+        }
+
+        private void EditSequelDate(Title title)
+        {
+            var dialog = Dialog("Продолжение тайтла", 470, 355, out var panel);
+            panel.Children.Add(Text(title.Name, 15, bold: true, wrap: true));
+            var note = Text("Укажите дату выхода продолжения — приложение напомнит за 3 дня до неё.", 13, "Dim", wrap: true);
+            note.Margin = new Thickness(0, 3, 0, 4);
+            panel.Children.Add(note);
+            var dateField = Field(panel, "Дата · ДД.ММ.ГГГГ",
+                title.SequelDate > 0 ? LocalTime(title.SequelDate).ToString("dd.MM.yyyy", Russian) : "", 20);
+            var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            Quick("Через неделю", () => DateTime.Today.AddDays(7));
+            Quick("Через месяц", () => DateTime.Today.AddMonths(1));
+            Quick("Через 3 месяца", () => DateTime.Today.AddMonths(3));
+            var clearDate = Button("Убрать дату", () => dateField.Clear(), background: null);
+            clearDate.Height = 32;
+            clearDate.Margin = new Thickness(0, 0, 6, 6);
+            quick.Children.Add(clearDate);
+            panel.Children.Add(quick);
+            var error = FormError(panel);
+            var confirm = Button("Сохранить", () =>
+            {
+                var raw = dateField.Text.Trim();
+                if (raw.Length == 0)
+                {
+                    title.SequelDate = 0;
+                    title.SequelNotified = false;
+                    Save();
+                    dialog.Close();
+                    Render(false);
+                    Message("Дата продолжения убрана.");
+                    return;
+                }
+                DateTime local;
+                if (DateTime.TryParseExact(raw, "dd.MM.yyyy", Russian, DateTimeStyles.None, out var date))
+                    local = date.Date.AddHours(10);
+                else if (!DateTime.TryParseExact(raw, DatePattern, Russian, DateTimeStyles.None, out local))
+                {
+                    error.Text = "Введите дату в формате ДД.ММ.ГГГГ, например " + DateTime.Today.AddMonths(1).ToString("dd.MM.yyyy", Russian) + ".";
+                    dateField.Focus();
+                    return;
+                }
+                if (TimeZoneInfo.Local.IsInvalidTime(local))
+                {
+                    error.Text = "Введите дату в формате ДД.ММ.ГГГГ, например " + DateTime.Today.AddMonths(1).ToString("dd.MM.yyyy", Russian) + ".";
+                    dateField.Focus();
+                    return;
+                }
+                title.SequelDate = local.ToUniversalTime().Ticks;
+                title.SequelNotified = false;
+                Save();
+                dialog.Close();
+                Render(false);
+                Message($"Напоминание о продолжении: {local:dd.MM.yyyy}.");
+            }, "check", "Accent", "DarkInk");
+            confirm.IsDefault = true;
+            DialogActions(panel, dialog, confirm);
+            dialog.Loaded += (_, __) => { dateField.Focus(); dateField.SelectAll(); };
+            dialog.ShowDialog();
+
+            void Quick(string label, Func<DateTime> date)
+            {
+                var button = Button(label, () => dateField.Text = date().ToString("dd.MM.yyyy", Russian));
+                button.Height = 32;
+                button.Margin = new Thickness(0, 0, 6, 6);
+                quick.Children.Add(button);
+            }
         }
 
         private static Grid Progress(int value, int total, int width)
@@ -380,11 +703,12 @@ namespace LettList
             }, background: null);
             row.PreviewMouseLeftButtonDown += (_, e) =>
             {
-                if (e.ClickCount != 2 || selectedQueueRow != row) return;
+                if (e.ClickCount != 2) return;
                 e.Handled = true;
                 OpenTitle(title);
             };
             AutomationProperties.SetHelpText(row, OpenTitleHint);
+            row.Style = (Style)FindResource("RowPill");
             row.Tag = title;
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             row.Height = insideFolder ? FolderRowHeight : QueueRowHeight;
@@ -404,7 +728,7 @@ namespace LettList
                 if (selectedQueueRow == row) selectedQueueRow = null;
             };
             row.Padding = new Thickness(5, 0, insideFolder ? 6 : 10, 0);
-            var artwork = Poster(title, 7, 100);
+            var artwork = Poster(title, 9, 100);
             artwork.Width = insideFolder ? 29 : 33;
             artwork.Height = insideFolder ? 38 : 42;
             artwork.VerticalAlignment = VerticalAlignment.Center;
@@ -435,7 +759,7 @@ namespace LettList
                 {
                     var status = Text(StatusName(title), 11.5, "Dim", true);
                     status.TextAlignment = TextAlignment.Center;
-                    var chip = Card(status, 8, "Raised", new Thickness(6, 3, 6, 3));
+                    var chip = Card(status, 12, "Raised", new Thickness(6, 3, 6, 3));
                     chip.Width = 93;
                     chip.VerticalAlignment = VerticalAlignment.Center;
                     indicator.Children.Add(chip);
@@ -452,10 +776,24 @@ namespace LettList
                 Padding = new Thickness(8), MaxWidth = 340
             };
             var menu = new ContextMenu { Items = { summary } };
+            menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
+            AddMenuItem("Редактировать", () => EditTitle(title));
+            AddMenuItem("Открыть карточку", () => OpenTitle(title));
+            if (title.Category != "Ссылки")
+                AddMenuItem("Найти обложку", () => QueueCover(title, retry: true, feedback: true));
+            menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
+            AddMenuItem("Удалить из очереди", () => RemoveTitle(title));
             menu.Opened += (_, __) => summary.Header = TitleSummary(title, title.Next);
             menu.Closed += (_, __) => summary.Header = null;
             row.ContextMenu = menu;
             return row;
+
+            void AddMenuItem(string label, Action action)
+            {
+                var item = new MenuItem { Header = label };
+                item.Click += (_, __) => action();
+                menu.Items.Add(item);
+            }
         }
 
         private string StatusName(Title title) =>
@@ -466,7 +804,7 @@ namespace LettList
 
         private FrameworkElement TitleSummary(Title title, Episode next)
         {
-            var cover = Poster(title, 8, 144);
+            var cover = Poster(title, 10, 144);
             cover.Width = 48;
             cover.Height = 64;
             cover.VerticalAlignment = VerticalAlignment.Top;

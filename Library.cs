@@ -16,6 +16,13 @@ namespace LettList
         public BridgeSettings Bridge { get; set; } = new BridgeSettings();
         public string ThemeId { get; set; } = "silver";
         public bool RailCentered { get; set; }
+        public double? WindowWidth { get; set; }
+        public double? WindowHeight { get; set; }
+        public double? WindowLeft { get; set; }
+        public double? WindowTop { get; set; }
+        public bool WindowMaximized { get; set; }
+        public bool TrackerEnabled { get; set; } = true;
+        public string TrackerToken { get; set; }
     }
 
     internal sealed class Title : INotifyPropertyChanged
@@ -49,6 +56,9 @@ namespace LettList
         public string Status { get; set; } = "planned";
         public bool Demo { get; set; }
         public long LastOpened { get; set; }
+        public string Notes { get; set; }
+        public long SequelDate { get; set; }
+        public bool SequelNotified { get; set; }
         public List<Episode> Episodes { get; set; } = new List<Episode>();
         public List<string> Watched { get; set; } = new List<string>();
 

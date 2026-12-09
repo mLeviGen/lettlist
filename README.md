@@ -1,51 +1,55 @@
-# LettList
+# Watch Queue & Tasks
 
-LettList — локальная очередь просмотра и дела с напоминаниями в семействе LettCups. Первое окно показывает очередь с демонстрационными тайтлами. В меню рядом с кнопкой добавления можно убрать примеры и начать со своего списка.
+A lightweight local desktop app for tracking watch queues, reading lists, bookmarks, statistics, and tasks with reminders, paired with an optional LAN sync bridge and Android client.
 
-## Windows
+## Features
 
-Запустите `LettList.exe` на Windows 10/11 с .NET Framework 4.8+. Установка приложения и учётная запись не требуются. Кнопка закрытия убирает окно в трей. Полный выход доступен в меню значка в трее.
+- **Watch queue & collections**: organize shows, anime, movies, reading items, and bookmarks into collections, track episode progress, and jump back in from the floating Continue bar.
+- **Catalog & covers**: search TVmaze for episode lists and fetch posters automatically or set custom cover images.
+- **Notes & continuation reminders**: attach notes to titles and schedule a date reminder ahead of upcoming seasons/releases.
+- **Bookmark import**: import browser HTML exports or plain text link lists.
+- **Tasks & reminders**: local to-do list with scheduled Windows notifications and system tray support.
+- **Themes & layout**: 20 built-in dark and light themes, customizable sidebar position, and remembered window size/position.
+- **Local sync bridge & Android**: optional self-hosted HTTP bridge (port `4535`) for syncing data across devices.
 
-Кнопка меню слева от названия открывает команды окна и настройки. В настройках можно выбрать серебристую тему LettList, Material Dark, Material Light или Midnight. Приложение применяет тему сразу и сохраняет выбор локально. Проверка обновлений использует GitHub CLI с доступом к приватному репозиторию.
+## Running on Windows
 
-## Очередь просмотра
+Download the latest release binary from the **Releases** page and run it on Windows 10/11 (.NET Framework 4.8+). No installer or account is required.
 
-- **Добавить тайтл** ищет по каталогу TVmaze. Для сериала приложение получает вышедшие серии и строит два списка выбора. Некоторые аниме, в том числе Naruto, каталог группирует по годам.
-- **Импорт закладок** принимает HTML-экспорт браузера и TXT со ссылками по одной на строке. Строка `http://./` начинает следующую подборку. В TXT также можно задать заголовок `[Подборка]` и строки «название, тип, ссылка» с табуляцией между полями.
-- В очереди можно фильтровать тайтлы, чтение и ссылки по подборкам. Закладки открываются как сохранённые страницы. Для тайтла можно привязать TVmaze, сохранив исходную закладку, или задать сезоны вручную.
-- **Серия просмотрена** ставит отметку и выбирает первую оставшуюся серию. Очередь поднимает недавно открытые тайтлы среди тех, которые вы смотрите. Переход на сайт и отметка просмотра учитываются отдельно.
-- Нижняя панель показывает последнее аниме с отметкой просмотра. **Продолжить** открывает следующую серию после последней отметки. Обложки видимых тайтлов ищутся автоматически в Shikimori и TVmaze. Для всей очереди есть команда **Найти недостающие обложки** в меню `⋯`.
-- При открытии сохранённого тайтла LettList проверяет серии, если последнее успешное обновление было более 12 часов назад. Из меню карточки также можно обновить их вручную. Ручная разбивка на сезоны отключает фоновое обновление данного тайтла.
-- **Статистика** показывает открытия карточек, отмеченные серии, длительность по каталогу и активность за семь дней. История примеров доступна отдельно от личной.
+Data is stored locally in `%LOCALAPPDATA%\LettList\library.json`. Use `--data <path>` to launch with a separate data folder.
 
-## Дела и напоминания
+## Building from Source
 
-Назначьте делу дату и время напоминания. Уведомления Windows работают, пока приложение запущено, включая работу в трее. После запуска приложение покажет пропущенные напоминания для незавершённых дел.
+### Windows Desktop
 
-## Мост и Android
-
-1. Запустите **LettList-bridge.exe** на ПК и оставьте окно моста открытым. Он покажет адрес для ПК, адрес для телефона и сгенерированный ключ. По умолчанию мост слушает порт 4535.
-2. В LettList на Windows откройте **Очередь → ⋯ → Мост LettList**. Укажите показанный адрес ПК, обычно `http://127.0.0.1:4535`, и ключ.
-3. Установите APK на Android. В приложении откройте значок облака и введите адрес телефона из окна моста и тот же ключ. Для адресов домашней сети оба устройства должны быть в одной сети. Для удалённого доступа используйте HTTPS или приватную VPN.
-
-Мост переносит тайтлы, подборки, серии, отметки, историю и дела. Приложения сохраняют изменения локально и передают их при восстановлении связи. Правки разных тайтлов, дел и отметок сливаются. При одновременной правке одной записи применяется последняя принятая мостом версия этой записи. Каждое устройство доставляет уведомления локально.
-
-На Android доступны поиск по TVmaze, ручная настройка серий, закладки, дела и статистика. Приложение использует стандартные уведомления Android. Устройство может отложить уведомление в спящем режиме.
-
-## Данные и сборка
-
-Список, настройки и история лежат в `%LOCALAPPDATA%\LettList\library.json`. Предыдущее сохранение хранится рядом как `library.json.bak`. Папку данных можно открыть из меню очереди. Сетевой доступ нужен для поиска, обновления каталога и загрузки обложек. Синхронизация включается в настройках моста. Демонстрационные тайтлы и демонстрационная история хранятся на устройстве.
-
-Для сборки нужны .NET SDK, инструменты Windows Desktop и .NET Framework 4.8 Developer Pack.
+Requires .NET SDK, Windows Desktop build tools, and .NET Framework 4.8 Developer Pack:
 
 ```powershell
 dotnet build -c Release
 ```
 
-Исполняемый файл находится в `bin/Release/net48`. Для проверки на отдельных данных запустите `LettList.exe --data <путь>`.
+Output binary: `bin/Release/net48/`.
 
-Мост собирается с Dart SDK командой `dart compile exe bridge/bin/bridge.dart -o lettlist-bridge`. На Linux можно собрать контейнер из `bridge/Dockerfile`. У моста есть параметры `--host`, `--port`, `--data-dir` и переменная окружения `LETTLIST_BRIDGE_KEY`. Для Docker сохраните каталог `/data` в отдельном томе. Храните ключ в личных настройках устройств.
+### Sync Bridge (optional)
 
-APK собирается из каталога `mobile` командой `flutter build apk --release --split-per-abi`. Локальные APK подписываются ключом для тестовой установки.
+Requires Dart SDK:
 
-Метаданные сериалов и демонстрационный набор получены из [TVmaze](https://www.tvmaze.com/api) и распространяются по [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Постеры загружаются с CDN TVmaze.
+```powershell
+dart compile exe bridge/bin/bridge.dart -o bridge
+```
+
+Or build the container image from `bridge/Dockerfile`. Supported flags: `--host`, `--port`, `--data-dir`, and environment variable `LETTLIST_BRIDGE_KEY`.
+
+### Android Client (optional)
+
+Requires Flutter SDK:
+
+```powershell
+cd mobile
+flutter pub get
+flutter build apk --release --split-per-abi
+```
+
+## Attribution
+
+Show metadata and sample data are sourced from [TVmaze](https://www.tvmaze.com/api) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "Watch Queue Tracker",
+  "version": "0.1.0",
+  "description": "Tracks watched video minutes and episode progress locally for the desktop watch queue app.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "watch-queue-tracker@local",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "http://127.0.0.1:4536/*"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "browser_action": {
+    "default_popup": "popup.html",
+    "default_title": "Watch Queue Tracker"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

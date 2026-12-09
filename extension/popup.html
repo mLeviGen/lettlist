@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Watch Queue Tracker</title>
+  <style>
+    :root {
+      --ground: #141416;
+      --surface: #1C1C1F;
+      --raised: #252528;
+      --hover: #36363B;
+      --edge: #303034;
+      --ink: #F3F3F5;
+      --dim: #A8A8B1;
+      --quiet: #85858F;
+      --accent: #E4E4EB;
+      --dark-ink: #17171A;
+      --error: #F1AAA8;
+      --ok: #7CD992;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 328px;
+      background: var(--ground);
+      color: var(--ink);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .root {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 2px 2px 4px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--quiet);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--dim);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--quiet);
+      flex-shrink: 0;
+    }
+
+    .badge.is-connected {
+      color: var(--ink);
+      border-color: rgba(124, 217, 146, 0.35);
+      background: rgba(124, 217, 146, 0.08);
+    }
+
+    .badge.is-connected .badge-dot {
+      background: var(--ok);
+    }
+
+    .badge.is-unauthorized {
+      color: var(--error);
+      border-color: rgba(241, 170, 168, 0.38);
+      background: rgba(241, 170, 168, 0.08);
+    }
+
+    .badge.is-unauthorized .badge-dot {
+      background: var(--error);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .toggle-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .toggle-desc {
+      font-size: 11px;
+      color: var(--quiet);
+    }
+
+    .switch {
+      position: relative;
+      width: 40px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: var(--raised);
+      border: 1px solid var(--edge);
+      border-radius: 999px;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: var(--dim);
+      transition: transform 0.16s ease, background 0.16s ease;
+    }
+
+    .switch input:checked + .slider {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(18px);
+      background: var(--dark-ink);
+    }
+
+    .switch input:focus-visible + .slider {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .stats-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .stat-block {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      color: var(--quiet);
+    }
+
+    .title-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .last-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .last-title.is-empty {
+      color: var(--quiet);
+      font-weight: 400;
+    }
+
+    .ep-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--raised);
+      border: 1px solid var(--edge);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .ep-pill.is-hidden {
+      display: none;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--edge);
+      opacity: 0.7;
+    }
+
+    .session-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .session-value {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 11px;
+      color: var(--dim);
+      margin-bottom: 5px;
+    }
+
+    .input-wrap {
+      display: flex;
+      align-items: center;
+      background: var(--raised);
+      border: 1px solid var(--edge);
+      border-radius: 12px;
+      overflow: hidden;
+      transition: border-color 0.14s ease;
+    }
+
+    .input-wrap:focus-within {
+      border-color: var(--quiet);
+    }
+
+    .token-input {
+      flex: 1;
+      min-width: 0;
+      height: 36px;
+      padding: 0 10px 0 12px;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    .token-input::placeholder {
+      color: var(--quiet);
+    }
+
+    .eye-btn {
+      height: 36px;
+      padding: 0 10px;
+      background: transparent;
+      border: none;
+      color: var(--dim);
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      transition: color 0.14s ease;
+    }
+
+    .eye-btn:hover {
+      color: var(--ink);
+    }
+
+    .primary-btn {
+      width: 100%;
+      height: 36px;
+      border: none;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--dark-ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.14s ease, transform 0.08s ease;
+    }
+
+    .primary-btn:hover {
+      opacity: 0.92;
+    }
+
+    .primary-btn:active {
+      transform: scale(0.98);
+    }
+
+    .primary-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+      transform: none;
+    }
+
+    .feedback {
+      font-size: 11px;
+      color: var(--quiet);
+      min-height: 15px;
+    }
+
+    .feedback.is-ok {
+      color: var(--ok);
+    }
+
+    .feedback.is-error {
+      color: var(--error);
+    }
+  </style>
+</head>
+<body>
+  <div class="root">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-title">Watch Queue Tracker</span>
+        <span class="brand-sub">127.0.0.1:4536</span>
+      </div>
+      <div id="statusBadge" class="badge">
+        <span class="badge-dot"></span>
+        <span id="statusText">Нет связи</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <label class="toggle-row" for="enabledToggle">
+        <div class="toggle-text">
+          <span class="toggle-title">Отслеживание видео</span>
+          <span id="enabledDesc" class="toggle-desc">Активно во всех вкладках</span>
+        </div>
+        <span class="switch">
+          <input id="enabledToggle" type="checkbox" />
+          <span class="slider"></span>
+        </span>
+      </label>
+    </section>
+
+    <section class="card stats-grid">
+      <div class="stat-block">
+        <span class="stat-label">Последний просмотр</span>
+        <div class="title-line">
+          <span id="lastTitle" class="last-title is-empty">Пока ничего не обнаружено</span>
+          <span id="lastEpisode" class="ep-pill is-hidden"></span>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="session-row">
+        <span class="stat-label">Учтено за сессию</span>
+        <span id="sessionMinutes" class="session-value">0 мин</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div>
+        <label class="field-label" for="tokenInput">Токен доступа</label>
+        <div class="input-wrap">
+          <input
+            id="tokenInput"
+            class="token-input"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Вставьте токен из приложения"
+          />
+          <button id="toggleVisibilityBtn" class="eye-btn" type="button">Показать</button>
+        </div>
+      </div>
+      <button id="saveBtn" class="primary-btn" type="button">Сохранить и проверить</button>
+      <div id="feedbackText" class="feedback"></div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

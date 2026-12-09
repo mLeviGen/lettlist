@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -18,9 +21,18 @@ namespace LettList
 {
     public partial class MainWindow
     {
-        private static readonly Uri Releases = new Uri("https://github.com/mLeviGen/lettlist/tags");
+        private static readonly Uri Releases = new Uri("https://github.com/mLeviGen/lettlist/releases");
+        private static readonly HttpClient UpdateClient = CreateUpdateClient();
         private static readonly Version Installed = Version.Parse(typeof(App).Assembly.GetName().Version.ToString(3));
         private bool checkingVersion;
+
+        private static HttpClient CreateUpdateClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("LettList/1.0");
+            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+            return client;
+        }
 
         private void InitializeCaption()
         {
@@ -89,6 +101,7 @@ namespace LettList
             burger = Button("Меню окна", () => ShowWindowMenu(burger), "menu", null, "Dim", true);
             burger.Width = 34;
             burger.Height = 34;
+            burger.BorderThickness = new Thickness(0);
             burger.Margin = new Thickness(0, 0, 4, 0);
             WindowMenuSlot.Content = burger;
             NavigationButtons.Children.Clear();
@@ -100,16 +113,22 @@ namespace LettList
 
         private static Button HistoryButton(string label, string icon, Action click)
         {
-            var button = Button(label, click, icon, null, "Dim", true);
+            Button button = null;
+            button = Button(label, () =>
+            {
+                click();
+                if (button.IsMouseOver) Keyboard.ClearFocus();
+            }, icon, null, "Dim", true);
             button.Height = 34;
             button.Width = 34;
+            button.BorderThickness = new Thickness(0);
             ToolTipService.SetShowOnDisabled(button, true);
             return button;
         }
 
         private void ShowWindowMenu(Button anchor)
         {
-            if (CloseWindowMenu(restoreFocus: true)) return;
+            if (CloseWindowMenu(restoreFocus: false)) return;
             var isMax = WindowState == WindowState.Maximized;
             (string Label, Action Run)[] items =
             {
@@ -124,10 +143,9 @@ namespace LettList
                 ("Проверить обновления", CheckVersion)
             };
 
-            var actions = new StackPanel();
+            var actions = new StackPanel { Focusable = true, FocusVisualStyle = null };
             KeyboardNavigation.SetDirectionalNavigation(actions, KeyboardNavigationMode.Cycle);
             KeyboardNavigation.SetTabNavigation(actions, KeyboardNavigationMode.Cycle);
-            Button first = null;
             foreach (var (label, run) in items)
             {
                 if (label == null)
@@ -140,7 +158,7 @@ namespace LettList
                 }
                 var button = Button(label, () =>
                 {
-                    CloseWindowMenu(restoreFocus: true);
+                    CloseWindowMenu(restoreFocus: false);
                     run();
                 }, background: null);
                 button.Height = 34;
@@ -149,7 +167,6 @@ namespace LettList
                 button.HorizontalContentAlignment = HorizontalAlignment.Left;
                 button.Padding = new Thickness(12, 0, 12, 0);
                 actions.Children.Add(button);
-                first ??= button;
             }
 
             var below = anchor.TranslatePoint(new Point(0, anchor.ActualHeight), WindowMenuLayer);
@@ -159,20 +176,20 @@ namespace LettList
                 Margin = new Thickness(below.X, below.Y + 10, 0, 0), Background = Brushes.Transparent
             };
             menu.Children.Add(new PopupBackdrop { BackdropSource = Workspace });
-            var frame = Card(actions, radius: 12, padding: new Thickness(4), outlined: true);
+            var frame = Card(actions, radius: 16, padding: new Thickness(5), outlined: false);
             frame.Background = Brushes.Transparent;
             menu.Children.Add(frame);
 
             WindowMenuLayer.Children.Add(menu);
             WindowMenuLayer.Visibility = Visibility.Visible;
-            first?.Focus();
+            actions.Focus();
             Motion.Reveal(menu, milliseconds: 130, from: .7);
         }
 
         private void WindowMenuLayerMouseDown(object sender, MouseButtonEventArgs e)
         {
             if (e.OriginalSource != WindowMenuLayer) return;
-            CloseWindowMenu(restoreFocus: true);
+            CloseWindowMenu(restoreFocus: false);
             e.Handled = true;
         }
 
@@ -219,10 +236,11 @@ namespace LettList
                     "Обновление LettList", MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (answer == MessageBoxResult.Yes) Launch(Releases);
             }
-            catch (Exception ex) when (ex is Win32Exception || ex is InvalidOperationException || ex is TimeoutException)
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException ||
+                ex is InvalidOperationException || ex is TimeoutException || ex is ArgumentException)
             {
                 var answer = MessageBox.Show(this,
-                    "Проверка приватного репозитория не удалась. Открыть список версий в браузере?",
+                    "Не удалось проверить обновления. Открыть страницу релизов в браузере?",
                     "Версии LettList", MessageBoxButton.YesNo, MessageBoxImage.Information);
                 if (answer == MessageBoxResult.Yes) Launch(Releases);
             }
@@ -234,52 +252,58 @@ namespace LettList
 
         private static async Task<Version> LatestVersion()
         {
-            var start = new ProcessStartInfo
+            var json = new JavaScriptSerializer();
+            using (var releaseResponse = await UpdateClient.GetAsync("https://api.github.com/repos/mLeviGen/lettlist/releases/latest"))
             {
-                FileName = "gh.exe",
-                Arguments = "api repos/mLeviGen/lettlist/tags?per_page=30 --jq .[].name",
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true
-            };
-            start.EnvironmentVariables["GH_PROMPT_DISABLED"] = "1";
-            using var gh = Process.Start(start) ?? throw new InvalidOperationException();
-            var output = gh.StandardOutput.ReadToEndAsync();
-            var errors = gh.StandardError.ReadToEndAsync();
-            if (!await Task.Run(() => gh.WaitForExit(8000)))
-            {
-                try { gh.Kill(); } catch (InvalidOperationException) { }
-                throw new TimeoutException();
+                if (releaseResponse.IsSuccessStatusCode)
+                {
+                    var body = json.Deserialize<Dictionary<string, object>>(await releaseResponse.Content.ReadAsStringAsync());
+                    if (body != null && body.TryGetValue("tag_name", out var raw) &&
+                        TryParseReleaseVersion(raw as string, out var releaseVersion))
+                        return releaseVersion;
+                }
             }
-            await errors;
-            if (gh.ExitCode != 0) throw new InvalidOperationException();
-            return (await output).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => Version.TryParse(line.Trim().TrimStart('v'), out var version) ? version : null)
-                .Where(version => version != null && version.Build >= 0 && version.Revision < 0)
-                .OrderByDescending(version => version).FirstOrDefault() ?? throw new InvalidOperationException();
+
+            using var tagsResponse = await UpdateClient.GetAsync("https://api.github.com/repos/mLeviGen/lettlist/tags?per_page=30");
+            if (!tagsResponse.IsSuccessStatusCode) throw new InvalidOperationException();
+            var tags = json.Deserialize<List<Dictionary<string, object>>>(await tagsResponse.Content.ReadAsStringAsync());
+            return tags?.Select(item => item != null && item.TryGetValue("name", out var name) &&
+                    TryParseReleaseVersion(name as string, out var version) ? version : null)
+                .Where(version => version != null)
+                .OrderByDescending(version => version)
+                .FirstOrDefault() ?? throw new InvalidOperationException();
+
+            static bool TryParseReleaseVersion(string tag, out Version version)
+            {
+                version = null;
+                return !string.IsNullOrWhiteSpace(tag) &&
+                    Version.TryParse(tag.Trim().TrimStart('v', 'V'), out version) &&
+                    version.Build >= 0 && version.Revision < 0;
+            }
         }
 
         private void RenderSettings()
         {
             Header("Настройки", null);
             Section("Тема");
-            var cards = new UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 0) };
+            var cards = new UniformGrid { Columns = compact ? 2 : 3, Margin = new Thickness(-4, 0, -4, 0) };
             foreach (var preset in ThemePreset.All)
             {
                 var active = (library.ThemeId ?? "silver") == preset.Id;
                 var surface = new StackPanel();
                 var strip = new Border
                 {
-                    Background = preset.Ground, CornerRadius = new CornerRadius(12),
+                    Background = preset.Ground, CornerRadius = new CornerRadius(16),
                     Padding = new Thickness(11), Margin = new Thickness(0, 0, 0, 7), Height = 63
                 };
                 var highlight = new Border
                 {
-                    Background = preset.Surface, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 4),
+                    Background = preset.Surface, CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 4, 10, 4),
                     Child = new TextBlock { Text = "LettList", Foreground = preset.Ink, FontWeight = FontWeights.SemiBold }
                 };
                 var dot = new Border
                 {
-                    Background = preset.Accent, CornerRadius = new CornerRadius(13), Width = 27, Height = 27,
+                    Background = preset.Accent, CornerRadius = new CornerRadius(14), Width = 27, Height = 27,
                     Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
                 };
                 dot.Child = new TextBlock
@@ -300,7 +324,7 @@ namespace LettList
                     ThemePreset.Apply(preset.Id);
                     CreateWindowMenu();
                     ApplyCaptionTheme();
-                    Render(false, animate: true);
+                    Render(false, animate: false);
                     Save();
                 }, background: "Surface");
                 option.HorizontalContentAlignment = HorizontalAlignment.Stretch;

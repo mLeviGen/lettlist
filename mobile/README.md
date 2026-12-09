@@ -1,6 +1,6 @@
-# LettList для Android
+# Android Client
 
-Мобильный клиент использует тот же мост, что и LettList для Windows. Адрес и ключ настраиваются через значок облака. Подробности подключения есть в [основном README](../README.md).
+Mobile companion client using the local sync bridge. Configure the bridge address and key via the cloud icon inside the app. See the [root README](../README.md) for general details.
 
 ```text
 flutter pub get
@@ -9,4 +9,4 @@ flutter test
 flutter build apk --release --split-per-abi
 ```
 
-APK для телефона на ARM64 находится в `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. Сборка подписана для локальной тестовой установки.
+ARM64 release APK output: `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`.

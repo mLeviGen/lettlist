@@ -28,12 +28,16 @@ namespace LettList
             this.createRow = createRow;
             Loaded += (_, __) =>
             {
+                viewport.LayoutUpdated -= ViewportLayoutUpdated;
                 viewport.LayoutUpdated += ViewportLayoutUpdated;
+                viewport.ScrollChanged -= ViewportScrollChanged;
+                viewport.ScrollChanged += ViewportScrollChanged;
                 ScheduleUpdate();
             };
             Unloaded += (_, __) =>
             {
                 viewport.LayoutUpdated -= ViewportLayoutUpdated;
+                viewport.ScrollChanged -= ViewportScrollChanged;
                 CancelUpdate();
             };
             IsVisibleChanged += (_, __) =>
@@ -60,7 +64,11 @@ namespace LettList
 
         private bool CanRealize => IsLoaded && IsVisible && viewport.ActualHeight > 0 && IsDescendantOf(viewport);
 
-        private void ViewportLayoutUpdated(object sender, EventArgs e)
+        private void ViewportLayoutUpdated(object sender, EventArgs e) => CheckViewport();
+
+        private void ViewportScrollChanged(object sender, ScrollChangedEventArgs e) => CheckViewport();
+
+        private void CheckViewport()
         {
             if (!CanRealize || pending != null) return;
             double top = TranslatePoint(new Point(), viewport).Y;

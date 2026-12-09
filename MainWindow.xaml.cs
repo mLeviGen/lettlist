@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using static LettList.Ui;
 
@@ -23,6 +24,7 @@ namespace LettList
         private readonly HashSet<string> refreshing = new HashSet<string>();
         private readonly DispatcherTimer reminderPoll = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private readonly DispatcherTimer feedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        private readonly DispatcherTimer windowBoundsSave = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         private readonly Dictionary<string, string> statuses = new Dictionary<string, string>
         {
             ["watching"] = "Смотрю", ["planned"] = "В планах", ["done"] = "Просмотрено"
@@ -48,23 +50,48 @@ namespace LettList
         private string query = "";
         private CancellationTokenSource pageLoad;
         private double? pendingScroll;
+        private int continueDockRevision;
+        private bool continueDismissing;
+        private int feedbackRevision;
+        private TrackerServer trackerServer;
+        private readonly Dictionary<string, double> trackedSeconds = new Dictionary<string, double>();
+        private readonly HashSet<string> autoMarkedKeys = new HashSet<string>();
+        private string lastTrackedSummary;
 
         internal MainWindow(LibraryStore store, Library library)
         {
             this.store = store;
             this.library = library;
+            Ui.SetArtCacheFolder(System.IO.Path.Combine(store.Folder, "cache", "posters"));
             ThemePreset.Apply(library.ThemeId);
             InitializeComponent();
+            FeedbackBackdrop.BackdropSource = Workspace;
             Icon = Ui.Brand();
-            Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
-            Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
-            compact = Width < 830;
+            RestoreWindowBounds();
+            compact = (WindowState == WindowState.Maximized ? SystemParameters.WorkArea.Width : Width) < 830;
             CreateWindowMenu();
             SourceInitialized += (_, __) => InitializeCaption();
             Loaded += (_, __) => UpdateHeaderBackdrop();
-            Closed += (_, __) => pageLoad?.Cancel();
+            Closing += (_, __) => SaveWindowBounds();
+            Closed += (_, __) =>
+            {
+                windowBoundsSave.Stop();
+                SaveWindowBounds();
+                pageLoad?.Cancel();
+                trackerServer?.Dispose();
+            };
+            windowBoundsSave.Tick += (_, __) =>
+            {
+                windowBoundsSave.Stop();
+                SaveWindowBounds();
+            };
             // The first rendered frame provides the final DWM caption button bounds.
-            ContentRendered += (_, __) => ReserveCaptionButtons();
+            ContentRendered += (_, __) =>
+            {
+                ReserveCaptionButtons();
+                if (Keyboard.FocusedElement == WindowMenuSlot.Content || WindowMenuSlot.IsKeyboardFocusWithin)
+                    Keyboard.ClearFocus();
+            };
             StickyHeader.SizeChanged += (_, __) => UpdateHeaderBackdrop();
             PageScroll.ScrollChanged += (_, __) => HeaderBlur.Visibility =
                 PageScroll.VerticalOffset > 0 ? Visibility.Visible : Visibility.Hidden;
@@ -79,15 +106,18 @@ namespace LettList
             SizeChanged += (_, __) =>
             {
                 ReserveCaptionButtons();
+                ScheduleWindowBoundsSave();
                 bool narrow = ActualWidth < 830;
                 if (compact == narrow) return;
                 compact = narrow;
                 Render(false);
             };
+            LocationChanged += (_, __) => ScheduleWindowBoundsSave();
             StateChanged += (_, __) =>
             {
                 CloseWindowMenu();
                 collectionGrid?.InvalidateMeasure();
+                if (WindowState != WindowState.Minimized) SaveWindowBounds();
                 Dispatcher.BeginInvoke((Action)ReserveCaptionButtons, DispatcherPriority.Loaded);
             };
             Deactivated += (_, __) => CloseWindowMenu();
@@ -96,6 +126,7 @@ namespace LettList
             {
                 if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control)
                 {
+                    CloseWindowMenu();
                     e.Handled = true;
                     if (page == "tasks") EditTask();
                     else AddTitle();
@@ -117,12 +148,103 @@ namespace LettList
             reminderPoll.Tick += (_, __) => CheckReminders();
             reminderPoll.Start();
             StartBridge();
-            feedbackTimer.Tick += (_, __) =>
+            if (string.IsNullOrWhiteSpace(library.TrackerToken))
             {
-                feedbackTimer.Stop();
-                Feedback.Visibility = Visibility.Collapsed;
-            };
+                library.TrackerToken = TrackerServer.GenerateToken();
+                dirty = true;
+            }
+            StartTracker();
+            feedbackTimer.Tick += (_, __) => HideFeedback();
             if (store.Recovery != null) Message(store.Recovery);
+        }
+
+        private void RestoreWindowBounds()
+        {
+            double maxW = Math.Max(MinWidth, SystemParameters.VirtualScreenWidth);
+            double maxH = Math.Max(MinHeight, SystemParameters.VirtualScreenHeight);
+            if (library.WindowWidth is double savedW && !double.IsNaN(savedW) && !double.IsInfinity(savedW) && savedW >= MinWidth)
+                Width = Math.Min(savedW, maxW);
+            else
+                Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
+
+            if (library.WindowHeight is double savedH && !double.IsNaN(savedH) && !double.IsInfinity(savedH) && savedH >= MinHeight)
+                Height = Math.Min(savedH, maxH);
+            else
+                Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
+
+            if (library.WindowLeft is double savedL && !double.IsNaN(savedL) && !double.IsInfinity(savedL) &&
+                library.WindowTop is double savedT && !double.IsNaN(savedT) && !double.IsInfinity(savedT))
+            {
+                double vLeft = SystemParameters.VirtualScreenLeft;
+                double vTop = SystemParameters.VirtualScreenTop;
+                double vRight = vLeft + SystemParameters.VirtualScreenWidth;
+                double vBottom = vTop + SystemParameters.VirtualScreenHeight;
+                if (savedL + Width >= vLeft + 120 && savedL <= vRight - 120 &&
+                    savedT >= vTop - 16 && savedT <= vBottom - 48)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    Left = savedL;
+                    Top = savedT;
+                }
+            }
+
+            if (library.WindowMaximized) WindowState = WindowState.Maximized;
+        }
+
+        private void ScheduleWindowBoundsSave()
+        {
+            if (!IsLoaded || WindowState == WindowState.Minimized) return;
+            windowBoundsSave.Stop();
+            windowBoundsSave.Start();
+        }
+
+        private bool CaptureWindowBounds()
+        {
+            if (!IsLoaded || WindowState == WindowState.Minimized) return false;
+            bool maximized = WindowState == WindowState.Maximized;
+            double left, top, width, height;
+            if (maximized)
+            {
+                if (RestoreBounds.IsEmpty || RestoreBounds.Width < MinWidth || RestoreBounds.Height < MinHeight)
+                {
+                    if (library.WindowMaximized == maximized) return false;
+                    library.WindowMaximized = maximized;
+                    return true;
+                }
+                left = RestoreBounds.Left;
+                top = RestoreBounds.Top;
+                width = RestoreBounds.Width;
+                height = RestoreBounds.Height;
+            }
+            else
+            {
+                if (ActualWidth < MinWidth || ActualHeight < MinHeight) return false;
+                left = Left;
+                top = Top;
+                width = ActualWidth;
+                height = ActualHeight;
+            }
+
+            bool changed = library.WindowMaximized != maximized ||
+                !Near(library.WindowWidth, width) || !Near(library.WindowHeight, height) ||
+                !Near(library.WindowLeft, left) || !Near(library.WindowTop, top);
+            if (!changed) return false;
+
+            library.WindowMaximized = maximized;
+            library.WindowWidth = Math.Round(width);
+            library.WindowHeight = Math.Round(height);
+            library.WindowLeft = Math.Round(left);
+            library.WindowTop = Math.Round(top);
+            return true;
+
+            static bool Near(double? a, double b) => a is double v && Math.Abs(v - b) < 1;
+        }
+
+        private void SaveWindowBounds()
+        {
+            if (!CaptureWindowBounds()) return;
+            dirty = true;
+            SavePending();
         }
 
         private void UpdateHeaderBackdrop()
@@ -140,6 +262,7 @@ namespace LettList
         {
             var previous = CurrentPage;
             bool changed = previous.Page != target || previous.TitleId != title?.Id;
+            if (!changed && episode?.Key == current?.Key) return;
             if (changed)
             {
                 backHistory.Push(previous);
@@ -176,6 +299,7 @@ namespace LettList
 
         private void ShowPage(string target, Title title, Episode episode, bool animate)
         {
+            CloseWindowMenu();
             page = target;
             selected = title;
             current = episode ?? title?.Next ?? title?.Episodes.LastOrDefault();
@@ -198,14 +322,28 @@ namespace LettList
             selectedQueueRow = null;
             selectedQueueTitleId = null;
             collectionGrid = null;
-            ContinueDock.Content = null;
+            if (!continueDismissing) ShowContinueCard(null);
             Page.Children.Clear();
             if (PageHeader.ColumnDefinitions.Count == 0)
             {
                 PageHeader.ColumnDefinitions.Add(new ColumnDefinition());
                 PageHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             }
-            PageScroll.ScrollToTop();
+            if (offset == 0) PageScroll.ScrollToTop();
+            if (animate && SystemParameters.ClientAreaAnimation)
+            {
+                PageHeader.BeginAnimation(OpacityProperty, null);
+                Page.BeginAnimation(OpacityProperty, null);
+                PageHeader.Opacity = 0;
+                Page.Opacity = 0;
+            }
+            else
+            {
+                PageHeader.BeginAnimation(OpacityProperty, null);
+                Page.BeginAnimation(OpacityProperty, null);
+                PageHeader.Opacity = 1;
+                Page.Opacity = 1;
+            }
             var target = page;
             Header(target switch
             {
@@ -214,7 +352,7 @@ namespace LettList
                 "stats" => "Статистика",
                 "settings" => "Настройки",
                 _ => "Очередь просмотра"
-            }, null);
+            }, target is "settings" or "detail" ? null : " ");
 
             try
             {
@@ -229,7 +367,13 @@ namespace LettList
                     default: await RenderQueueAsync(token); break;
                 }
                 token.ThrowIfCancellationRequested();
-                if (animate) Motion.Reveal(PageHeader, 4);
+                PageHeader.Opacity = 1;
+                Page.Opacity = 1;
+                if (animate)
+                {
+                    Motion.Reveal(PageHeader, offset: 0, milliseconds: 180, from: 0);
+                    Motion.Reveal(Page, offset: 0, milliseconds: 200, from: 0);
+                }
                 if (offset > 0)
                 {
                     await Dispatcher.Yield(DispatcherPriority.Loaded);
@@ -289,12 +433,23 @@ namespace LettList
             var idle = Face("Dim", false);
             var active = Face("DarkInk", true);
             active.Opacity = 0;
-            var button = Button(label, () =>
+            Button button = null;
+            button = Button(label, () =>
             {
-                Motion.Pulse(RailScale);
-                Navigate(target);
+                if (page == target)
+                {
+                    if (PageScroll.VerticalOffset > 0) PageScroll.ScrollToTop();
+                }
+                else
+                {
+                    Motion.Pulse(RailScale);
+                    Navigate(target);
+                }
+                if (button.IsMouseOver) Keyboard.ClearFocus();
             }, background: null);
             button.Content = new Grid { IsHitTestVisible = false, Children = { idle, active } };
+            button.Style = (Style)FindResource("RowPill");
+            button.BorderThickness = new Thickness(0);
             button.Padding = new Thickness(0);
             button.Width = compact ? 39 : 54;
             button.Height = compact ? 39 : 47;
@@ -365,6 +520,55 @@ namespace LettList
         private static FrameworkElement Empty(string text) => Card(Text(text, 14, "Dim", wrap: true), 16,
             padding: new Thickness(17), outlined: true);
 
+        private void ShowContinueCard(FrameworkElement card)
+        {
+            continueDockRevision++;
+            continueDismissing = false;
+            ContinueDock.BeginAnimation(OpacityProperty, null);
+            ContinueDockOffset.BeginAnimation(TranslateTransform.YProperty, null);
+            ContinueDock.Opacity = 1;
+            ContinueDockOffset.Y = 0;
+            ContinueDock.Content = card;
+            ContinueDock.IsHitTestVisible = card != null;
+            ContinueDock.Visibility = card == null ? Visibility.Collapsed : Visibility.Visible;
+            Page.Margin = new Thickness(0, 0, 0, card != null ? 84 : 12);
+        }
+
+        private void DismissContinueCard(bool animate)
+        {
+            if (!animate || ContinueDock.Content == null || !SystemParameters.ClientAreaAnimation)
+            {
+                ShowContinueCard(null);
+                return;
+            }
+            int revision = ++continueDockRevision;
+            continueDismissing = true;
+            ContinueDock.IsHitTestVisible = false;
+            Page.Margin = new Thickness(0, 0, 0, 12);
+            double distance = Math.Max(64, ContinueDock.ActualHeight + 24);
+            var slide = new DoubleAnimation(0, distance, new Duration(TimeSpan.FromMilliseconds(220)))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+            };
+            var fade = new DoubleAnimation(ContinueDock.Opacity, 0, new Duration(TimeSpan.FromMilliseconds(180)))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            slide.Completed += (_, __) =>
+            {
+                if (revision != continueDockRevision) return;
+                continueDismissing = false;
+                ContinueDock.BeginAnimation(OpacityProperty, null);
+                ContinueDockOffset.BeginAnimation(TranslateTransform.YProperty, null);
+                ContinueDock.Content = null;
+                ContinueDock.Opacity = 1;
+                ContinueDockOffset.Y = 0;
+                ContinueDock.Visibility = Visibility.Collapsed;
+            };
+            ContinueDockOffset.BeginAnimation(TranslateTransform.YProperty, slide);
+            ContinueDock.BeginAnimation(OpacityProperty, fade);
+        }
+
         private void ToggleDemo()
         {
             if (library.Titles.Any(t => t.Demo))
@@ -406,12 +610,82 @@ namespace LettList
 
         private void Message(string text, bool error = false)
         {
+            feedbackRevision++;
             FeedbackText.Text = text;
             FeedbackText.Foreground = Brush(error ? "Error" : "Ink");
+            Feedback.BeginAnimation(OpacityProperty, null);
+            FeedbackOffset.BeginAnimation(TranslateTransform.YProperty, null);
+            FeedbackScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            FeedbackScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             Feedback.Visibility = Visibility.Visible;
-            Motion.Reveal(Feedback, 3, 150, .4);
+            Feedback.Opacity = 1;
+            FeedbackOffset.Y = 0;
+            FeedbackScale.ScaleX = 1;
+            FeedbackScale.ScaleY = 1;
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var fade = new DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(200)))
+                {
+                    EasingFunction = ease, FillBehavior = FillBehavior.Stop
+                };
+                var slide = new DoubleAnimation(-16, 0, new Duration(TimeSpan.FromMilliseconds(230)))
+                {
+                    EasingFunction = ease, FillBehavior = FillBehavior.Stop
+                };
+                var scale = new DoubleAnimation(0.95, 1, new Duration(TimeSpan.FromMilliseconds(230)))
+                {
+                    EasingFunction = ease, FillBehavior = FillBehavior.Stop
+                };
+                Feedback.BeginAnimation(OpacityProperty, fade);
+                FeedbackOffset.BeginAnimation(TranslateTransform.YProperty, slide);
+                FeedbackScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+                FeedbackScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+            }
             feedbackTimer.Stop();
             feedbackTimer.Start();
+        }
+
+        private void HideFeedback()
+        {
+            feedbackTimer.Stop();
+            if (Feedback.Visibility != Visibility.Visible) return;
+            if (!SystemParameters.ClientAreaAnimation)
+            {
+                Feedback.Visibility = Visibility.Collapsed;
+                return;
+            }
+            int revision = ++feedbackRevision;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var fade = new DoubleAnimation(Feedback.Opacity, 0, new Duration(TimeSpan.FromMilliseconds(210)))
+            {
+                EasingFunction = ease
+            };
+            var slide = new DoubleAnimation(FeedbackOffset.Y, -14, new Duration(TimeSpan.FromMilliseconds(220)))
+            {
+                EasingFunction = ease
+            };
+            var scale = new DoubleAnimation(FeedbackScale.ScaleX, 0.96, new Duration(TimeSpan.FromMilliseconds(220)))
+            {
+                EasingFunction = ease
+            };
+            fade.Completed += (_, __) =>
+            {
+                if (revision != feedbackRevision) return;
+                Feedback.BeginAnimation(OpacityProperty, null);
+                FeedbackOffset.BeginAnimation(TranslateTransform.YProperty, null);
+                FeedbackScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                FeedbackScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                Feedback.Opacity = 1;
+                FeedbackOffset.Y = 0;
+                FeedbackScale.ScaleX = 1;
+                FeedbackScale.ScaleY = 1;
+                Feedback.Visibility = Visibility.Collapsed;
+            };
+            Feedback.BeginAnimation(OpacityProperty, fade);
+            FeedbackOffset.BeginAnimation(TranslateTransform.YProperty, slide);
+            FeedbackScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+            FeedbackScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
         }
 
         private bool Save()
@@ -424,6 +698,7 @@ namespace LettList
 
         internal bool SavePending()
         {
+            if (CaptureWindowBounds()) dirty = true;
             if (!dirty) return true;
             try
             {
@@ -441,6 +716,409 @@ namespace LettList
                 Message("Не удалось сохранить данные. " + ex.Message, true);
                 return false;
             }
+        }
+
+        private static readonly HashSet<string> GenericTrackerPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "/watch", "/video", "/anime", "/catalog", "/series", "/movie", "/film", "/player", "/embed", "/index", "/index.html", "/main", "/home"
+        };
+
+        private void StartTracker()
+        {
+            StopTracker();
+            if (!library.TrackerEnabled) return;
+            trackerServer = new TrackerServer(
+                () => library.TrackerToken,
+                () => new { ok = true, app = "lettlist", version = 1, active = lastTrackedSummary },
+                ev =>
+                {
+                    if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                        return new { ok = false, error = "closing" };
+                    try
+                    {
+                        return Dispatcher.Invoke(() => HandleTrackerEvent(ev));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new { ok = false, error = "closing" };
+                    }
+                });
+            trackerServer.Start();
+        }
+
+        private void StopTracker()
+        {
+            trackerServer?.Dispose();
+            trackerServer = null;
+        }
+
+        private object HandleTrackerEvent(TrackerEvent ev)
+        {
+            if (ev == null) return new { ok = true, matched = (string)null };
+            var title = MatchTrackerTitle(ev);
+            if (title == null) return new { ok = true, matched = (string)null };
+
+            double delta = double.IsNaN(ev.deltaSeconds) || double.IsInfinity(ev.deltaSeconds)
+                ? 0 : Math.Max(0, Math.Min(60, ev.deltaSeconds));
+            bool statusChanged = false;
+            title.LastOpened = DateTime.UtcNow.Ticks;
+            if (title.IsWatchTitle && title.Status == "planned" && (delta > 0 || ev.ended))
+            {
+                title.Status = "watching";
+                statusChanged = true;
+            }
+
+            Episode ep = null;
+            if (ev.episode is int epNum && epNum > 0)
+            {
+                ep = title.Episodes.FirstOrDefault(e => (ev.season == null || e.Season == ev.season) && e.Number == epNum)
+                    ?? title.Episodes.FirstOrDefault(e => e.Number == epNum);
+            }
+            else
+            {
+                ep = title.Next;
+            }
+
+            trackedSeconds.TryGetValue(title.Id, out var acc);
+            acc += delta;
+            trackedSeconds[title.Id] = acc;
+
+            bool validDuration = !double.IsNaN(ev.duration) && !double.IsInfinity(ev.duration) && ev.duration > 0;
+            bool validTime = !double.IsNaN(ev.currentTime) && !double.IsInfinity(ev.currentTime) && ev.currentTime >= 0;
+            bool reachedThreshold = ev.ended || (validDuration && validTime && ev.duration >= 120 && ev.currentTime / ev.duration >= 0.85);
+            string markKey = $"{title.Id}:{ep?.Key ?? ev.pageUrl ?? ""}";
+            bool marked = false;
+            int addedMin = 0;
+
+            if (reachedThreshold && ep != null && !title.Watched.Contains(ep.Key) && autoMarkedKeys.Add(markKey))
+            {
+                double fallbackMin = ep.Minutes > 0 ? ep.Minutes : (validDuration ? ev.duration / 60.0 : 0);
+                int mins = Math.Max(1, (int)Math.Round(acc >= 60 ? acc / 60.0 : fallbackMin));
+                trackedSeconds[title.Id] = 0;
+                title.SetWatched(ep, true);
+                library.History.Add(new WatchEvent
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    TitleId = title.Id,
+                    TitleName = title.Name,
+                    Action = "watched",
+                    EpisodeKey = ep.Key,
+                    Description = ep.Short,
+                    Minutes = mins,
+                    At = DateTime.UtcNow.Ticks,
+                    Demo = title.Demo
+                });
+                addedMin = mins;
+                marked = true;
+                Save();
+                Message($"Автоотметка: {title.Name} · {ep.Short}");
+                RefreshAfterTracker(title);
+            }
+            else if (reachedThreshold && title.Episodes.Count == 0 && title.IsWatchTitle && autoMarkedKeys.Add(markKey))
+            {
+                double fallbackMin = validDuration ? ev.duration / 60.0 : 0;
+                int mins = Math.Max(1, (int)Math.Round(acc >= 60 ? acc / 60.0 : fallbackMin));
+                trackedSeconds[title.Id] = 0;
+                library.History.Add(new WatchEvent
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    TitleId = title.Id,
+                    TitleName = title.Name,
+                    Action = "watched",
+                    EpisodeKey = null,
+                    Description = null,
+                    Minutes = mins,
+                    At = DateTime.UtcNow.Ticks,
+                    Demo = title.Demo
+                });
+                addedMin = mins;
+                marked = true;
+                Save();
+                Message($"Засчитан просмотр: {title.Name}");
+                RefreshAfterTracker(title);
+            }
+            else if (ep == null && title.IsWatchTitle && acc >= 15 * 60)
+            {
+                int mins = (int)(acc / 60.0);
+                trackedSeconds[title.Id] = acc - mins * 60.0;
+                library.History.Add(new WatchEvent
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    TitleId = title.Id,
+                    TitleName = title.Name,
+                    Action = "watched",
+                    EpisodeKey = null,
+                    Description = null,
+                    Minutes = mins,
+                    At = DateTime.UtcNow.Ticks,
+                    Demo = title.Demo
+                });
+                addedMin = mins;
+                Save();
+                RefreshAfterTracker(title);
+            }
+            else if (statusChanged)
+            {
+                Save();
+                RefreshAfterTracker(title);
+            }
+
+            lastTrackedSummary = ep != null ? $"{title.Name} · {ep.Short}" : title.Name;
+            return new { ok = true, matched = title.Name, episode = ep?.Short, minutesAdded = addedMin, autoWatched = marked };
+        }
+
+        private void RefreshAfterTracker(Title title)
+        {
+            if (page == "queue")
+            {
+                if (category == "Тайтлы")
+                    ShowContinueCard(ContinueCard());
+            }
+            else if (page == "detail" && selected == title)
+            {
+                current = title.Next ?? title.Episodes.LastOrDefault();
+                Render(false);
+            }
+        }
+
+        private Title MatchTrackerTitle(TrackerEvent ev)
+        {
+            var candidates = library.Titles.OrderBy(t => t.Demo ? 1 : 0).ToList();
+            var (evHost, evPath) = NormalizeTrackerUrl(ev.pageUrl);
+            if (evHost == null)
+                (evHost, evPath) = NormalizeTrackerUrl(ev.frameUrl);
+
+            if (evHost != null)
+            {
+                // 1a. Exact normalized host + path match.
+                foreach (var title in candidates)
+                {
+                    foreach (var url in new[] { title.SourceUrl, title.Link })
+                    {
+                        var (host, path) = NormalizeTrackerUrl(url);
+                        if (host != null && host == evHost && path == evPath)
+                            return title;
+                    }
+                }
+
+                // 1b. Same host with URL path prefix match (e.g. /anime/slug/episode-3).
+                Title bestHostPrefix = null;
+                int bestHostPrefixLen = 0;
+                foreach (var title in candidates)
+                {
+                    if (bestHostPrefix != null && !bestHostPrefix.Demo && title.Demo) break;
+                    foreach (var url in new[] { title.SourceUrl, title.Link })
+                    {
+                        var (host, path) = NormalizeTrackerUrl(url);
+                        if (host != null && host == evHost && path.Length > 1 &&
+                            evPath.StartsWith(path + "/", StringComparison.Ordinal) && path.Length > bestHostPrefixLen)
+                        {
+                            bestHostPrefix = title;
+                            bestHostPrefixLen = path.Length;
+                        }
+                    }
+                }
+                if (bestHostPrefix != null) return bestHostPrefix;
+
+                // 2. Same path slug match across mirrors (e.g. /catalog/item/basnya).
+                if (IsSpecificTrackerPath(evPath))
+                {
+                    Title bestSlug = null;
+                    int bestSlugLen = 0;
+                    foreach (var title in candidates)
+                    {
+                        if (bestSlug != null && !bestSlug.Demo && title.Demo) break;
+                        foreach (var url in new[] { title.SourceUrl, title.Link })
+                        {
+                            var (_, path) = NormalizeTrackerUrl(url);
+                            if (!IsSpecificTrackerPath(path)) continue;
+                            bool exact = evPath == path;
+                            bool prefix = !exact && path.Count(c => c == '/') >= 2 &&
+                                evPath.StartsWith(path + "/", StringComparison.Ordinal);
+                            if ((exact || prefix) && path.Length > bestSlugLen)
+                            {
+                                bestSlug = title;
+                                bestSlugLen = path.Length;
+                            }
+                        }
+                    }
+                    if (bestSlug != null) return bestSlug;
+                }
+            }
+
+            // 3. Fallback: pageTitle contains title.Name (length >= 4, preferring longest match).
+            var pageTitle = ev.pageTitle?.Trim();
+            if (!string.IsNullOrEmpty(pageTitle))
+            {
+                Title bestName = null;
+                int bestNameLen = 0;
+                foreach (var title in candidates)
+                {
+                    if (bestName != null && !bestName.Demo && title.Demo) break;
+                    var name = title.Name?.Trim();
+                    if (string.IsNullOrEmpty(name) || name.Length < 4) continue;
+                    if (pageTitle.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 && name.Length > bestNameLen)
+                    {
+                        bestName = title;
+                        bestNameLen = name.Length;
+                    }
+                }
+                if (bestName != null) return bestName;
+            }
+
+            return null;
+        }
+
+        private static bool IsSpecificTrackerPath(string path) =>
+            !string.IsNullOrEmpty(path) && path.Length >= 4 && !GenericTrackerPaths.Contains(path);
+
+        private static (string Host, string Path) NormalizeTrackerUrl(string raw)
+        {
+            var uri = Links.Parse(raw);
+            if (uri == null) return (null, null);
+            var host = uri.Host.ToLowerInvariant();
+            string[] prefixes = { "www.", "old.", "ru.", "site.", "m." };
+            bool stripped;
+            do
+            {
+                stripped = false;
+                foreach (var prefix in prefixes)
+                {
+                    if (host.StartsWith(prefix, StringComparison.Ordinal) && host.Length > prefix.Length + 3)
+                    {
+                        host = host.Substring(prefix.Length);
+                        stripped = true;
+                        break;
+                    }
+                }
+            } while (stripped);
+
+            string rawPath = uri.AbsolutePath ?? "/";
+            try { rawPath = Uri.UnescapeDataString(rawPath); } catch (UriFormatException) { }
+            var path = rawPath.TrimEnd('/').ToLowerInvariant();
+            if (path.Length == 0) path = "/";
+            return (host, path);
+        }
+
+        private void TrackerDialog()
+        {
+            var dialog = Dialog("Трекер браузера", 530, 400, out var panel);
+            var desc = Text(
+                $"Локальный трекер слушает http://127.0.0.1:{TrackerServer.Port} для расширения Firefox (и будущих браузерных интеграций) и автоматически отмечает просмотренные серии.",
+                13.5, "Dim", wrap: true);
+            desc.Margin = new Thickness(0, 0, 0, 10);
+            panel.Children.Add(desc);
+
+            var enabled = new CheckBox
+            {
+                Content = $"Включить локальный трекер (127.0.0.1:{TrackerServer.Port})",
+                Foreground = Brush("Ink"),
+                IsChecked = library.TrackerEnabled,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            AutomationName(enabled, "Включить локальный трекер");
+            panel.Children.Add(enabled);
+
+            string statusLabel;
+            string statusColor;
+            if (trackerServer != null && trackerServer.IsRunning)
+            {
+                statusLabel = $"Работает · http://127.0.0.1:{TrackerServer.Port}";
+                statusColor = "Dim";
+            }
+            else if (!library.TrackerEnabled)
+            {
+                statusLabel = "Выключен";
+                statusColor = "Dim";
+            }
+            else if (!string.IsNullOrWhiteSpace(trackerServer?.LastError))
+            {
+                statusLabel = "Ошибка: " + trackerServer.LastError;
+                statusColor = "Error";
+            }
+            else
+            {
+                statusLabel = "Выключен";
+                statusColor = "Dim";
+            }
+            var status = Text(statusLabel, 12.5, statusColor, wrap: true);
+            status.Margin = new Thickness(0, 0, 0, 10);
+            panel.Children.Add(status);
+
+            var tokenCaption = Text("Токен доступа", 12, "Dim", true);
+            tokenCaption.Margin = new Thickness(0, 2, 0, 5);
+            panel.Children.Add(tokenCaption);
+
+            var tokenBox = Input("Токен доступа", library.TrackerToken ?? "", 128);
+            tokenBox.IsReadOnly = true;
+            tokenBox.Margin = new Thickness(0, 0, 0, 8);
+            panel.Children.Add(tokenBox);
+
+            var copy = Button("Скопировать токен", () =>
+            {
+                if (string.IsNullOrWhiteSpace(library.TrackerToken))
+                {
+                    library.TrackerToken = TrackerServer.GenerateToken();
+                    tokenBox.Text = library.TrackerToken;
+                    Save();
+                }
+                else
+                {
+                    SavePending();
+                }
+                try
+                {
+                    Clipboard.SetText(library.TrackerToken);
+                    Message("Токен скопирован.");
+                }
+                catch (System.Runtime.InteropServices.ExternalException ex)
+                {
+                    Message("Не удалось скопировать токен: " + ex.Message, true);
+                }
+            });
+            copy.Margin = new Thickness(0, 0, 8, 0);
+
+            var regenerate = Button("Обновить токен", () =>
+            {
+                library.TrackerToken = TrackerServer.GenerateToken();
+                tokenBox.Text = library.TrackerToken;
+                Save();
+                Message("Токен обновлён.");
+            }, background: null, color: "Dim");
+
+            var tokenButtons = Row(copy, regenerate);
+            tokenButtons.Margin = new Thickness(0, 0, 0, 10);
+            panel.Children.Add(tokenButtons);
+
+            var hint = Text(
+                "Расширение для Firefox находится в папке extension/ репозитория (about:debugging → Загрузить временное дополнение).",
+                12, "Dim", wrap: true);
+            hint.Margin = new Thickness(0, 2, 0, 8);
+            panel.Children.Add(hint);
+
+            var done = Button("Готово", () =>
+            {
+                bool want = enabled.IsChecked == true;
+                bool changed = library.TrackerEnabled != want;
+                library.TrackerEnabled = want;
+                if (want)
+                {
+                    if (trackerServer == null || !trackerServer.IsRunning) StartTracker();
+                }
+                else
+                {
+                    StopTracker();
+                }
+                if (changed || dirty) Save();
+                dialog.Close();
+            }, "check", "Accent", "DarkInk");
+            done.IsDefault = true;
+            var actions = Row(done);
+            actions.Margin = new Thickness(0, 8, 0, 0);
+            actions.HorizontalAlignment = HorizontalAlignment.Right;
+            panel.Children.Add(actions);
+
+            dialog.ShowDialog();
         }
     }
 }
