@@ -85,5 +85,18 @@
         </Grid>
         <Border Grid.Row="1" x:Name="Dock" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
                 BorderThickness="1" CornerRadius="{StaticResource PanelCorners}" Padding="8" Margin="72,4,72,12" MaxWidth="560"/>
+        <Border Grid.RowSpan="2" Panel.ZIndex="2" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+                CornerRadius="{StaticResource WindowCorners}" IsHitTestVisible="False" SnapsToDevicePixels="True">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}"
+                                     Value="Maximized">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+        </Border>
     </Grid>
 </Window>
