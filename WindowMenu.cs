@@ -41,19 +41,16 @@ namespace LettList
             if (handle == IntPtr.Zero) return;
 
             var ground = ((SolidColorBrush)Brush("Ground")).Color;
-            var surface = ((SolidColorBrush)Brush("Surface")).Color;
             var edge = ((SolidColorBrush)Brush("Edge")).Color;
             int dark = ground.R * 299 + ground.G * 587 + ground.B * 114 < 128000 ? 1 : 0;
-            // Match the Surface overlay in MainWindow.xaml.
-            int caption = ColorRef(Blend(ground.R, surface.R), Blend(ground.G, surface.G), Blend(ground.B, surface.B));
-            int border = ColorRef(edge.R, edge.G, edge.B);
+            int caption = ColorRef(ground);
+            int border = ColorRef(edge);
             DwmSetWindowAttribute(handle, useImmersiveDarkMode, ref dark, sizeof(int));
             DwmSetWindowAttribute(handle, captionColor, ref caption, sizeof(int));
             if (DwmSetWindowAttribute(handle, borderColor, ref border, sizeof(int)) == 0)
                 WindowOutline.Visibility = Visibility.Collapsed;
 
-            static int Blend(byte ground, byte surface) => (76 * ground + 24 * surface + 50) / 100;
-            static int ColorRef(int r, int g, int b) => r | (g << 8) | (b << 16);
+            static int ColorRef(Color color) => color.R | (color.G << 8) | (color.B << 16);
         }
 
         private void ReserveCaptionButtons()

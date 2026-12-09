@@ -9,21 +9,15 @@
                             UseAeroCaptionButtons="True" CornerRadius="{StaticResource WindowCorners}"/>
     </shell:WindowChrome.WindowChrome>
     <Grid x:Name="Outer" Background="{DynamicResource Ground}">
-        <Border Panel.ZIndex="1" Height="47" VerticalAlignment="Top"
-                BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1">
-            <Grid>
-                <Border Background="{DynamicResource Surface}" Opacity=".24" IsHitTestVisible="False"/>
-                <DockPanel Margin="10,0" LastChildFill="True">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        <StackPanel x:Name="NavigationButtons" Orientation="Horizontal"
-                                    shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        <TextBlock Text="LettList" Margin="10,0,0,0" Foreground="{DynamicResource Ink}" FontSize="15"
-                                   FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </DockPanel>
-            </Grid>
-        </Border>
+        <DockPanel Panel.ZIndex="1" Height="47" VerticalAlignment="Top" Margin="10,0" LastChildFill="True">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <StackPanel x:Name="NavigationButtons" Orientation="Horizontal"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+                <TextBlock Text="LettList" Margin="10,0,0,0" Foreground="{DynamicResource Ink}" FontSize="15"
+                           FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </StackPanel>
+        </DockPanel>
         <Grid x:Name="Workspace">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="RailColumn" Width="72"/>
