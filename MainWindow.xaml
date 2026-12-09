@@ -30,8 +30,20 @@
             <Grid Margin="0,59,0,12">
                 <Border x:Name="RailPanel" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
                         BorderThickness="1" CornerRadius="{StaticResource PanelCorners}" Padding="4"
-                        HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <StackPanel x:Name="Rail"/>
+                        HorizontalAlignment="Center" VerticalAlignment="Top" RenderTransformOrigin=".5,.5">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="RailScale"/>
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Border x:Name="RailHighlight" Background="{DynamicResource Accent}" Opacity="0"
+                                CornerRadius="{StaticResource ControlCorners}" IsHitTestVisible="False"
+                                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,1,0,0">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="RailHighlightOffset"/>
+                            </Border.RenderTransform>
+                        </Border>
+                        <StackPanel x:Name="Rail"/>
+                    </Grid>
                 </Border>
             </Grid>
             <Grid x:Name="PageFrame" Grid.Column="1" Margin="10,0,12,0">

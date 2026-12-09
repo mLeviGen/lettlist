@@ -65,6 +65,35 @@ namespace LettList
             transform.BeginAnimation(TranslateTransform.YProperty, Animation(offset, 0, duration));
         }
 
+        public static void FadeTo(UIElement element, double opacity, int milliseconds)
+        {
+            double from = element.Opacity;
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = opacity;
+            if (milliseconds > 0 && from != opacity && SystemParameters.ClientAreaAnimation)
+                element.BeginAnimation(UIElement.OpacityProperty, Animation(from, opacity, TimeSpan.FromMilliseconds(milliseconds)));
+        }
+
+        public static void SlideTo(TranslateTransform transform, double y, int milliseconds)
+        {
+            double from = transform.Y;
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            transform.Y = y;
+            if (milliseconds > 0 && from != y && SystemParameters.ClientAreaAnimation)
+                transform.BeginAnimation(TranslateTransform.YProperty, Animation(from, y, TimeSpan.FromMilliseconds(milliseconds)));
+        }
+
+        public static void Pulse(ScaleTransform transform)
+        {
+            if (!SystemParameters.ClientAreaAnimation) return;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var scale = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(1.04, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(85)), ease));
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(230)), ease));
+            transform.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+            transform.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
+        }
+
         private static DoubleAnimation Animation(double from, double to, TimeSpan duration) =>
             new DoubleAnimation(from, to, new Duration(duration))
             {

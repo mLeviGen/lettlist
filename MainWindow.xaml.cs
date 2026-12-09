@@ -35,6 +35,10 @@ namespace LettList
         private readonly Stack<(string Page, string TitleId, string EpisodeKey)> forwardHistory = new();
         private Button backButton;
         private Button forwardButton;
+        private readonly List<(string Page, Button Button, UIElement Idle, UIElement Active)> railTabs = new();
+        private bool railCompact;
+        private string railTheme;
+        private int activeRailIndex = -1;
         private Title selected;
         private Episode current;
         private ComboBox episodes;
@@ -244,34 +248,74 @@ namespace LettList
         {
             RailColumn.Width = new GridLength(compact ? 54 : 72);
             RailPanel.VerticalAlignment = library.RailCentered ? VerticalAlignment.Center : VerticalAlignment.Top;
-            Rail.Children.Clear();
-            AddRail("queue", "Очередь");
-            AddRail("tasks", "Дела");
-            AddRail("stats", "Статистика");
+            bool rebuild = railTabs.Count == 0 || compact != railCompact || library.ThemeId != railTheme;
+            if (rebuild)
+            {
+                railTabs.Clear();
+                Rail.Children.Clear();
+                railCompact = compact;
+                railTheme = library.ThemeId;
+                AddRail("queue", "Очередь");
+                AddRail("tasks", "Дела");
+                AddRail("stats", "Статистика");
+                RailHighlight.Width = railTabs[0].Button.Width;
+                RailHighlight.Height = railTabs[0].Button.Height;
+            }
+
+            var tab = page == "detail" ? "queue" : page;
+            int next = railTabs.FindIndex(item => item.Page == tab);
+            if (!rebuild && activeRailIndex == next) return;
+            int fade = rebuild ? 0 : 155;
+            if (next >= 0)
+            {
+                var button = railTabs[next].Button;
+                double top = next * (button.Height + button.Margin.Top + button.Margin.Bottom);
+                Motion.SlideTo(RailHighlightOffset, top, rebuild || activeRailIndex < 0 ? 0 : 210);
+            }
+            Motion.FadeTo(RailHighlight, next < 0 ? 0 : 1, fade);
+            for (int i = 0; i < railTabs.Count; i++)
+            {
+                var item = railTabs[i];
+                bool selected = i == next;
+                Motion.FadeTo(item.Idle, selected ? 0 : 1, fade);
+                Motion.FadeTo(item.Active, selected ? 1 : 0, fade);
+                AutomationProperties.SetItemStatus(item.Button, selected ? "Выбрано" : "");
+            }
+            activeRailIndex = next;
         }
 
         private void AddRail(string target, string label)
         {
-            var active = target == page || (page == "detail" && target == "queue");
-            var content = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            var fg = active ? "DarkInk" : "Dim";
-            content.Children.Add(Ui.Icon(target, 19, fg));
-            if (!compact)
+            var idle = Face("Dim", false);
+            var active = Face("DarkInk", true);
+            active.Opacity = 0;
+            var button = Button(label, () =>
             {
-                var caption = Text(label, 9.5, fg, active);
-                caption.Margin = new Thickness(0, 3, 0, 0);
-                caption.HorizontalAlignment = HorizontalAlignment.Center;
-                content.Children.Add(caption);
-            }
-
-            var button = Button(label, () => Navigate(target), background: active ? "Accent" : null, color: fg);
-            button.Content = content;
+                Motion.Pulse(RailScale);
+                Navigate(target);
+            }, background: null);
+            button.Content = new Grid { IsHitTestVisible = false, Children = { idle, active } };
             button.Padding = new Thickness(0);
             button.Width = compact ? 39 : 54;
             button.Height = compact ? 39 : 47;
             button.ToolTip = label;
             button.Margin = new Thickness(0, 1, 0, 1);
+            railTabs.Add((target, button, idle, active));
             Rail.Children.Add(button);
+
+            StackPanel Face(string color, bool bold)
+            {
+                var face = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                face.Children.Add(Ui.Icon(target, 19, color));
+                if (!compact)
+                {
+                    var caption = Text(label, 9.5, color, bold);
+                    caption.Margin = new Thickness(0, 3, 0, 0);
+                    caption.HorizontalAlignment = HorizontalAlignment.Center;
+                    face.Children.Add(caption);
+                }
+                return face;
+            }
         }
 
         private void Header(string title, string sub, params Button[] actions)
