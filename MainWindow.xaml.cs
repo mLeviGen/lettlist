@@ -17,6 +17,7 @@ namespace LettList
 {
     public partial class MainWindow : Window
     {
+        private const string OpenTitleHint = "Дважды щёлкните по строке, чтобы открыть карточку";
         private readonly LibraryStore store;
         private readonly Library library;
         private readonly HashSet<string> refreshing = new HashSet<string>();
@@ -34,6 +35,7 @@ namespace LettList
         private readonly Stack<(string Page, string TitleId, string EpisodeKey)> forwardHistory = new();
         private Button backButton;
         private Button forwardButton;
+        private Button selectedQueueRow;
         private Button dockDetails;
         private Popup dockPopup;
         private Title selected;
@@ -198,6 +200,7 @@ namespace LettList
             PageFrame.Margin = new Thickness(10, 0, compact ? 10 : 16, 0);
             var railWidth = RailColumn.Width.Value;
             Dock.Margin = new Thickness(railWidth, 4, railWidth, 11);
+            selectedQueueRow = null;
             Page.Children.Clear();
             PageHeader.Children.Clear();
             PageHeader.ColumnDefinitions.Clear();
@@ -304,7 +307,12 @@ namespace LettList
                 hasLead = true;
             }
 
-            var section = Text(category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки", 23, bold: true);
+            var section = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            section.Children.Add(Text(category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки",
+                23, bold: true));
+            var openHint = Text(OpenTitleHint, 12, "Dim", wrap: true);
+            openHint.Margin = new Thickness(0, 4, 0, 0);
+            section.Children.Add(openHint);
             var search = Input("Фильтр по названию", query);
             search.Width = compact ? 160 : 211;
             search.ToolTip = "Фильтр по названию";
@@ -335,13 +343,19 @@ namespace LettList
             }
             var rows = new StackPanel();
             Page.Children.Add(rows);
-            FillTitleRows(rows);
+            FillRows();
             search.TextChanged += (_, __) =>
             {
                 query = search.Text;
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                FillTitleRows(rows);
+                FillRows();
             };
+
+            void FillRows()
+            {
+                var hasMatches = FillTitleRows(rows);
+                openHint.Visibility = hasMatches ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             void AddFilter(WrapPanel chips, string key, string label)
             {
@@ -399,9 +413,10 @@ namespace LettList
             Page.Children.Add(container);
         }
 
-        private void FillTitleRows(StackPanel rows)
+        private bool FillTitleRows(StackPanel rows)
         {
             titleRows = rows;
+            selectedQueueRow = null;
             rows.Children.Clear();
             var term = query.Trim();
             var matches = OrderedTitles().Where(t => t.Category == category &&
@@ -411,6 +426,7 @@ namespace LettList
                         (t.SourceUrl?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0)).ToList();
             if (matches.Count == 0) rows.Children.Add(Empty("Здесь пока пусто."));
             else Append(0);
+            return matches.Count > 0;
 
             void Append(int offset)
             {
@@ -503,7 +519,21 @@ namespace LettList
 
         private FrameworkElement TitleRow(Title t)
         {
-            var row = Button(t.Name, () => OpenTitle(t), background: null);
+            Button row = null;
+            row = Button(t.Name, () =>
+            {
+                if (selectedQueueRow == row) return;
+                if (selectedQueueRow != null) selectedQueueRow.Background = Brushes.Transparent;
+                selectedQueueRow = row;
+                row.Background = Brush("Surface");
+            }, background: null);
+            row.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ClickCount != 2 || selectedQueueRow != row) return;
+                e.Handled = true;
+                OpenTitle(t);
+            };
+            AutomationProperties.SetHelpText(row, OpenTitleHint);
             row.Tag = t;
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             row.Height = 60;
@@ -537,17 +567,14 @@ namespace LettList
             arrow.Margin = new Thickness(10, 0, 0, 0);
             indicator.Children.Add(arrow);
             row.Content = Split(Split(artwork, details, GridLength.Auto, new GridLength(1, GridUnitType.Star)), indicator);
-            var menu = CreateMenu(("Открыть карточку", () => OpenTitle(t)));
-            menu.Opened += (_, __) =>
+            var summary = new MenuItem
             {
-                var summary = new MenuItem
-                {
-                    Header = TitleSummary(t, t.Next), IsEnabled = false, Focusable = false, IsHitTestVisible = false,
-                    Padding = new Thickness(8), MaxWidth = 340
-                };
-                menu.Items.Insert(0, summary);
+                IsEnabled = false, Focusable = false, IsHitTestVisible = false,
+                Padding = new Thickness(8), MaxWidth = 340
             };
-            menu.Closed += (_, __) => menu.Items.RemoveAt(0);
+            var menu = new ContextMenu { Items = { summary } };
+            menu.Opened += (_, __) => summary.Header = TitleSummary(t, t.Next);
+            menu.Closed += (_, __) => summary.Header = null;
             row.ContextMenu = menu;
             return row;
         }
