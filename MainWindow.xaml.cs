@@ -28,6 +28,8 @@ namespace LettList
         };
         private string page = "queue";
         private string filter = "all";
+        private string category = "Тайтлы";
+        private string collection;
         private string lastPage = "queue";
         private Title selected;
         private Episode current;
@@ -181,8 +183,8 @@ namespace LettList
 
         private void RenderQueue()
         {
-            var watching = library.Titles.Count(t => t.Status == "watching");
-            var planned = library.Titles.Count(t => t.Status == "planned");
+            var watching = library.Titles.Count(t => t.IsWatchTitle && t.Status == "watching");
+            var planned = library.Titles.Count(t => t.IsWatchTitle && t.Status == "planned");
             var hasDemo = library.Titles.Any(t => t.Demo);
             var more = Button("Список и примеры", () => { }, "more", null, iconOnly: true);
             more.Click += (_, __) => Menu(more,
@@ -193,7 +195,8 @@ namespace LettList
                 Button("Добавить тайтл", () => AddTitle(), "plus", "Accent", "DarkInk", compact), more);
 
             var upNext = UpNext();
-            if (upNext != null && filter == "all" && string.IsNullOrWhiteSpace(query))
+            if (upNext != null && category == "Тайтлы" && collection == null &&
+                filter == "all" && string.IsNullOrWhiteSpace(query))
                 Page.Children.Add(Showcase(upNext));
             else if (library.Titles.Count == 0)
             {
@@ -207,7 +210,7 @@ namespace LettList
                 Page.Children.Add(Card(intro, 23, padding: new Thickness(23)));
             }
 
-            var section = Text("Мои тайтлы", 23, bold: true);
+            var section = Text(category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки", 23, bold: true);
             var search = Input("Фильтр по названию", query);
             search.Width = compact ? 160 : 211;
             search.ToolTip = "Фильтр по названию";
@@ -227,11 +230,15 @@ namespace LettList
             var line = Split(section, searchBox);
             line.Margin = new Thickness(0, 20, 0, 11);
             Page.Children.Add(line);
-            var chips = new WrapPanel();
-            AddFilter("all", "Все");
-            foreach (var state in statuses) AddFilter(state.Key, state.Value);
-            chips.Margin = new Thickness(0, 0, 0, 7);
-            Page.Children.Add(chips);
+            QueueCollections();
+            if (category == "Тайтлы")
+            {
+                var chips = new WrapPanel();
+                AddFilter(chips, "all", "Все");
+                foreach (var state in statuses) AddFilter(chips, state.Key, state.Value);
+                chips.Margin = new Thickness(0, 0, 0, 7);
+                Page.Children.Add(chips);
+            }
             var rows = new StackPanel();
             Page.Children.Add(rows);
             FillTitleRows(rows);
@@ -242,7 +249,7 @@ namespace LettList
                 FillTitleRows(rows);
             };
 
-            void AddFilter(string key, string label)
+            void AddFilter(WrapPanel chips, string key, string label)
             {
                 bool active = filter == key;
                 var button = Button(label, () => { filter = key; Render(false); }, background: active ? "Accent" : "Surface",
@@ -254,11 +261,58 @@ namespace LettList
             }
         }
 
+        private void QueueCollections()
+        {
+            var groups = library.Titles.Where(t => t.Category == category && !string.IsNullOrWhiteSpace(t.Collection))
+                .Select(t => t.Collection).Distinct().ToList();
+            if (collection != null && !groups.Contains(collection)) collection = null;
+            var hasMaterials = library.Titles.Any(t => !t.IsWatchTitle);
+            if (!hasMaterials && groups.Count == 0) return;
+
+            var container = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
+            if (hasMaterials)
+            {
+                var types = Choice("Раздел библиотеки");
+                types.Width = compact ? 130 : 150;
+                types.Margin = new Thickness(0, 0, 7, 0);
+                types.ItemsSource = new[] { "Тайтлы", "Чтение", "Ссылки" };
+                types.SelectedItem = category;
+                types.SelectionChanged += (_, __) =>
+                {
+                    if (!(types.SelectedItem is string value)) return;
+                    category = value;
+                    collection = null;
+                    filter = "all";
+                    Render(false);
+                };
+                container.Children.Add(types);
+            }
+            if (groups.Count > 0)
+            {
+                var collections = Choice("Подборка");
+                collections.Width = compact ? 155 : 225;
+                collections.Items.Add("Все подборки");
+                foreach (var group in groups) collections.Items.Add(group);
+                collections.SelectedIndex = groups.IndexOf(collection) + 1;
+                collections.SelectionChanged += (_, __) =>
+                {
+                    collection = collections.SelectedIndex > 0 ? (string)collections.SelectedItem : null;
+                    Render(false);
+                };
+                container.Children.Add(collections);
+            }
+            Page.Children.Add(container);
+        }
+
         private void FillTitleRows(StackPanel rows)
         {
             rows.Children.Clear();
-            var matches = OrderedTitles().Where(t => (filter == "all" || t.Status == filter) &&
-                    t.Name.IndexOf(query.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+            var term = query.Trim();
+            var matches = OrderedTitles().Where(t => t.Category == category &&
+                    (collection == null || t.Collection == collection) &&
+                    (filter == "all" || t.Status == filter) &&
+                    (t.Name.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
+                        (t.SourceUrl?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0)).ToList();
             if (matches.Count == 0) rows.Children.Add(Empty("Здесь пока пусто."));
             else Append(0);
 
@@ -281,9 +335,9 @@ namespace LettList
 
         private IEnumerable<Title> OrderedTitles() => library.Titles
             .OrderBy(t => t.Status == "watching" ? 0 : t.Status == "planned" ? 1 : 2)
-            .ThenByDescending(t => t.LastOpened);
+            .ThenByDescending(t => t.Status == "watching" ? t.LastOpened : 0);
 
-        private Title UpNext() => OrderedTitles().FirstOrDefault(t => t.Status == "watching");
+        private Title UpNext() => OrderedTitles().FirstOrDefault(t => t.IsWatchTitle && t.Status == "watching");
 
         private FrameworkElement Showcase(Title item)
         {
@@ -361,7 +415,7 @@ namespace LettList
             artwork.VerticalAlignment = VerticalAlignment.Center;
             var details = new StackPanel { Margin = new Thickness(11, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
             details.Children.Add(Text(t.Name, 15, bold: true));
-            var metadata = Text(t.Meta, 12, "Dim");
+            var metadata = Text(t.Meta + (string.IsNullOrWhiteSpace(t.Collection) ? "" : " · " + t.Collection), 12, "Dim");
             metadata.Margin = new Thickness(0, 3, 0, 0);
             details.Children.Add(metadata);
             var status = Text(statuses.TryGetValue(t.Status, out var label) ? label : "В планах", 11.5, "Dim", true);
@@ -377,7 +431,7 @@ namespace LettList
                 number.Width = 77;
                 indicator.Children.Add(number);
             }
-            indicator.Children.Add(chip);
+            if (t.IsWatchTitle) indicator.Children.Add(chip);
             var arrow = Ui.Icon("arrow", 15, "Quiet");
             arrow.Margin = new Thickness(12, 0, 0, 0);
             indicator.Children.Add(arrow);
@@ -441,6 +495,11 @@ namespace LettList
                 Message("Демонстрационные тайтлы добавлены.");
             }
             Save();
+            if (!library.Titles.Any(t => t.Category == category))
+            {
+                category = "Тайтлы";
+                collection = null;
+            }
             Render(false);
         }
 

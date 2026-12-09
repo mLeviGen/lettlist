@@ -21,7 +21,7 @@ namespace LettList
             selected = title;
             current = title.Next ?? title.Episodes.LastOrDefault();
             title.LastOpened = DateTime.UtcNow.Ticks;
-            Record(title, "opened", current);
+            if (title.IsWatchTitle) Record(title, "opened", current);
             Save();
             Navigate("detail");
             if (!title.Demo && !title.ManualEpisodes && title.CatalogId > 0 &&
@@ -45,12 +45,12 @@ namespace LettList
             var menu = Button("Действия с тайтлом", () => { }, "more", null, iconOnly: true);
             menu.Click += (_, __) =>
             {
-                var entries = new List<(string, Action)>
+                var entries = new List<(string, Action)> { ("Изменить название и ссылку", () => EditTitle(title)) };
+                if (title.IsWatchTitle)
                 {
-                    ("Изменить название и ссылку", () => EditTitle(title)),
-                    ("Настроить сезоны вручную", () => EditSeasons(title)),
-                    ("Найти в каталоге", () => AddTitle(title))
-                };
+                    entries.Add(("Настроить сезоны вручную", () => EditSeasons(title)));
+                    entries.Add(("Найти в каталоге", () => AddTitle(title)));
+                }
                 if (title.CatalogId > 0) entries.Add(("Обновить список серий", () => Refresh(title)));
                 if (title.Demo) entries.Add(("Добавить в мой список с нуля", () =>
                 {
@@ -62,7 +62,24 @@ namespace LettList
                 entries.Add(("Удалить из очереди", () => RemoveTitle(title)));
                 Menu(menu, entries.ToArray());
             };
-            Header(title.Name, title.Meta + (title.Demo ? "  ·  Пример" : ""), back, menu);
+            Header(title.Name, title.Meta + (title.Demo ? "  ·  Пример" : "") +
+                (string.IsNullOrWhiteSpace(title.Collection) ? "" : "  ·  " + title.Collection), back, menu);
+
+            if (!title.IsWatchTitle)
+            {
+                var address = Links.Parse(title.SourceUrl ?? title.Link);
+                if (address != null)
+                {
+                    var summary = new StackPanel();
+                    summary.Children.Add(Text(address.Host, 18, bold: true));
+                    var open = Button("Открыть закладку", () => Launch(address), "link", "Accent", "DarkInk");
+                    open.HorizontalAlignment = HorizontalAlignment.Left;
+                    open.Margin = new Thickness(0, 12, 0, 0);
+                    summary.Children.Add(open);
+                    Page.Children.Add(Card(summary, 20, padding: new Thickness(16), outlined: true));
+                }
+                return;
+            }
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(17, 0, 0, 0) };
             info.Children.Add(Text("Прогресс просмотра", 23, bold: true));
@@ -156,13 +173,12 @@ namespace LettList
             RenderEpisodeActions();
             Page.Children.Add(Card(part, 20, padding: new Thickness(16), outlined: true));
 
+            var sources = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            if (Links.Parse(title.SourceUrl) is Uri bookmark)
+                sources.Children.Add(Button("Закладка · " + bookmark.Host, () => Launch(bookmark), "link", null, "Dim"));
             if (Links.Parse(title.CatalogUrl) is Uri source)
-            {
-                var credit = Button("TVmaze · карточка тайтла", () => Launch(source), "link", null, "Dim");
-                credit.HorizontalAlignment = HorizontalAlignment.Left;
-                credit.Margin = new Thickness(0, 12, 0, 0);
-                Page.Children.Add(credit);
-            }
+                sources.Children.Add(Button("TVmaze · карточка тайтла", () => Launch(source), "link", null, "Dim"));
+            if (sources.Children.Count > 0) Page.Children.Add(sources);
         }
 
         private void RenderEpisodeActions()
@@ -172,9 +188,9 @@ namespace LettList
             var episode = current;
             var actions = new WrapPanel { Margin = new Thickness(0, 11, 0, 0) };
             var link = Links.ForEpisode(title, episode);
-            var stream = link == null
-                ? Button("Добавить ссылку на просмотр", () => EditTitle(title), "link")
-                : Button("Открыть ссылку", () =>
+            if (link != null)
+            {
+                var stream = Button("Открыть ссылку", () =>
                 {
                     if (!Launch(link)) return;
                     title.LastOpened = DateTime.UtcNow.Ticks;
@@ -182,7 +198,9 @@ namespace LettList
                     Save();
                     RenderDock();
                 }, "link");
-            actions.Children.Add(stream);
+                stream.Margin = new Thickness(0, 0, 8, 0);
+                actions.Children.Add(stream);
+            }
             if (episode != null)
             {
                 bool wasWatched = title.Watched.Contains(episode.Key);
@@ -201,10 +219,9 @@ namespace LettList
                     Render(false);
                     Message(wasWatched ? "Отметка снята." : title.Next == null ? "Тайтл просмотрен." : "Серия отмечена. Выбрана следующая.");
                 }, "check", wasWatched ? "Raised" : "Accent", wasWatched ? "Ink" : "DarkInk");
-                watched.Margin = new Thickness(8, 0, 0, 0);
                 actions.Children.Add(watched);
             }
-            episodeActions.Children.Add(actions);
+            if (actions.Children.Count > 0) episodeActions.Children.Add(actions);
         }
 
         private bool Launch(Uri url)
@@ -280,10 +297,11 @@ namespace LettList
 
         private void EditTitle(Title title)
         {
-            var dialog = Dialog(title == null ? "Добавить по ссылке" : "Изменить тайтл", 530, 380, out var panel);
+            var dialog = Dialog(title == null ? "Добавить вручную" : "Изменить запись", 530, 420, out var panel);
             var name = Field(panel, "Название", title?.Name ?? "");
-            var link = Field(panel, "Ссылка на просмотр", title?.Link, 2200);
-            panel.Children.Add(Text("Можно указать {season} и {episode} в ссылке для подстановки номера.", 12, "Dim", wrap: true));
+            var source = Field(panel, "Ссылка на страницу", title?.SourceUrl, 2200);
+            var group = Field(panel, "Подборка", title?.Collection, 120);
+            var link = title?.Link == null ? null : Field(panel, "Дополнительная ссылка на эпизод", title.Link, 2200);
             var error = FormError(panel);
             var confirm = Button("Сохранить", () =>
             {
@@ -293,7 +311,14 @@ namespace LettList
                     name.Focus();
                     return;
                 }
-                var address = link.Text.Trim();
+                var pageUrl = source.Text.Trim();
+                if (pageUrl.Length > 0 && Links.Parse(pageUrl) == null)
+                {
+                    error.Text = "Введите ссылку с http:// или https://.";
+                    source.Focus();
+                    return;
+                }
+                var address = link?.Text.Trim() ?? "";
                 if (address.Length > 0 && Links.Parse(address.Replace("{season}", "1").Replace("{episode}", "1")) == null)
                 {
                     error.Text = "Введите ссылку с http:// или https://.";
@@ -303,6 +328,8 @@ namespace LettList
                 var saved = title ?? new Title();
                 saved.Name = name.Text.Trim();
                 saved.Link = address.Length > 0 ? address : null;
+                saved.SourceUrl = pageUrl.Length > 0 ? pageUrl : null;
+                saved.Collection = string.IsNullOrWhiteSpace(group.Text) ? null : group.Text.Trim();
                 if (title == null) library.Titles.Add(saved);
                 if (saved.Demo) ConvertDemo(saved);
                 Save();
@@ -536,7 +563,11 @@ namespace LettList
 
         private async void ImportBookmarks()
         {
-            var picker = new OpenFileDialog { Filter = "Закладки браузера (*.html;*.htm)|*.html;*.htm", Title = "Выберите экспорт закладок" };
+            var picker = new OpenFileDialog
+            {
+                Filter = "Закладки и списки ссылок (*.html;*.htm;*.txt)|*.html;*.htm;*.txt",
+                Title = "Выберите файл закладок или список ссылок"
+            };
             if (picker.ShowDialog(this) != true) return;
             List<Bookmark> found;
             try { found = await System.Threading.Tasks.Task.Run(() => Bookmarks.Read(picker.FileName)); }
@@ -546,7 +577,8 @@ namespace LettList
                 Message("Не удалось прочитать закладки. " + ex.Message, true);
                 return;
             }
-            var known = new HashSet<string>(library.Titles.Select(t => Links.Parse(t.Link)?.AbsoluteUri).Where(x => x != null), StringComparer.Ordinal);
+            var known = new HashSet<string>(library.Titles.SelectMany(t => new[] { t.SourceUrl, t.Link })
+                .Select(url => Links.Parse(url)?.AbsoluteUri).Where(x => x != null), StringComparer.Ordinal);
             var available = found.Where(b => !known.Contains(b.Url)).GroupBy(b => b.Url).Select(g => g.First()).ToList();
             if (available.Count == 0)
             {
@@ -572,13 +604,29 @@ namespace LettList
             countLabel.Margin = new Thickness(0, 8, 0, 7);
             panel.Children.Add(countLabel);
             panel.Children.Add(scrolling);
+            var removeDemo = new CheckBox
+            {
+                Content = "Убрать демонстрационные тайтлы",
+                Foreground = Brush("Ink"),
+                IsChecked = library.Titles.All(t => t.Demo),
+                Margin = new Thickness(0, 9, 0, 0)
+            };
+            AutomationName(removeDemo, "Убрать демонстрационные тайтлы");
+            if (library.Titles.Any(t => t.Demo)) panel.Children.Add(removeDemo);
             accept = Button("Импортировать", () =>
             {
+                if (removeDemo.IsChecked == true)
+                {
+                    library.Titles.RemoveAll(t => t.Demo);
+                    library.History.RemoveAll(e => e.Demo);
+                }
                 foreach (var entry in available.Where(marked.Contains))
-                    library.Titles.Add(new Title { Name = entry.Name, Link = entry.Url });
+                    library.Titles.Add(new Title { Name = entry.Name, SourceUrl = entry.Url, Collection = entry.Folder, Kind = entry.Kind ?? "Сериал" });
                 Save();
                 dialog.Close();
                 filter = "all";
+                collection = null;
+                category = library.Titles.Any(t => t.IsWatchTitle) ? "Тайтлы" : library.Titles.First().Category;
                 query = "";
                 Navigate("queue");
                 Message($"Импортировано закладок: {marked.Count}.");

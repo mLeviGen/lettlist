@@ -26,6 +26,8 @@ namespace LettList
         public bool ManualEpisodes { get; set; }
         public string CatalogUrl { get; set; }
         public string Link { get; set; }
+        public string SourceUrl { get; set; }
+        public string Collection { get; set; }
         public string Poster { get; set; }
         public string Backdrop { get; set; }
         public string Status { get; set; } = "planned";
@@ -38,6 +40,13 @@ namespace LettList
         public Episode Next => Episodes.FirstOrDefault(e => !Watched.Contains(e.Key));
         [ScriptIgnore]
         public int Seen => Episodes.Count(e => Watched.Contains(e.Key));
+
+        [ScriptIgnore]
+        public string Category => Kind == "Манга" || Kind == "Ранобэ" ? "Чтение"
+            : Kind == "Поиск" || Kind == "Ссылка" ? "Ссылки" : "Тайтлы";
+
+        [ScriptIgnore]
+        public bool IsWatchTitle => Category == "Тайтлы";
 
         [ScriptIgnore]
         public string Meta => string.IsNullOrEmpty(Year) ? Kind : Kind + " · " + Year;
