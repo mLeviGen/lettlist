@@ -104,7 +104,6 @@ namespace LettList
                 if (status.SelectedIndex < 0) return;
                 title.Status = statuses.Keys.ElementAt(status.SelectedIndex);
                 Save();
-                RenderDock();
             };
             info.Children.Add(status);
 
@@ -202,7 +201,6 @@ namespace LettList
                     title.LastOpened = DateTime.UtcNow.Ticks;
                     Record(title, "link", episode);
                     Save();
-                    RenderDock();
                 }, "link");
                 stream.Margin = new Thickness(0, 0, 8, 0);
                 actions.Children.Add(stream);

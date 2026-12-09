@@ -14,7 +14,7 @@ namespace LettList
         private readonly HashSet<string> pendingCovers = new HashSet<string>();
         private readonly Dictionary<string, DateTime> coverRetries = new Dictionary<string, DateTime>();
         private readonly DispatcherTimer coverWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        private StackPanel titleRows;
+        private readonly List<Button> titleRows = new List<Button>();
         private bool coverWorker;
 
         private void StartCovers()
@@ -37,10 +37,10 @@ namespace LettList
 
         private void QueueVisibleCovers()
         {
-            if (page != "queue" || !IsVisible || titleRows == null) return;
-            foreach (var row in titleRows.Children.OfType<Button>())
+            if (page != "queue" || !IsVisible) return;
+            foreach (var row in titleRows)
             {
-                if (!(row.Tag is Title title) || !row.IsLoaded) continue;
+                if (!(row.Tag is Title title) || !row.IsLoaded || !row.IsVisible) continue;
                 var top = row.TranslatePoint(new Point(), PageScroll).Y;
                 if (top + row.ActualHeight >= StickyHeader.ActualHeight - 80 &&
                     top < PageScroll.ActualHeight + 130) QueueCover(title);

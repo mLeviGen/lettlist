@@ -36,6 +36,8 @@ namespace LettList
             ["arrow"] = "M4 12H20 M14 6L20 12L14 18",
             ["back"] = "M20 12H4 M10 6L4 12L10 18",
             ["up"] = "M6 15L12 9L18 15",
+            ["down"] = "M6 9L12 15L18 9",
+            ["folder"] = "M3 19V5H9L11 7H21V19Z",
             ["more"] = "M4 12H5 M11.5 12H12.5 M19 12H20",
             ["link"] = "M13 4H20V11 M20 4L11 13 M9 5H4V20H19V15",
             ["min"] = "M5 12H19",

@@ -9,10 +9,6 @@
                             UseAeroCaptionButtons="True" CornerRadius="{StaticResource WindowCorners}"/>
     </shell:WindowChrome.WindowChrome>
     <Grid x:Name="Outer" Background="{DynamicResource Ground}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
         <Border Panel.ZIndex="1" Height="47" VerticalAlignment="Top"
                 BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1">
             <Grid>
@@ -33,23 +29,23 @@
                 <ColumnDefinition x:Name="RailColumn" Width="72"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <Grid Margin="0,67,0,16">
+            <Grid Margin="0,59,0,12">
                 <Border x:Name="RailPanel" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
                         BorderThickness="1" CornerRadius="{StaticResource PanelCorners}" Padding="4"
                         HorizontalAlignment="Center" VerticalAlignment="Top">
                     <StackPanel x:Name="Rail"/>
                 </Border>
             </Grid>
-            <Grid x:Name="PageFrame" Grid.Column="1" Margin="10,0,16,0">
+            <Grid x:Name="PageFrame" Grid.Column="1" Margin="10,0,12,0">
                 <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled" Padding="0,0,10,0">
+                              HorizontalScrollBarVisibility="Disabled" Padding="0,0,24,0">
                     <ScrollViewer.Template>
                         <ControlTemplate TargetType="ScrollViewer">
                             <Grid>
                                 <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
                                                         Margin="{TemplateBinding Padding}"/>
                                 <ScrollBar x:Name="PART_VerticalScrollBar" Orientation="Vertical"
-                                           HorizontalAlignment="Right"
+                                           HorizontalAlignment="Right" Width="10"
                                            Maximum="{TemplateBinding ScrollableHeight}"
                                            ViewportSize="{TemplateBinding ViewportHeight}"
                                            Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"
@@ -59,7 +55,7 @@
                     </ScrollViewer.Template>
                     <StackPanel>
                         <Border Height="{Binding ActualHeight, ElementName=StickyHeader}"/>
-                        <StackPanel x:Name="Page" Margin="0,0,0,16"/>
+                        <StackPanel x:Name="Page" Margin="0,0,0,12"/>
                     </StackPanel>
                 </ScrollViewer>
                 <Grid x:Name="StickyHeader" VerticalAlignment="Top" Background="Transparent" ClipToBounds="True">
@@ -73,7 +69,7 @@
                         </Rectangle.Effect>
                     </Rectangle>
                     <Border Background="{DynamicResource Ground}" Opacity=".82" IsHitTestVisible="False"/>
-                    <Grid x:Name="PageHeader" Margin="0,64,10,16"/>
+                    <Grid x:Name="PageHeader" Margin="0,55,24,11"/>
                 </Grid>
                 <Border x:Name="Feedback" Visibility="Collapsed" CornerRadius="{StaticResource ControlCorners}"
                         Background="{DynamicResource Hover}" VerticalAlignment="Bottom"
@@ -82,9 +78,7 @@
                 </Border>
             </Grid>
         </Grid>
-        <Border Grid.Row="1" x:Name="Dock" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
-                BorderThickness="1" CornerRadius="{StaticResource PanelCorners}" Padding="8" Margin="72,4,72,12" MaxWidth="560"/>
-        <Border x:Name="WindowOutline" Grid.RowSpan="2" Panel.ZIndex="2" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+        <Border x:Name="WindowOutline" Panel.ZIndex="2" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
                 CornerRadius="{StaticResource WindowCorners}" IsHitTestVisible="False" SnapsToDevicePixels="True">
             <Border.Style>
                 <Style TargetType="Border">
