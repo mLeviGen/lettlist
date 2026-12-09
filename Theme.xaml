@@ -12,6 +12,7 @@
     <SolidColorBrush x:Key="DarkInk" Color="#17171A"/>
     <SolidColorBrush x:Key="Error" Color="#F1AAA8"/>
     <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
+    <CornerRadius x:Key="WindowCorners">16</CornerRadius>
     <Style TargetType="Window">
         <Setter Property="Background" Value="{StaticResource Ground}"/>
         <Setter Property="Foreground" Value="{StaticResource Ink}"/>

@@ -5,7 +5,7 @@
         Title="LettList" Width="1190" Height="860" MinWidth="560" MinHeight="480"
         WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="CenterScreen">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0"/>
+        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="8" GlassFrameThickness="0" CornerRadius="{StaticResource WindowCorners}"/>
     </shell:WindowChrome.WindowChrome>
     <Grid x:Name="Outer" Background="{StaticResource Ground}">
         <Grid.RowDefinitions>

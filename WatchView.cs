@@ -8,6 +8,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Shell;
 using Microsoft.Win32;
 using static LettList.Ui;
 
@@ -667,14 +668,24 @@ namespace LettList
         {
             var body = new StackPanel { Margin = new Thickness(19, 7, 19, 20) };
             var wrapper = new DockPanel();
+            var corners = (CornerRadius)FindResource("WindowCorners");
             var dialog = new Window
             {
                 Owner = this, Title = title, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Width = Math.Min(width, Math.Max(455, ActualWidth - 37)),
                 MaxHeight = Math.Min(height, Math.Max(430, SystemParameters.WorkArea.Height - 44)),
                 SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStyle = WindowStyle.None,
-                Content = Card(wrapper, 0, outlined: true)
+                Content = new Border
+                {
+                    Child = wrapper, Background = Brush("Surface"), BorderBrush = Brush("Edge"),
+                    BorderThickness = new Thickness(1), CornerRadius = corners
+                }
             };
+            WindowChrome.SetWindowChrome(dialog, new WindowChrome
+            {
+                CaptionHeight = 0, ResizeBorderThickness = new Thickness(0),
+                GlassFrameThickness = new Thickness(0), CornerRadius = corners
+            });
             var close = Button("Закрыть", dialog.Close, "close", null, "Dim", true);
             close.IsCancel = true;
             var header = Split(Text(title, 24, bold: true), close);
