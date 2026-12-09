@@ -22,6 +22,12 @@ namespace LettList
             return hits.Where(h => h.show != null).Take(12).Select(h => h.show.ToTitle()).ToList();
         }
 
+        public static async Task<IEnumerable<string>> Aliases(int id, CancellationToken token)
+        {
+            var names = await Fetch<Alias[]>($"shows/{id}/akas", token);
+            return names.Select(item => item.name);
+        }
+
         public static async Task<List<Episode>> Episodes(int id, CancellationToken token)
         {
             var episodes = await Fetch<CatalogEpisode[]>($"shows/{id}/episodes", token);
@@ -56,6 +62,7 @@ namespace LettList
         }
 
         private sealed class Hit { public Show show { get; set; } }
+        private sealed class Alias { public string name { get; set; } }
 
         private sealed class Show
         {

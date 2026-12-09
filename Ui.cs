@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Path = System.Windows.Shapes.Path;
@@ -25,6 +26,7 @@ namespace LettList
         private static readonly Dictionary<string, string> Icons = new Dictionary<string, string>
         {
             ["queue"] = "M3 5H21V17H3Z M9 21H15 M10 8L15 11L10 14Z",
+            ["menu"] = "M4 6H20 M4 12H20 M4 18H20",
             ["tasks"] = "M9 5H21 M9 12H21 M9 19H21 M2 4L4 6L7 3 M2 11L4 13L7 10 M2 18L4 20L7 17",
             ["clock"] = "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3 M12 7V12L15 14",
             ["stats"] = "M4 20H21 M6 16V10 M12 16V4 M18 16V7",
@@ -156,19 +158,55 @@ namespace LettList
 
         public static Border Art(string url, string icon, double radius, double decode, bool portrait = false)
         {
-            var frame = new Border
-            {
-                CornerRadius = new CornerRadius(radius),
-                Background = new LinearGradientBrush(Color.FromRgb(54, 54, 61), Color.FromRgb(32, 32, 36), 35),
-                Child = Icon(icon, portrait ? 21 : 48, "Quiet")
-            };
-            ((FrameworkElement)frame.Child).HorizontalAlignment = HorizontalAlignment.Center;
-            if (Links.Parse(url) is Uri uri && uri.Scheme == "https" && uri.Host == "static.tvmaze.com")
-                DisplayArtwork(frame, uri, (int)decode);
+            return new ArtFrame(icon, radius, (int)decode, portrait) { ImageUrl = url };
+        }
+
+        public static Border Poster(Title title, double radius, int decode)
+        {
+            var frame = new ArtFrame("film", radius, decode, true);
+            frame.SetBinding(ArtFrame.ImageUrlProperty,
+                new Binding(nameof(Title.Poster)) { Source = title, Mode = BindingMode.OneWay });
             return frame;
         }
 
-        private static async void DisplayArtwork(Border frame, Uri uri, int width)
+        private sealed class ArtFrame : Border
+        {
+            public static readonly DependencyProperty ImageUrlProperty = DependencyProperty.Register(
+                nameof(ImageUrl), typeof(string), typeof(ArtFrame),
+                new PropertyMetadata(null, (obj, _) => ((ArtFrame)obj).Reload()));
+
+            private readonly string icon;
+            private readonly int decode;
+            private readonly bool portrait;
+            public string ImageUrl
+            {
+                get => (string)GetValue(ImageUrlProperty);
+                set => SetValue(ImageUrlProperty, value);
+            }
+
+            public ArtFrame(string icon, double radius, int decode, bool portrait)
+            {
+                this.icon = icon;
+                this.decode = decode;
+                this.portrait = portrait;
+                CornerRadius = new CornerRadius(radius);
+                Reload();
+            }
+
+            private void Reload()
+            {
+                Background = Brush("Raised");
+                var glyph = Icon(icon, portrait ? 21 : 48, "Quiet");
+                glyph.HorizontalAlignment = HorizontalAlignment.Center;
+                Child = glyph;
+                var uri = Links.Parse(ImageUrl);
+                if (uri != null && uri.Scheme == "https" &&
+                    (uri.Host == "static.tvmaze.com" || CoverCatalog.IsShiki(uri)))
+                    DisplayArtwork(this, uri, decode);
+            }
+        }
+
+        private static async void DisplayArtwork(ArtFrame frame, Uri uri, int width)
         {
             var key = (uri, width);
             if (!Artwork.TryGetValue(key, out var pending))
@@ -178,9 +216,14 @@ namespace LettList
                 if (ArtOrder.Count > 64) Artwork.Remove(ArtOrder.Dequeue());
             }
             var image = await pending;
-            if (image == null) return;
-            frame.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
-            frame.Child = null;
+            if (image == null || Links.Parse(frame.ImageUrl) != uri) return;
+            var artwork = new Border
+            {
+                CornerRadius = frame.CornerRadius,
+                Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill }
+            };
+            frame.Child = artwork;
+            if (frame.IsLoaded) Motion.Reveal(artwork, milliseconds: 220, from: 0);
         }
 
         private static async Task<BitmapSource> LoadArtwork(Uri uri, int width)

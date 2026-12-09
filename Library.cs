@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Web.Script.Serialization;
@@ -14,10 +15,13 @@ namespace LettList
         public List<DeskTask> Tasks { get; set; } = new List<DeskTask>();
         public FocusTimer Focus { get; set; } = new FocusTimer();
         public BridgeSettings Bridge { get; set; } = new BridgeSettings();
+        public string ThemeId { get; set; } = "silver";
     }
 
-    internal sealed class Title
+    internal sealed class Title : INotifyPropertyChanged
     {
+        private string poster;
+        public event PropertyChangedEventHandler PropertyChanged;
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public string Name { get; set; }
         public string Kind { get; set; } = "Сериал";
@@ -29,7 +33,18 @@ namespace LettList
         public string Link { get; set; }
         public string SourceUrl { get; set; }
         public string Collection { get; set; }
-        public string Poster { get; set; }
+        public string Poster
+        {
+            get => poster;
+            set
+            {
+                if (poster == value) return;
+                poster = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Poster)));
+            }
+        }
+        public string PosterSource { get; set; }
+        public long PosterChecked { get; set; }
         public string Backdrop { get; set; }
         public string Status { get; set; } = "planned";
         public bool Demo { get; set; }

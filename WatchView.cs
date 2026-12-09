@@ -16,15 +16,16 @@ namespace LettList
 {
     public partial class MainWindow
     {
-        private void OpenTitle(Title title)
+        private void OpenTitle(Title title, Episode resume = null)
         {
             if (page != "detail") lastPage = page;
             selected = title;
-            current = title.Next ?? title.Episodes.LastOrDefault();
+            current = resume ?? title.Next ?? title.Episodes.LastOrDefault();
             title.LastOpened = DateTime.UtcNow.Ticks;
             if (title.IsWatchTitle) Record(title, "opened", current);
             Save();
             Navigate("detail");
+            QueueCover(title);
             if (!title.Demo && !title.ManualEpisodes && title.CatalogId > 0 &&
                 title.CatalogChecked < DateTime.UtcNow.AddHours(-12).Ticks) Refresh(title, true);
         }
@@ -47,6 +48,8 @@ namespace LettList
             menu.Click += (_, __) =>
             {
                 var entries = new List<(string, Action)> { ("Изменить название и ссылку", () => EditTitle(title)) };
+                if (title.Category != "Ссылки")
+                    entries.Add(("Найти обложку", () => QueueCover(title, retry: true, feedback: true)));
                 if (title.IsWatchTitle)
                 {
                     entries.Add(("Настроить сезоны вручную", () => EditSeasons(title)));
@@ -108,7 +111,7 @@ namespace LettList
             };
             info.Children.Add(status);
 
-            var cover = Art(title.Poster, "film", 14, 200, true);
+            var cover = Poster(title, 14, 200);
             cover.Width = compact ? 87 : 108;
             cover.Height = compact ? 129 : 151;
             Page.Children.Add(Card(Split(cover, info, GridLength.Auto, new GridLength(1, GridUnitType.Star)), 22,
@@ -175,10 +178,15 @@ namespace LettList
             Page.Children.Add(Card(part, 20, padding: new Thickness(16), outlined: true));
 
             var sources = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            if (Links.Parse(title.SourceUrl) is Uri bookmark)
+            var bookmark = Links.Parse(title.SourceUrl);
+            var source = Links.Parse(title.CatalogUrl);
+            if (bookmark != null)
                 sources.Children.Add(Button("Закладка · " + bookmark.Host, () => Launch(bookmark), "link", null, "Dim"));
-            if (Links.Parse(title.CatalogUrl) is Uri source)
+            if (source != null)
                 sources.Children.Add(Button("TVmaze · карточка тайтла", () => Launch(source), "link", null, "Dim"));
+            if (Links.Parse(title.PosterSource) is Uri posterSource && posterSource != source && posterSource != bookmark)
+                sources.Children.Add(Button("Обложка · " + (CoverCatalog.IsShiki(posterSource) ? "Shikimori" : "TVmaze"),
+                    () => Launch(posterSource), "link", null, "Dim"));
             if (sources.Children.Count > 0) Page.Children.Add(sources);
         }
 
@@ -327,9 +335,12 @@ namespace LettList
                     return;
                 }
                 var saved = title ?? new Title();
-                saved.Name = name.Text.Trim();
+                var newName = name.Text.Trim();
+                var newSource = pageUrl.Length > 0 ? pageUrl : null;
+                if (saved.Name != newName || saved.SourceUrl != newSource) saved.PosterChecked = 0;
+                saved.Name = newName;
                 saved.Link = address.Length > 0 ? address : null;
-                saved.SourceUrl = pageUrl.Length > 0 ? pageUrl : null;
+                saved.SourceUrl = newSource;
                 saved.Collection = string.IsNullOrWhiteSpace(group.Text) ? null : group.Text.Trim();
                 if (title == null) library.Titles.Add(saved);
                 if (saved.Demo) ConvertDemo(saved);
@@ -506,7 +517,11 @@ namespace LettList
                         existing.CatalogId = found.CatalogId;
                         existing.CatalogChecked = DateTime.UtcNow.Ticks;
                         existing.CatalogUrl = found.CatalogUrl;
-                        existing.Poster = found.Poster;
+                        if (!string.IsNullOrEmpty(found.Poster))
+                        {
+                            existing.Poster = found.Poster;
+                            existing.PosterSource = null;
+                        }
                         existing.Backdrop = backdrop;
                         existing.Year = found.Year;
                         existing.Kind = found.Kind;

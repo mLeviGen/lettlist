@@ -85,7 +85,7 @@ namespace LettList
         }
 
         private static string TitleEntry(Title value) =>
-            Entry(value, "Watched", "Status", "LastOpened", "Demo", "CatalogChecked");
+            Entry(value, "Watched", "Status", "LastOpened", "Demo", "CatalogChecked", "PosterChecked");
 
         private static string TaskEntry(DeskTask value) => Entry(value, "Notified");
         private static string HistoryEntry(WatchEvent value) => Entry(value, "Demo");
@@ -167,6 +167,7 @@ namespace LettList
                         {
                             title.LastOpened = old.LastOpened;
                             if (title.CatalogId == old.CatalogId) title.CatalogChecked = old.CatalogChecked;
+                            if (title.Name == old.Name && title.SourceUrl == old.SourceUrl) title.PosterChecked = old.PosterChecked;
                         }
                         if (records.TryGetValue("status/" + title.Id, out var status)) title.Status = status;
                         titles.Add(title.Id, title);

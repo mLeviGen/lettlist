@@ -689,6 +689,14 @@ class Cover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final address = Uri.tryParse(title['Poster'] as String? ?? '');
+    final host = address?.host ?? '';
+    final catalogImage =
+        address?.scheme == 'https' &&
+        (host == 'static.tvmaze.com' ||
+            host == 'shikimori.one' ||
+            host == 'shikimori.io' ||
+            host.endsWith('.shikimori.one') ||
+            host.endsWith('.shikimori.io'));
     final placeholder = ColoredBox(
       color: raised,
       child: Center(
@@ -706,8 +714,7 @@ class Cover extends StatelessWidget {
       height: height,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
-        child:
-            address?.scheme == 'https' && address?.host == 'static.tvmaze.com'
+        child: catalogImage
             ? Image.network(
                 address.toString(),
                 fit: BoxFit.cover,

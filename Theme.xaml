@@ -14,16 +14,16 @@
     <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
     <CornerRadius x:Key="WindowCorners">16</CornerRadius>
     <Style TargetType="Window">
-        <Setter Property="Background" Value="{StaticResource Ground}"/>
-        <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+        <Setter Property="Background" Value="{DynamicResource Ground}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
         <Setter Property="FontSize" Value="14"/>
         <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
     </Style>
     <Style x:Key="Pill" TargetType="Button">
-        <Setter Property="Background" Value="{StaticResource Raised}"/>
-        <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+        <Setter Property="Background" Value="{DynamicResource Raised}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         <Setter Property="Padding" Value="16,0"/>
         <Setter Property="Height" Value="38"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -37,7 +37,7 @@
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="19" TextElement.Foreground="{TemplateBinding Foreground}">
                         <Grid>
-                            <Border x:Name="Feedback" CornerRadius="18" Background="White" Opacity="0"/>
+                            <Border x:Name="Feedback" CornerRadius="18" Background="{DynamicResource Ink}" Opacity="0"/>
                             <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Grid>
@@ -50,7 +50,7 @@
                             <Setter TargetName="Feedback" Property="Opacity" Value=".19"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Shell" Property="BorderBrush" Value="{StaticResource Quiet}"/>
+                            <Setter TargetName="Shell" Property="BorderBrush" Value="{DynamicResource Quiet}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Shell" Property="Opacity" Value=".42"/>
@@ -61,10 +61,10 @@
         </Setter>
     </Style>
     <Style x:Key="Input" TargetType="TextBox">
-        <Setter Property="Background" Value="{StaticResource Raised}"/>
-        <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Edge}"/>
-        <Setter Property="CaretBrush" Value="{StaticResource Ink}"/>
+        <Setter Property="Background" Value="{DynamicResource Raised}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Edge}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
         <Setter Property="Padding" Value="12,7"/>
         <Setter Property="Height" Value="38"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -77,7 +77,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                            <Setter TargetName="Shell" Property="BorderBrush" Value="{StaticResource Quiet}"/>
+                            <Setter TargetName="Shell" Property="BorderBrush" Value="{DynamicResource Quiet}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -85,15 +85,15 @@
         </Setter>
     </Style>
     <Style x:Key="Choice" TargetType="ComboBox">
-        <Setter Property="Foreground" Value="{StaticResource Ink}"/>
-        <Setter Property="Background" Value="{StaticResource Raised}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter Property="Background" Value="{DynamicResource Raised}"/>
         <Setter Property="MinHeight" Value="38"/>
         <Setter Property="Padding" Value="12,0"/>
         <Setter Property="MaxDropDownHeight" Value="294"/>
         <Setter Property="ItemContainerStyle">
             <Setter.Value>
                 <Style TargetType="ComboBoxItem">
-                    <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                     <Setter Property="Padding" Value="12,8"/>
                     <Setter Property="Template">
                         <Setter.Value>
@@ -103,10 +103,10 @@
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsHighlighted" Value="True">
-                                        <Setter TargetName="Item" Property="Background" Value="{StaticResource Hover}"/>
+                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/>
                                     </Trigger>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="Item" Property="Background" Value="{StaticResource Hover}"/>
+                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -123,14 +123,14 @@
                                       Focusable="False" ClickMode="Press">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="Shell" CornerRadius="12" Background="{StaticResource Raised}"
-                                            BorderThickness="1" BorderBrush="{StaticResource Edge}">
+                                    <Border x:Name="Shell" CornerRadius="12" Background="{DynamicResource Raised}"
+                                            BorderThickness="1" BorderBrush="{DynamicResource Edge}">
                                         <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,13,0"
-                                              Stroke="{StaticResource Dim}" StrokeThickness="1.5" Data="M0,0 L4,4 L8,0"/>
+                                              Stroke="{DynamicResource Dim}" StrokeThickness="1.5" Data="M0,0 L4,4 L8,0"/>
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Shell" Property="Background" Value="{StaticResource Hover}"/>
+                                            <Setter TargetName="Shell" Property="Background" Value="{DynamicResource Hover}"/>
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -141,7 +141,7 @@
                                           ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
                         <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
                                AllowsTransparency="True" Focusable="False">
-                            <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}" BorderThickness="1"
+                            <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
                                     CornerRadius="12" Padding="4" MinWidth="{TemplateBinding ActualWidth}"
                                     MaxHeight="{TemplateBinding MaxDropDownHeight}">
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -159,7 +159,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border Background="{StaticResource Hover}" CornerRadius="3" Margin="2,1"/>
+                    <Border Background="{DynamicResource Hover}" CornerRadius="3" Margin="2,1"/>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -194,7 +194,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}"
+                    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
                             BorderThickness="1" CornerRadius="12" Padding="4">
                         <ItemsPresenter/>
                     </Border>
@@ -203,7 +203,7 @@
         </Setter>
     </Style>
     <Style TargetType="MenuItem">
-        <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
@@ -212,7 +212,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsHighlighted" Value="True">
-                            <Setter TargetName="Item" Property="Background" Value="{StaticResource Hover}"/>
+                            <Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

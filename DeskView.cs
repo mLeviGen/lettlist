@@ -269,18 +269,6 @@ namespace LettList
                 / (double)TimeSpan.TicksPerSecond));
             var remaining = $"{(int)wait.TotalMinutes:00}:{wait.Seconds:00}";
             if (timerDisplay != null) timerDisplay.Text = remaining;
-            if (dockTimer == null) return;
-            var label = active ? remaining : "Таймер";
-            if (dockTimer.Tag as string == label) return;
-            dockTimer.Tag = label;
-            AutomationName(dockTimer, active ? "Таймер " + remaining : "Таймер");
-            if (compact) dockTimer.ToolTip = active ? "Таймер · " + remaining : "Таймер";
-            else
-            {
-                var icon = Ui.Icon("clock", 17);
-                icon.Margin = new Thickness(0, 0, 7, 0);
-                dockTimer.Content = Row(icon, Text(label, 14, bold: true));
-            }
         }
 
         private void Tick()

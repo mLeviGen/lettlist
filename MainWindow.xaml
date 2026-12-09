@@ -7,29 +7,30 @@
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="8" GlassFrameThickness="0" CornerRadius="{StaticResource WindowCorners}"/>
     </shell:WindowChrome.WindowChrome>
-    <Grid x:Name="Outer" Background="{StaticResource Ground}">
+    <Grid x:Name="Outer" Background="{DynamicResource Ground}">
         <Grid.RowDefinitions>
             <RowDefinition Height="47"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Border BorderBrush="{StaticResource Edge}" BorderThickness="0,0,0,1">
+        <Border BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1">
             <DockPanel Margin="15,0,7,0" LastChildFill="True">
                 <StackPanel x:Name="WindowButtons" DockPanel.Dock="Right" Orientation="Horizontal"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                     <Image x:Name="Brand" Width="23" Height="23" Margin="0,0,9,0"/>
-                    <TextBlock Text="LettList" Foreground="{StaticResource Ink}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="LettList" Foreground="{DynamicResource Ink}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
             </DockPanel>
         </Border>
         <Grid Grid.Row="1" x:Name="Workspace">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="RailColumn" Width="99"/>
+                <ColumnDefinition x:Name="RailColumn" Width="72"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <Border x:Name="RailPanel" Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}"
-                    BorderThickness="1" CornerRadius="26" Padding="7" HorizontalAlignment="Center"
+            <Border x:Name="RailPanel" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
+                    BorderThickness="1" CornerRadius="23" Padding="5" HorizontalAlignment="Center"
                     VerticalAlignment="Top" Margin="0,29,0,0">
                 <StackPanel x:Name="Rail" />
             </Border>
@@ -44,13 +45,13 @@
                     <StackPanel x:Name="Page" Margin="0,0,0,17"/>
                 </ScrollViewer>
                 <Border Grid.Row="1" x:Name="Feedback" Visibility="Collapsed" CornerRadius="15"
-                        Background="{StaticResource Hover}" VerticalAlignment="Bottom"
+                        Background="{DynamicResource Hover}" VerticalAlignment="Bottom"
                         HorizontalAlignment="Center" Margin="10,0,10,12" Padding="17,10" IsHitTestVisible="False">
                     <TextBlock x:Name="FeedbackText" TextWrapping="Wrap" MaxWidth="520"/>
                 </Border>
             </Grid>
         </Grid>
-        <Border Grid.Row="2" x:Name="Dock" Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}"
-                BorderThickness="1" CornerRadius="22" Padding="12,6" Margin="99,4,99,11" MaxWidth="560" />
+        <Border Grid.Row="2" x:Name="Dock" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
+                BorderThickness="1" CornerRadius="22" Padding="12,7" Margin="72,4,72,11" MaxWidth="560" />
     </Grid>
 </Window>
