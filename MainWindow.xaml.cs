@@ -80,9 +80,11 @@ namespace LettList
             };
             StateChanged += (_, __) =>
             {
+                CloseWindowMenu();
                 collectionGrid?.InvalidateMeasure();
                 Dispatcher.BeginInvoke((Action)ReserveCaptionButtons, DispatcherPriority.Loaded);
             };
+            Deactivated += (_, __) => CloseWindowMenu();
             DpiChanged += (_, __) => Dispatcher.BeginInvoke((Action)ReserveCaptionButtons, DispatcherPriority.Loaded);
             PreviewKeyDown += (_, e) =>
             {
@@ -92,7 +94,11 @@ namespace LettList
                     if (page == "tasks") EditTask();
                     else AddTitle();
                 }
-                if (e.Key == Key.Escape && page == "detail")
+                if (e.Key == Key.Escape && CloseWindowMenu(restoreFocus: true))
+                {
+                    e.Handled = true;
+                }
+                else if (e.Key == Key.Escape && page == "detail")
                 {
                     e.Handled = MoveHistory(backHistory, forwardHistory);
                 }

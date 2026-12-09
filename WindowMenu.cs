@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
@@ -111,8 +112,10 @@ namespace LettList
 
         private void ShowWindowMenu(Button anchor)
         {
+            if (CloseWindowMenu(restoreFocus: true)) return;
             var isMax = WindowState == WindowState.Maximized;
-            Menu(anchor,
+            (string Label, Action Run)[] items =
+            {
                 ("Настройки", () => Navigate("settings")),
                 (null, null),
                 ("Свернуть", () => SystemCommands.MinimizeWindow(this)),
@@ -121,7 +124,67 @@ namespace LettList
                 ("Скрыть в трей", Close),
                 (null, null),
                 ("О приложении", ShowAbout),
-                ("Проверить обновления", CheckVersion));
+                ("Проверить обновления", CheckVersion)
+            };
+
+            var actions = new StackPanel();
+            KeyboardNavigation.SetDirectionalNavigation(actions, KeyboardNavigationMode.Cycle);
+            KeyboardNavigation.SetTabNavigation(actions, KeyboardNavigationMode.Cycle);
+            Button first = null;
+            foreach (var (label, run) in items)
+            {
+                if (label == null)
+                {
+                    actions.Children.Add(new Border
+                    {
+                        Height = 1, Margin = new Thickness(7, 4, 7, 4), Background = Brush("Edge")
+                    });
+                    continue;
+                }
+                var button = Button(label, () =>
+                {
+                    CloseWindowMenu(restoreFocus: true);
+                    run();
+                }, background: null);
+                button.Height = 34;
+                button.FontWeight = FontWeights.Normal;
+                button.HorizontalContentAlignment = HorizontalAlignment.Left;
+                button.Padding = new Thickness(12, 0, 12, 0);
+                actions.Children.Add(button);
+                first ??= button;
+            }
+
+            var below = anchor.TranslatePoint(new Point(0, anchor.ActualHeight), WindowMenuLayer);
+            var menu = new Grid
+            {
+                Width = 202, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(below.X, below.Y + 10, 0, 0), Background = Brushes.Transparent
+            };
+            menu.Children.Add(new PopupBackdrop { BackdropSource = Workspace });
+            var frame = Card(actions, radius: 12, padding: new Thickness(4), outlined: true);
+            frame.Background = Brushes.Transparent;
+            menu.Children.Add(frame);
+
+            WindowMenuLayer.Children.Add(menu);
+            WindowMenuLayer.Visibility = Visibility.Visible;
+            first?.Focus();
+            Motion.Reveal(menu, milliseconds: 130, from: .7);
+        }
+
+        private void WindowMenuLayerMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource != WindowMenuLayer) return;
+            CloseWindowMenu(restoreFocus: true);
+            e.Handled = true;
+        }
+
+        private bool CloseWindowMenu(bool restoreFocus = false)
+        {
+            if (WindowMenuLayer.Visibility != Visibility.Visible) return false;
+            WindowMenuLayer.Visibility = Visibility.Collapsed;
+            WindowMenuLayer.Children.Clear();
+            if (restoreFocus && WindowMenuSlot.Content is Button anchor) anchor.Focus();
+            return true;
         }
 
         private void ToggleMaximized()

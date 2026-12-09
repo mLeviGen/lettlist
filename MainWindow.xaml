@@ -78,7 +78,10 @@
                 </Border>
             </Grid>
         </Grid>
-        <Border x:Name="WindowOutline" Panel.ZIndex="2" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+        <Grid x:Name="WindowMenuLayer" Panel.ZIndex="2" Visibility="Collapsed" ClipToBounds="True"
+              Background="Transparent" PreviewMouseDown="WindowMenuLayerMouseDown"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+        <Border x:Name="WindowOutline" Panel.ZIndex="3" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
                 CornerRadius="{StaticResource WindowCorners}" IsHitTestVisible="False" SnapsToDevicePixels="True">
             <Border.Style>
                 <Style TargetType="Border">

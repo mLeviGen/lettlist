@@ -17,6 +17,8 @@ namespace LettList
         private readonly Rectangle blurred;
         private readonly Border tint = new Border();
 
+        internal FrameworkElement BackdropSource { get; set; }
+
         public double Radius
         {
             get => (double)GetValue(RadiusProperty);
@@ -43,10 +45,11 @@ namespace LettList
         {
             var bounds = new Rect(RenderSize);
             Clip = new RectangleGeometry(bounds, Radius, Radius);
-            var root = Application.Current.MainWindow?.Content as FrameworkElement;
+            var root = BackdropSource ?? Application.Current.MainWindow?.Content as FrameworkElement;
             var source = PresentationSource.FromVisual(this);
             if (root == null || source == null || bounds.Width == 0 || bounds.Height == 0 ||
-                PresentationSource.FromVisual(root) is not PresentationSource owner || owner == source)
+                PresentationSource.FromVisual(root) is not PresentationSource owner ||
+                (owner == source && (root == this || root.IsAncestorOf(this))))
             {
                 sample.Visual = null;
                 tint.Opacity = 1;
