@@ -3,9 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="LettList" Width="1190" Height="860" MinWidth="560" MinHeight="480"
-        WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="CenterScreen">
+        Background="Transparent" ResizeMode="CanResize" WindowStartupLocation="CenterScreen">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="8" GlassFrameThickness="0" CornerRadius="{StaticResource WindowCorners}"/>
+        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="8" GlassFrameThickness="0,40,0,0"
+                            UseAeroCaptionButtons="True" CornerRadius="{StaticResource WindowCorners}"/>
     </shell:WindowChrome.WindowChrome>
     <Grid x:Name="Outer" Background="{DynamicResource Ground}">
         <Grid.RowDefinitions>
@@ -17,8 +18,6 @@
             <Grid>
                 <Border Background="{DynamicResource Surface}" Opacity=".24" IsHitTestVisible="False"/>
                 <DockPanel Margin="10,0" LastChildFill="True">
-                    <StackPanel x:Name="WindowButtons" DockPanel.Dock="Right" Orientation="Horizontal"
-                                shell:WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center"/>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                         <StackPanel x:Name="NavigationButtons" Orientation="Horizontal"
@@ -85,7 +84,7 @@
         </Grid>
         <Border Grid.Row="1" x:Name="Dock" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
                 BorderThickness="1" CornerRadius="{StaticResource PanelCorners}" Padding="8" Margin="72,4,72,12" MaxWidth="560"/>
-        <Border Grid.RowSpan="2" Panel.ZIndex="2" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+        <Border x:Name="WindowOutline" Grid.RowSpan="2" Panel.ZIndex="2" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
                 CornerRadius="{StaticResource WindowCorners}" IsHitTestVisible="False" SnapsToDevicePixels="True">
             <Border.Style>
                 <Style TargetType="Border">

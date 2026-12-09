@@ -57,8 +57,12 @@ namespace LettList
             Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
             compact = Width < 830;
             CreateWindowMenu();
-            UpdateChrome();
-            Loaded += (_, __) => UpdateHeaderBackdrop();
+            SourceInitialized += (_, __) => InitializeCaption();
+            Loaded += (_, __) =>
+            {
+                UpdateHeaderBackdrop();
+                ReserveCaptionButtons();
+            };
             StickyHeader.SizeChanged += (_, __) => UpdateHeaderBackdrop();
             PageScroll.ScrollChanged += (_, __) => HeaderBlur.Visibility =
                 PageScroll.VerticalOffset > 0 ? Visibility.Visible : Visibility.Hidden;
@@ -72,12 +76,14 @@ namespace LettList
             Render();
             SizeChanged += (_, __) =>
             {
+                ReserveCaptionButtons();
                 bool narrow = ActualWidth < 830;
                 if (compact == narrow) return;
                 compact = narrow;
                 Render(false);
             };
-            StateChanged += (_, __) => UpdateChrome();
+            StateChanged += (_, __) => Dispatcher.BeginInvoke((Action)ReserveCaptionButtons, DispatcherPriority.Loaded);
+            DpiChanged += (_, __) => Dispatcher.BeginInvoke((Action)ReserveCaptionButtons, DispatcherPriority.Loaded);
             Deactivated += (_, __) => CloseDockDetails();
             Dock.SizeChanged += (_, __) => CloseDockDetails();
             PreviewMouseDown += (_, __) =>
@@ -116,16 +122,6 @@ namespace LettList
                 Feedback.Visibility = Visibility.Collapsed;
             };
             if (store.Recovery != null) Message(store.Recovery);
-        }
-
-        private void UpdateChrome()
-        {
-            WindowButtons.Children.Clear();
-            var max = WindowState == WindowState.Maximized;
-            WindowButtons.Children.Add(Button("Свернуть", () => SystemCommands.MinimizeWindow(this), "min", null, "Dim", true));
-            WindowButtons.Children.Add(Button(max ? "Восстановить" : "Развернуть",
-                ToggleMaximized, max ? "restore" : "max", null, "Dim", true));
-            WindowButtons.Children.Add(Button("Скрыть в трей", Close, "close", null, "Dim", true));
         }
 
         private void UpdateHeaderBackdrop()

@@ -2,11 +2,15 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shell;
 using static LettList.Ui;
 
 namespace LettList
@@ -16,6 +20,70 @@ namespace LettList
         private static readonly Uri Releases = new Uri("https://github.com/mLeviGen/lettlist/tags");
         private static readonly Version Installed = Version.Parse(typeof(App).Assembly.GetName().Version.ToString(3));
         private bool checkingVersion;
+
+        private void InitializeCaption()
+        {
+            if (!SystemParameters.IsGlassEnabled)
+            {
+                WindowChrome.SetWindowChrome(this, null);
+                return;
+            }
+            ApplyCaptionTheme();
+        }
+
+        private void ApplyCaptionTheme()
+        {
+            const int useImmersiveDarkMode = 20;
+            const int borderColor = 34;
+            const int captionColor = 35;
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero) return;
+
+            var ground = ((SolidColorBrush)Brush("Ground")).Color;
+            var surface = ((SolidColorBrush)Brush("Surface")).Color;
+            var edge = ((SolidColorBrush)Brush("Edge")).Color;
+            int dark = ground.R * 299 + ground.G * 587 + ground.B * 114 < 128000 ? 1 : 0;
+            // Match the Surface overlay in MainWindow.xaml.
+            int caption = ColorRef(Blend(ground.R, surface.R), Blend(ground.G, surface.G), Blend(ground.B, surface.B));
+            int border = ColorRef(edge.R, edge.G, edge.B);
+            DwmSetWindowAttribute(handle, useImmersiveDarkMode, ref dark, sizeof(int));
+            DwmSetWindowAttribute(handle, captionColor, ref caption, sizeof(int));
+            if (DwmSetWindowAttribute(handle, borderColor, ref border, sizeof(int)) == 0)
+                WindowOutline.Visibility = Visibility.Collapsed;
+
+            static int Blend(byte ground, byte surface) => (76 * ground + 24 * surface + 50) / 100;
+            static int ColorRef(int r, int g, int b) => r | (g << 8) | (b << 16);
+        }
+
+        private void ReserveCaptionButtons()
+        {
+            const int captionButtonBounds = 5;
+            if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0 || WindowState == WindowState.Minimized ||
+                PresentationSource.FromVisual(this) is not HwndSource source ||
+                DwmGetWindowAttribute(source.Handle, captionButtonBounds, out var buttons, Marshal.SizeOf<NativeRect>()) != 0 ||
+                buttons.Right <= buttons.Left || buttons.Bottom <= buttons.Top)
+                return;
+
+            // Leave this region transparent so DWM can draw and hit-test its caption buttons.
+            var toDip = source.CompositionTarget.TransformFromDevice;
+            var topLeft = toDip.Transform(new Point(buttons.Left, buttons.Top));
+            var bottomRight = toDip.Transform(new Point(buttons.Right, buttons.Bottom));
+            Outer.Clip = new CombinedGeometry(GeometryCombineMode.Exclude,
+                new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)),
+                new RectangleGeometry(new Rect(topLeft, bottomRight)));
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr handle, int attribute, out NativeRect bounds, int size);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
 
         private void CreateWindowMenu()
         {
@@ -170,7 +238,7 @@ namespace LettList
                     library.ThemeId = preset.Id;
                     ThemePreset.Apply(preset.Id);
                     CreateWindowMenu();
-                    UpdateChrome();
+                    ApplyCaptionTheme();
                     Render(false);
                     Motion.Reveal(Page, 4, from: .7);
                     Save();
