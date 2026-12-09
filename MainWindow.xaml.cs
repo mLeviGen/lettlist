@@ -54,11 +54,9 @@ namespace LettList
             compact = Width < 830;
             CreateWindowMenu();
             SourceInitialized += (_, __) => InitializeCaption();
-            Loaded += (_, __) =>
-            {
-                UpdateHeaderBackdrop();
-                ReserveCaptionButtons();
-            };
+            Loaded += (_, __) => UpdateHeaderBackdrop();
+            // The first rendered frame provides the final DWM caption button bounds.
+            ContentRendered += (_, __) => ReserveCaptionButtons();
             StickyHeader.SizeChanged += (_, __) => UpdateHeaderBackdrop();
             PageScroll.ScrollChanged += (_, __) => HeaderBlur.Visibility =
                 PageScroll.VerticalOffset > 0 ? Visibility.Visible : Visibility.Hidden;
