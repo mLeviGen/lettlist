@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,114 @@ void main() {
       phone.dispose();
       outsider.dispose();
       await server.close(force: true);
+      folder.deleteSync(recursive: true);
+    }
+  });
+
+  test('notes and sequel date sync across bridge between two clients', () async {
+    const key = 'local-test-key-notes-0000000000000';
+    final folder = Directory.systemTemp.createTempSync('lettlist-notes-sync-');
+    final bridge = LibraryBridge(folder, key);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(bridge.handle);
+    final pc = MobileLibrary(File('${folder.path}/pc.json'));
+    final phone = MobileLibrary(File('${folder.path}/phone.json'));
+    final url = 'http://127.0.0.1:${server.port}';
+    try {
+      final item = newTitle('Frieren');
+      final titleId = item['Id'] as String;
+      final sequelAt = ticks(DateTime(2027, 4, 10, 10));
+      pc.putTitle(item);
+      pc.setTitleNotes(titleId, 'Смотреть вечером с чаем');
+      pc.setSequelDate(titleId, sequelAt);
+
+      await pc.configure(url, key);
+      await phone.configure(url, key);
+      expect(phone.title(titleId)?['Notes'], 'Смотреть вечером с чаем');
+      expect(phone.title(titleId)?['SequelDate'], sequelAt);
+
+      phone.setTitleNotes(titleId, 'Обновлено с телефона');
+      phone.setSequelDate(titleId, 0);
+      await phone.sync();
+      await pc.sync();
+      expect(pc.title(titleId)?['Notes'], 'Обновлено с телефона');
+      expect(pc.title(titleId)?['SequelDate'], 0);
+    } finally {
+      await Future.wait([pc.flush(), phone.flush()]);
+      pc.dispose();
+      phone.dispose();
+      await server.close(force: true);
+      folder.deleteSync(recursive: true);
+    }
+  });
+
+  test('collection helpers and totalWatchedMinutes cover watched and time events', () async {
+    final folder = Directory.systemTemp.createTempSync('lettlist-cols-');
+    final file = File('${folder.path}/library.json');
+    final timeEvent = {
+      'Id': 'ev-time-1',
+      'TitleId': 't-show',
+      'TitleName': 'Show A',
+      'At': ticks(DateTime.now()),
+      'Action': 'time',
+      'EpisodeKey': null,
+      'Description': null,
+      'Minutes': 15,
+    };
+    file.writeAsStringSync(
+      jsonEncode({
+        'records': {'event/ev-time-1': jsonEncode(timeEvent)},
+      }),
+    );
+    final library = MobileLibrary(file);
+    try {
+      await library.load();
+      final showA = {
+        ...newTitle('Show A'),
+        'Id': 't-show',
+        'Kind': 'Аниме',
+        'Collection': 'Весна',
+        'Episodes': [
+          {'Key': 'ep1', 'Season': 1, 'Number': 1, 'Minutes': 24},
+        ],
+      };
+      final mangaB = {
+        ...newTitle('Manga B'),
+        'Id': 't-manga',
+        'Kind': 'Манга',
+        'Collection': 'Весна',
+      };
+      final showC = {
+        ...newTitle('Show C'),
+        'Id': 't-other',
+        'Kind': 'Сериал',
+        'Collection': 'Осень',
+      };
+      library.putTitle(showA);
+      library.putTitle(mangaB);
+      library.putTitle(showC);
+      library.mark(showA, library.episodes(showA).first, true);
+
+      expect(library.totalWatchedMinutes(), 39);
+
+      library.renameCollection(
+        'Весна',
+        'Весна 2026',
+        onlyCategory: 'Тайтлы',
+      );
+      expect(library.title('t-show')?['Collection'], 'Весна 2026');
+      expect(library.title('t-manga')?['Collection'], 'Весна');
+
+      library.clearCollection('Весна 2026');
+      expect(library.title('t-show'), isNotNull);
+      expect(library.title('t-show')?['Collection'], isNull);
+
+      library.removeCollection('Осень');
+      expect(library.title('t-other'), isNull);
+      expect(library.title('t-manga'), isNotNull);
+    } finally {
+      await library.flush();
+      library.dispose();
       folder.deleteSync(recursive: true);
     }
   });

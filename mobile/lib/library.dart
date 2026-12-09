@@ -6,6 +6,8 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'poster_cache.dart';
+
 const device = MethodChannel('app.lettcups.lettlist/device');
 const epochTicks = 621355968000000000;
 int ticks(DateTime value) => epochTicks + value.millisecondsSinceEpoch * 10000;
@@ -80,6 +82,7 @@ class MobileLibrary extends ChangeNotifier {
   MobileLibrary(this.file);
 
   final File file;
+  Directory get cacheDir => Directory('${file.parent.path}/cache/posters');
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 6);
   Records _records = {};
@@ -87,6 +90,7 @@ class MobileLibrary extends ChangeNotifier {
   String address = '';
   String _key = '';
   String get key => _key;
+  String themeId = 'silver';
   String? syncError;
   String? storageError;
   bool busy = false;
@@ -101,12 +105,14 @@ class MobileLibrary extends ChangeNotifier {
   bool _disposed = false;
 
   Future<void> load() async {
+    PosterCache.configure(cacheDir);
     if (await file.exists()) {
       final stored = fields(await file.readAsString());
       _records = normalize(_recordsFrom(stored['records']));
       _baseline = normalize(_recordsFrom(stored['baseline']));
       address = stored['address'] as String? ?? '';
       _key = stored['key'] as String? ?? '';
+      themeId = stored['themeId'] as String? ?? 'silver';
     }
   }
 
@@ -302,10 +308,108 @@ class MobileLibrary extends ChangeNotifier {
     return null;
   }
 
+  void setTheme(String id) {
+    if (themeId == id) return;
+    themeId = id;
+    unawaited(_save());
+    _notify();
+  }
+
   void putTitle(Fields title) {
     _records["title/${title['Id']}"] = pack(title);
     _records.putIfAbsent("status/${title['Id']}", () => 'planned');
+    _changed(alerts: (title['SequelDate'] as int? ?? 0) > 0);
+  }
+
+  void setTitleNotes(String titleId, String? notes) {
+    final current = title(titleId);
+    if (current == null) return;
+    final trimmed = notes?.trim();
+    final next = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (current['Notes'] == next) return;
+    _records['title/$titleId'] = pack({...current, 'Notes': next});
     _changed();
+  }
+
+  void setSequelDate(String titleId, int sequelTicks) {
+    final current = title(titleId);
+    if (current == null) return;
+    if ((current['SequelDate'] as int? ?? 0) == sequelTicks) return;
+    _records['title/$titleId'] = pack({
+      ...current,
+      'SequelDate': sequelTicks,
+    });
+    _changed(alerts: true);
+  }
+
+  void renameCollection(
+    String oldName,
+    String newName, {
+    String? onlyCategory,
+  }) {
+    final from = oldName.trim();
+    final to = newName.trim();
+    final nextValue = to.isEmpty ? null : to;
+    var mutated = false;
+    for (final key
+        in _records.keys.where((k) => k.startsWith('title/')).toList()) {
+      final item = fields(_records[key]!);
+      if (onlyCategory != null && category(item) != onlyCategory) continue;
+      final current = (item['Collection'] as String?)?.trim() ?? '';
+      final matches = from.isEmpty ? current.isEmpty : current == from;
+      if (!matches) continue;
+      if ((item['Collection'] as String?) == nextValue) continue;
+      _records[key] = pack({...item, 'Collection': nextValue});
+      mutated = true;
+    }
+    if (mutated) _changed();
+  }
+
+  void clearCollection(String name) {
+    final target = name.trim();
+    if (target.isEmpty) return;
+    var mutated = false;
+    for (final key
+        in _records.keys.where((k) => k.startsWith('title/')).toList()) {
+      final item = fields(_records[key]!);
+      final current = (item['Collection'] as String?)?.trim() ?? '';
+      if (current != target) continue;
+      _records[key] = pack({...item, 'Collection': null});
+      mutated = true;
+    }
+    if (mutated) _changed();
+  }
+
+  void removeCollection(String name) {
+    final target = name.trim();
+    if (target.isEmpty) return;
+    final ids = <String>[];
+    for (final key
+        in _records.keys.where((k) => k.startsWith('title/')).toList()) {
+      final item = fields(_records[key]!);
+      final current = (item['Collection'] as String?)?.trim() ?? '';
+      if (current != target) continue;
+      final titleId = item['Id'] as String?;
+      if (titleId != null) ids.add(titleId);
+    }
+    if (ids.isEmpty) return;
+    for (final titleId in ids) {
+      _records.remove('title/$titleId');
+      _records.remove('status/$titleId');
+      _records.removeWhere((key, _) => key.startsWith('mark/$titleId/'));
+    }
+    _changed(alerts: true);
+  }
+
+  int totalWatchedMinutes() {
+    var total = 0;
+    for (final e in history) {
+      final action = e['Action'];
+      if (action == 'watched' || action == 'time') {
+        total += (e['Minutes'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return total;
   }
 
   void replaceTitle(Fields title, {required bool matchEpisodes}) {
@@ -349,7 +453,7 @@ class MobileLibrary extends ChangeNotifier {
     _records.remove('title/$id');
     _records.remove('status/$id');
     _records.removeWhere((key, _) => key.startsWith('mark/$id/'));
-    _changed();
+    _changed(alerts: true);
   }
 
   void setStatus(String id, String state) {
@@ -413,7 +517,9 @@ class MobileLibrary extends ChangeNotifier {
 
   Future<void> _alerts() async {
     if (!Platform.isAndroid) return;
-    final entries = [
+    final now = DateTime.now();
+    final cutoff = now.subtract(const Duration(days: 1));
+    final entries = <Map<String, Object?>>[
       for (final task in tasks)
         if (task['Done'] != true && (task['Due'] as int? ?? 0) > 0)
           {
@@ -422,6 +528,24 @@ class MobileLibrary extends ChangeNotifier {
             'name': task['Name'],
             'title': 'Напоминание LettList',
           },
+      for (final item in titles)
+        if ((item['SequelDate'] as int? ?? 0) > 0)
+          ...() {
+            final when = fromTicks(item['SequelDate'] as int);
+            if (when.isBefore(cutoff)) return const <Map<String, Object?>>[];
+            final remindAt = when.subtract(const Duration(days: 3));
+            final dd = when.day.toString().padLeft(2, '0');
+            final mm = when.month.toString().padLeft(2, '0');
+            final yyyy = when.year.toString().padLeft(4, '0');
+            return [
+              {
+                'id': "sequel/${item['Id']}",
+                'at': remindAt.millisecondsSinceEpoch,
+                'name': 'Скоро продолжение «${item['Name']}» — $dd.$mm.$yyyy',
+                'title': 'Продолжение LettList',
+              },
+            ];
+          }(),
     ];
     try {
       await device.invokeMethod<void>('alerts', entries);
@@ -453,6 +577,7 @@ class MobileLibrary extends ChangeNotifier {
       'baseline': _baseline,
       'address': address,
       'key': _key,
+      'themeId': themeId,
     });
     _writes = _writes.then((_) async {
       try {
@@ -511,5 +636,7 @@ Fields newTitle(String label) => {
   'Collection': null,
   'Poster': null,
   'Backdrop': null,
+  'Notes': null,
+  'SequelDate': 0,
   'Episodes': <Fields>[],
 };

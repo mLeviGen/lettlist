@@ -11,6 +11,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -25,6 +26,8 @@ namespace LettList
         private static readonly HttpClient UpdateClient = CreateUpdateClient();
         private static readonly Version Installed = Version.Parse(typeof(App).Assembly.GetName().Version.ToString(3));
         private bool checkingVersion;
+        private Button maximizeButton;
+        private bool captionHookAttached;
 
         private static HttpClient CreateUpdateClient()
         {
@@ -41,12 +44,19 @@ namespace LettList
                 WindowChrome.SetWindowChrome(this, null);
                 return;
             }
+            if (!captionHookAttached && PresentationSource.FromVisual(this) is HwndSource source)
+            {
+                source.AddHook(CaptionHitTestHook);
+                captionHookAttached = true;
+            }
             ApplyCaptionTheme();
+            ReserveCaptionButtons();
         }
 
         private void ApplyCaptionTheme()
         {
             const int useImmersiveDarkMode = 20;
+            const int windowCornerPreference = 33;
             const int borderColor = 34;
             const int captionColor = 35;
             var handle = new WindowInteropHelper(this).Handle;
@@ -57,8 +67,10 @@ namespace LettList
             int dark = ground.R * 299 + ground.G * 587 + ground.B * 114 < 128000 ? 1 : 0;
             int caption = ColorRef(ground);
             int border = ColorRef(edge);
+            int round = 2;
             DwmSetWindowAttribute(handle, useImmersiveDarkMode, ref dark, sizeof(int));
             DwmSetWindowAttribute(handle, captionColor, ref caption, sizeof(int));
+            DwmSetWindowAttribute(handle, windowCornerPreference, ref round, sizeof(int));
             if (DwmSetWindowAttribute(handle, borderColor, ref border, sizeof(int)) == 0)
                 WindowOutline.Visibility = Visibility.Collapsed;
 
@@ -67,33 +79,81 @@ namespace LettList
 
         private void ReserveCaptionButtons()
         {
-            const int captionButtonBounds = 5;
-            if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0 || WindowState == WindowState.Minimized ||
-                PresentationSource.FromVisual(this) is not HwndSource source ||
-                DwmGetWindowAttribute(source.Handle, captionButtonBounds, out var buttons, Marshal.SizeOf<NativeRect>()) != 0 ||
-                buttons.Right <= buttons.Left || buttons.Bottom <= buttons.Top)
-                return;
-
-            // Leave this region transparent so DWM can draw and hit-test its caption buttons.
-            var toDip = source.CompositionTarget.TransformFromDevice;
-            var topLeft = toDip.Transform(new Point(buttons.Left, buttons.Top));
-            var bottomRight = toDip.Transform(new Point(buttons.Right, buttons.Bottom));
-            Outer.Clip = new CombinedGeometry(GeometryCombineMode.Exclude,
-                new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)),
-                new RectangleGeometry(new Rect(topLeft, bottomRight)));
+            Outer.Clip = null;
+            if (WindowState == WindowState.Maximized && PresentationSource.FromVisual(this) is HwndSource source)
+            {
+                const int smCxSizeFrame = 32;
+                const int smCySizeFrame = 33;
+                const int smCxPaddedBorder = 92;
+                int padPxX = GetSystemMetrics(smCxSizeFrame) + GetSystemMetrics(smCxPaddedBorder);
+                int padPxY = GetSystemMetrics(smCySizeFrame) + GetSystemMetrics(smCxPaddedBorder);
+                var toDip = source.CompositionTarget.TransformFromDevice;
+                var pad = toDip.Transform(new Point(padPxX, padPxY));
+                Outer.Margin = new Thickness(pad.X, pad.Y, pad.X, pad.Y);
+            }
+            else
+            {
+                Outer.Margin = new Thickness(0);
+            }
+            UpdateMaximizeGlyph();
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct NativeRect
+        private IntPtr CaptionHitTestHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            public int Left, Top, Right, Bottom;
-        }
+            const int wmNcHitTest = 0x0084;
+            const int wmNcLButtonDown = 0x00A1;
+            const int wmNcLButtonUp = 0x00A2;
+            const int wmNcMouseLeave = 0x02A2;
+            const int wmMouseMove = 0x0200;
+            const int htMaxButton = 9;
 
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmGetWindowAttribute(IntPtr handle, int attribute, out NativeRect bounds, int size);
+            if (msg == wmNcHitTest && maximizeButton != null && maximizeButton.IsVisible &&
+                WindowMenuLayer.Visibility != Visibility.Visible)
+            {
+                int raw = lParam.ToInt32();
+                int x = (short)(raw & 0xFFFF);
+                int y = (short)((raw >> 16) & 0xFFFF);
+                try
+                {
+                    var local = maximizeButton.PointFromScreen(new Point(x, y));
+                    bool inside = local.X >= 0 && local.Y >= 0 &&
+                        local.X <= maximizeButton.ActualWidth && local.Y <= maximizeButton.ActualHeight;
+                    if (inside)
+                    {
+                        maximizeButton.Tag = "hover";
+                        handled = true;
+                        return new IntPtr(htMaxButton);
+                    }
+                    if (maximizeButton.Tag != null) maximizeButton.Tag = null;
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+            else if (msg == wmNcLButtonDown && wParam.ToInt32() == htMaxButton)
+            {
+                handled = true;
+                return IntPtr.Zero;
+            }
+            else if (msg == wmNcLButtonUp && wParam.ToInt32() == htMaxButton)
+            {
+                if (maximizeButton != null) maximizeButton.Tag = null;
+                ToggleMaximized();
+                handled = true;
+                return IntPtr.Zero;
+            }
+            else if ((msg == wmNcMouseLeave || msg == wmMouseMove) && maximizeButton?.Tag != null)
+            {
+                maximizeButton.Tag = null;
+            }
+            return IntPtr.Zero;
+        }
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int index);
 
         private void CreateWindowMenu()
         {
@@ -109,6 +169,56 @@ namespace LettList
             forwardButton = HistoryButton("Вперёд", "arrow", () => MoveHistory(forwardHistory, backHistory));
             NavigationButtons.Children.Add(backButton);
             NavigationButtons.Children.Add(forwardButton);
+
+            CaptionButtons.Children.Clear();
+            CaptionButtons.Children.Add(CaptionAction("Свернуть", "M 0,5 L 10,5", () => SystemCommands.MinimizeWindow(this), false));
+            maximizeButton = CaptionAction("Развернуть", "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z", ToggleMaximized, false);
+            CaptionButtons.Children.Add(maximizeButton);
+            CaptionButtons.Children.Add(CaptionAction("Закрыть", "M 0.5,0.5 L 9.5,9.5 M 9.5,0.5 L 0.5,9.5", Close, true));
+            UpdateMaximizeGlyph();
+        }
+
+        private Button CaptionAction(string label, string glyphData, Action click, bool isClose)
+        {
+            var button = new Button
+            {
+                Style = (Style)FindResource(isClose ? "CaptionCloseButton" : "CaptionButton"),
+                ToolTip = label,
+                Content = CaptionGlyph(glyphData)
+            };
+            AutomationProperties.SetName(button, label);
+            button.Click += (_, __) => click();
+            return button;
+        }
+
+        private static UIElement CaptionGlyph(string data)
+        {
+            var path = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(data),
+                StrokeThickness = 1,
+                SnapsToDevicePixels = true,
+                StrokeStartLineCap = PenLineCap.Flat,
+                StrokeEndLineCap = PenLineCap.Flat
+            };
+            path.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding
+            {
+                Path = new PropertyPath(TextElement.ForegroundProperty),
+                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+            });
+            return new Canvas { Width = 10, Height = 10, SnapsToDevicePixels = true, Children = { path } };
+        }
+
+        private void UpdateMaximizeGlyph()
+        {
+            if (maximizeButton == null) return;
+            bool max = WindowState == WindowState.Maximized;
+            var label = max ? "Восстановить" : "Развернуть";
+            maximizeButton.ToolTip = label;
+            AutomationProperties.SetName(maximizeButton, label);
+            maximizeButton.Content = CaptionGlyph(max
+                ? "M 0.5,2.5 L 7.5,2.5 L 7.5,9.5 L 0.5,9.5 Z M 2.5,2.5 L 2.5,0.5 L 9.5,0.5 L 9.5,7.5 L 7.5,7.5"
+                : "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
         }
 
         private static Button HistoryButton(string label, string icon, Action click)

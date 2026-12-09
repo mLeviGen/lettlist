@@ -25,7 +25,7 @@ class ReminderReceiver : BroadcastReceiver() {
             return
         }
         val id = intent.data?.lastPathSegment ?: return
-        if (!id.startsWith("task/")) return
+        if (!id.startsWith("task/") && !id.startsWith("sequel/")) return
         val at = intent.getLongExtra("at", 0)
         val current = read(context).find { it.id == id && it.at == at } ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -91,7 +91,7 @@ class ReminderReceiver : BroadcastReceiver() {
             val stored = prefs(context)
             val now = System.currentTimeMillis()
             for (alert in alerts) {
-                if (!alert.id.startsWith("task/")) continue
+                if (!alert.id.startsWith("task/") && !alert.id.startsWith("sequel/")) continue
                 if (stored.getLong("fired/${alert.id}", 0L) == alert.at) continue
                 val at = maxOf(alert.at, now + 250)
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(context, alert))

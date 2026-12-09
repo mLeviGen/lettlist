@@ -828,33 +828,46 @@ namespace LettList
 
         private Window Dialog(string title, double width, double height, out StackPanel panel)
         {
-            var body = new StackPanel { Margin = new Thickness(19, 7, 19, 20) };
+            var body = new StackPanel { Margin = new Thickness(20, 6, 20, 20) };
             var wrapper = new DockPanel();
-            var corners = (CornerRadius)FindResource("WindowCorners");
+            var backdrop = new PopupBackdrop { Radius = 22, TintOpacity = .86 };
+            var frame = new Grid
+            {
+                Background = Brushes.Transparent,
+                RenderTransformOrigin = new Point(.5, .5)
+            };
+            frame.Children.Add(backdrop);
+            frame.Children.Add(new Border
+            {
+                Child = wrapper,
+                Background = Brushes.Transparent,
+                CornerRadius = new CornerRadius(22)
+            });
             var dialog = new Window
             {
                 Owner = this, Title = title, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Width = Math.Min(width, Math.Max(455, ActualWidth - 37)),
                 MaxHeight = Math.Min(height, Math.Max(430, SystemParameters.WorkArea.Height - 44)),
                 SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, WindowStyle = WindowStyle.None,
-                Content = new Border
-                {
-                    Child = wrapper, Background = Brush("Surface"), BorderBrush = Brush("Edge"),
-                    BorderThickness = new Thickness(1), CornerRadius = corners
-                }
+                AllowsTransparency = true, Background = Brushes.Transparent,
+                Content = frame
             };
-            WindowChrome.SetWindowChrome(dialog, new WindowChrome
-            {
-                CaptionHeight = 0, ResizeBorderThickness = new Thickness(0),
-                GlassFrameThickness = new Thickness(0), CornerRadius = corners
-            });
             var close = Button("Закрыть", dialog.Close, "close", null, "Dim", true);
+            close.BorderThickness = new Thickness(0);
             close.IsCancel = true;
-            var header = Split(Text(title, 24, bold: true), close);
-            header.Margin = new Thickness(19, 12, 12, 11);
+            var header = Split(Text(title, 22, bold: true), close);
+            header.Margin = new Thickness(20, 14, 12, 10);
+            header.Background = Brushes.Transparent;
+            header.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ChangedButton == System.Windows.Input.MouseButton.Left)
+                    try { dialog.DragMove(); } catch (InvalidOperationException) { }
+            };
             DockPanel.SetDock(header, System.Windows.Controls.Dock.Top);
             wrapper.Children.Add(header);
             wrapper.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            dialog.LocationChanged += (_, __) => backdrop.RefreshBackdrop();
+            dialog.Loaded += (_, __) => Motion.Reveal(frame, milliseconds: 150, from: .5);
             panel = body;
             return dialog;
         }
@@ -879,8 +892,11 @@ namespace LettList
 
         private static void DialogActions(Panel panel, Window dialog, Button confirm)
         {
-            var row = Row(Button("Отмена", dialog.Close, background: null), confirm);
-            row.Margin = new Thickness(0, 10, 0, 0);
+            var cancel = Button("Отмена", dialog.Close, background: null);
+            cancel.BorderThickness = new Thickness(0);
+            cancel.Margin = new Thickness(0, 0, 8, 0);
+            var row = Row(cancel, confirm);
+            row.Margin = new Thickness(0, 12, 0, 0);
             row.HorizontalAlignment = HorizontalAlignment.Right;
             panel.Children.Add(row);
         }

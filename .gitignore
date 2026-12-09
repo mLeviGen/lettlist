@@ -3,3 +3,5 @@
 .vs/
 *.user
 *.pdb
+__pycache__/
+*.pyc

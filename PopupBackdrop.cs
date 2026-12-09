@@ -47,6 +47,8 @@ namespace LettList
             SizeChanged += (_, __) => Refresh();
         }
 
+        public void RefreshBackdrop() => Refresh();
+
         private void Refresh()
         {
             var bounds = new Rect(RenderSize);
