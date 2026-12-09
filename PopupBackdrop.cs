@@ -19,6 +19,8 @@ namespace LettList
 
         internal FrameworkElement BackdropSource { get; set; }
 
+        public double TintOpacity { get; set; } = .87;
+
         public double Radius
         {
             get => (double)GetValue(RadiusProperty);
@@ -62,7 +64,7 @@ namespace LettList
             if (region.Width == 0 || region.Height == 0) return;
             sample.Viewbox = region;
             sample.Visual = root;
-            tint.Opacity = .87;
+            tint.Opacity = TintOpacity;
         }
     }
 }

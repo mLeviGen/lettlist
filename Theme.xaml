@@ -123,20 +123,21 @@
                     <Setter Property="Template">
                         <Setter.Value>
                             <ControlTemplate TargetType="ComboBoxItem">
-                                <Border x:Name="Item" Padding="{TemplateBinding Padding}"
-                                        CornerRadius="8" Background="Transparent">
-                                    <ContentPresenter VerticalAlignment="Center">
+                                <Grid Background="Transparent">
+                                    <Border x:Name="Tint" CornerRadius="8" Background="{DynamicResource Ink}"
+                                            Opacity="0" IsHitTestVisible="False"/>
+                                    <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center">
                                         <ContentPresenter.Resources>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource ChoiceText}"/>
                                         </ContentPresenter.Resources>
                                     </ContentPresenter>
-                                </Border>
+                                </Grid>
                                 <ControlTemplate.Triggers>
-                                    <Trigger Property="IsHighlighted" Value="True">
-                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/>
-                                    </Trigger>
                                     <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/>
+                                        <Setter TargetName="Tint" Property="Opacity" Value=".10"/>
+                                    </Trigger>
+                                    <Trigger Property="IsHighlighted" Value="True">
+                                        <Setter TargetName="Tint" Property="Opacity" Value=".15"/>
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -173,8 +174,19 @@
                             <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
                                    AllowsTransparency="True" Focusable="False" VerticalOffset="4"
                                    PlacementTarget="{Binding ElementName=Shell}">
+                                <Popup.Style>
+                                    <Style TargetType="Popup">
+                                        <Setter Property="PopupAnimation" Value="Fade"/>
+                                        <Setter Property="Tag" Value="{DynamicResource {x:Static SystemParameters.ClientAreaAnimationKey}}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="False">
+                                                <Setter Property="PopupAnimation" Value="None"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Popup.Style>
                                 <Grid Width="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                                    <local:PopupBackdrop/>
+                                    <local:PopupBackdrop TintOpacity=".79"/>
                                     <Border BorderBrush="{DynamicResource Edge}" BorderThickness="1"
                                             CornerRadius="{StaticResource ControlCorners}" Padding="4">
                                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

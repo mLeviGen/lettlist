@@ -167,14 +167,12 @@ namespace LettList
                 types.Margin = new Thickness(0, 0, 8, 8);
                 types.ItemsSource = new[] { "Тайтлы", "Чтение", "Ссылки" };
                 types.SelectedItem = category;
-                types.SelectionChanged += (_, __) =>
+                ApplySelection(types, () =>
                 {
-                    if (!(types.SelectedItem is string value)) return;
-                    category = value;
+                    category = (string)types.SelectedItem;
                     collection = null;
                     filter = "all";
-                    Render(false);
-                };
+                });
                 toolbar.Children.Add(types);
             }
 
@@ -189,12 +187,10 @@ namespace LettList
                 collections.Margin = new Thickness(0, 0, 8, 8);
                 collections.ItemsSource = new[] { "Все подборки" }.Concat(groups).ToArray();
                 collections.SelectedIndex = groups.IndexOf(collection) + 1;
-                collections.SelectionChanged += (_, __) =>
+                ApplySelection(collections, () =>
                 {
-                    if (collections.SelectedIndex < 0) return;
                     collection = collections.SelectedIndex > 0 ? (string)collections.SelectedItem : null;
-                    Render(false);
-                };
+                });
                 toolbar.Children.Add(collections);
             }
 
@@ -208,15 +204,35 @@ namespace LettList
                 state.Items.Add("Все статусы");
                 foreach (var status in statuses.Values) state.Items.Add(status);
                 state.SelectedIndex = Math.Max(0, options.IndexOf(filter));
-                state.SelectionChanged += (_, __) =>
+                ApplySelection(state, () =>
                 {
-                    if (state.SelectedIndex < 0) return;
                     filter = options[state.SelectedIndex];
-                    Render(false);
-                };
+                });
                 toolbar.Children.Add(state);
             }
             return toolbar;
+
+            void ApplySelection(ComboBox choice, Action update)
+            {
+                var dropDownVisible = false;
+                var refreshAfterClose = false;
+                choice.DropDownOpened += (_, __) => dropDownVisible = true;
+                choice.DropDownClosed += (_, __) =>
+                {
+                    dropDownVisible = false;
+                    if (!refreshAfterClose) return;
+                    refreshAfterClose = false;
+                    if (choice.IsDescendantOf(Page)) Render(false);
+                };
+                choice.SelectionChanged += (_, __) =>
+                {
+                    if (choice.SelectedIndex < 0) return;
+                    update();
+                    // Rebuilding the toolbar would remove the popup before its fade-out finishes.
+                    if (dropDownVisible) refreshAfterClose = true;
+                    else Render(false);
+                };
+            }
 
             Button ViewMode(string label, bool collectionsView)
             {
