@@ -15,6 +15,7 @@ namespace LettList
         public List<DeskTask> Tasks { get; set; } = new List<DeskTask>();
         public BridgeSettings Bridge { get; set; } = new BridgeSettings();
         public string ThemeId { get; set; } = "silver";
+        public bool RailCentered { get; set; }
     }
 
     internal sealed class Title : INotifyPropertyChanged

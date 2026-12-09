@@ -25,7 +25,7 @@ namespace LettList
             foreach (var task in open) Page.Children.Add(TaskRow(task));
             if (done.Count > 0)
             {
-                Section("Выполнено", 21);
+                Section("Выполнено", 20);
                 foreach (var task in done) Page.Children.Add(TaskRow(task));
             }
         }
@@ -33,7 +33,7 @@ namespace LettList
         private void Section(string title, int top = 0)
         {
             var label = Text(title, 21, bold: true);
-            label.Margin = new Thickness(0, top, 0, 9);
+            label.Margin = new Thickness(0, top, 0, 10);
             Page.Children.Add(label);
         }
 
@@ -60,8 +60,8 @@ namespace LettList
                 Render(false);
             }));
             var entry = Split(Split(toggle, text, GridLength.Auto, new GridLength(1, GridUnitType.Star)), more);
-            var card = Card(entry, 17, padding: new Thickness(9, 8, 6, 8), outlined: true);
-            card.Margin = new Thickness(0, 0, 0, 6);
+            var card = Card(entry, padding: new Thickness(8), outlined: true);
+            card.Margin = new Thickness(0, 0, 0, 8);
             return card;
         }
 
@@ -186,8 +186,8 @@ namespace LettList
                 column.Children.Add(date);
                 days.Children.Add(column);
             }
-            Page.Children.Add(Card(days, 19, padding: new Thickness(14), outlined: true));
-            Section("Недавнее", 21);
+            Page.Children.Add(Card(days, padding: new Thickness(16), outlined: true));
+            Section("Недавнее", 20);
             foreach (var entry in items.OrderByDescending(e => e.At).Take(12))
             {
                 var action = entry.Action == "watched" ? "Просмотрено" : entry.Action == "link" ? "Открыта ссылка" : "Открыта карточка";
@@ -200,7 +200,7 @@ namespace LettList
                 var content = Split(name, date);
                 if (saved == null)
                 {
-                    Page.Children.Add(Card(content, 14, padding: new Thickness(11, 8, 11, 8)));
+                    Page.Children.Add(Card(content, padding: new Thickness(12, 8, 12, 8)));
                     continue;
                 }
                 var row = Button(entry.TitleName, () => OpenTitle(saved), background: null);
@@ -217,7 +217,7 @@ namespace LettList
                 var box = new StackPanel();
                 box.Children.Add(Text(value, compact ? 23 : 31, bold: true));
                 box.Children.Add(Text(label, 12, "Dim", wrap: true));
-                var tile = Card(box, 17, padding: new Thickness(compact ? 11 : 17), outlined: true);
+                var tile = Card(box, padding: new Thickness(compact ? 12 : 16), outlined: true);
                 tile.Margin = new Thickness(0, 0, metrics.Children.Count == 2 ? 0 : 7, 0);
                 metrics.Children.Add(tile);
             }

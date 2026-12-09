@@ -1,0 +1,65 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace LettList
+{
+    public sealed class PopupBackdrop : Grid
+    {
+        public static readonly DependencyProperty RadiusProperty = DependencyProperty.Register(
+            nameof(Radius), typeof(double), typeof(PopupBackdrop), new PropertyMetadata(12d));
+
+        private readonly VisualBrush sample = new VisualBrush { ViewboxUnits = BrushMappingMode.Absolute };
+        private readonly Rectangle blurred;
+        private readonly Border tint = new Border();
+
+        public double Radius
+        {
+            get => (double)GetValue(RadiusProperty);
+            set => SetValue(RadiusProperty, value);
+        }
+
+        public PopupBackdrop()
+        {
+            IsHitTestVisible = false;
+            blurred = new Rectangle
+            {
+                Fill = sample,
+                Effect = new BlurEffect { Radius = 9, RenderingBias = RenderingBias.Performance }
+            };
+            Children.Add(blurred);
+            tint.SetResourceReference(Border.BackgroundProperty, "Surface");
+            Children.Add(tint);
+            Loaded += (_, __) => Dispatcher.BeginInvoke((Action)Refresh, DispatcherPriority.Loaded);
+            Unloaded += (_, __) => sample.Visual = null;
+            SizeChanged += (_, __) => Refresh();
+        }
+
+        private void Refresh()
+        {
+            var bounds = new Rect(RenderSize);
+            Clip = new RectangleGeometry(bounds, Radius, Radius);
+            var root = Application.Current.MainWindow?.Content as FrameworkElement;
+            var source = PresentationSource.FromVisual(this);
+            if (root == null || source == null || bounds.Width == 0 || bounds.Height == 0 ||
+                PresentationSource.FromVisual(root) is not PresentationSource owner || owner == source)
+            {
+                sample.Visual = null;
+                tint.Opacity = 1;
+                return;
+            }
+
+            var topLeft = root.PointFromScreen(PointToScreen(bounds.TopLeft));
+            var bottomRight = root.PointFromScreen(PointToScreen(bounds.BottomRight));
+            var region = new Rect(topLeft, bottomRight);
+            if (region.Width == 0 || region.Height == 0) return;
+            sample.Viewbox = region;
+            sample.Visual = root;
+            tint.Opacity = .87;
+        }
+    }
+}

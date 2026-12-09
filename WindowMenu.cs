@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using static LettList.Ui;
 
 namespace LettList
@@ -19,9 +21,24 @@ namespace LettList
         {
             Button burger = null;
             burger = Button("Меню окна", () => ShowWindowMenu(burger), "menu", null, "Dim", true);
-            burger.Height = 36;
-            burger.Margin = new Thickness(0, 0, 8, 0);
+            burger.Width = 34;
+            burger.Height = 34;
+            burger.Margin = new Thickness(0, 0, 4, 0);
             WindowMenuSlot.Content = burger;
+            NavigationButtons.Children.Clear();
+            backButton = HistoryButton("Назад", "back", () => MoveHistory(backHistory, forwardHistory));
+            forwardButton = HistoryButton("Вперёд", "arrow", () => MoveHistory(forwardHistory, backHistory));
+            NavigationButtons.Children.Add(backButton);
+            NavigationButtons.Children.Add(forwardButton);
+        }
+
+        private static Button HistoryButton(string label, string icon, Action click)
+        {
+            var button = Button(label, click, icon, null, "Dim", true);
+            button.Height = 34;
+            button.Width = 34;
+            ToolTipService.SetShowOnDisabled(button, true);
+            return button;
         }
 
         private void ShowWindowMenu(Button anchor)
@@ -116,7 +133,7 @@ namespace LettList
         {
             Header("Настройки", null);
             Section("Тема");
-            var cards = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            var cards = new UniformGrid { Columns = 2, Margin = new Thickness(-4, 0, -4, 0) };
             foreach (var preset in ThemePreset.All)
             {
                 var active = (library.ThemeId ?? "silver") == preset.Id;
@@ -155,18 +172,37 @@ namespace LettList
                     CreateWindowMenu();
                     UpdateChrome();
                     Render(false);
-                    Motion.Reveal(PageScroll, 4, from: .7);
+                    Motion.Reveal(Page, 4, from: .7);
                     Save();
                 }, background: "Surface");
                 option.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 option.Height = 116;
                 option.Padding = new Thickness(12, 0, 12, 0);
-                option.Margin = new Thickness(0, 0, 8, 8);
+                option.Margin = new Thickness(4, 0, 4, 8);
                 option.BorderBrush = Brush(active ? "Accent" : "Edge");
                 option.Content = surface;
                 cards.Children.Add(option);
             }
             Page.Children.Add(cards);
+
+            Section("Левое меню", 16);
+            var position = Row(RailPosition("Сверху", false), RailPosition("По центру", true));
+            ((FrameworkElement)position.Children[0]).Margin = new Thickness(0, 0, 8, 0);
+            Page.Children.Add(position);
+
+            Button RailPosition(string label, bool centered)
+            {
+                var active = library.RailCentered == centered;
+                var button = Button(label, () =>
+                {
+                    if (library.RailCentered == centered) return;
+                    library.RailCentered = centered;
+                    Save();
+                    Render(false);
+                }, background: active ? "Accent" : "Surface", color: active ? "DarkInk" : "Ink");
+                AutomationProperties.SetItemStatus(button, active ? "Выбрано" : "");
+                return button;
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:LettList">
     <SolidColorBrush x:Key="Ground" Color="#141416"/>
     <SolidColorBrush x:Key="Surface" Color="#1C1C1F"/>
     <SolidColorBrush x:Key="Raised" Color="#252528"/>
@@ -13,7 +14,8 @@
     <SolidColorBrush x:Key="Error" Color="#F1AAA8"/>
     <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
     <CornerRadius x:Key="WindowCorners">16</CornerRadius>
-    <CornerRadius x:Key="ControlCorners">16</CornerRadius>
+    <CornerRadius x:Key="ControlCorners">12</CornerRadius>
+    <CornerRadius x:Key="PanelCorners">16</CornerRadius>
     <Style TargetType="Window">
         <Setter Property="Background" Value="{DynamicResource Ground}"/>
         <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -115,7 +117,7 @@
                         <Setter.Value>
                             <ControlTemplate TargetType="ComboBoxItem">
                                 <Border x:Name="Item" Padding="{TemplateBinding Padding}"
-                                        CornerRadius="10" Background="Transparent">
+                                        CornerRadius="8" Background="Transparent">
                                     <ContentPresenter VerticalAlignment="Center">
                                         <ContentPresenter.Resources>
                                             <Style TargetType="TextBlock" BasedOn="{StaticResource ChoiceText}"/>
@@ -164,14 +166,15 @@
                             <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
                                    AllowsTransparency="True" Focusable="False" VerticalOffset="4"
                                    PlacementTarget="{Binding ElementName=Shell}">
-                                <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
-                                        BorderThickness="1" CornerRadius="{StaticResource ControlCorners}"
-                                        Padding="4" Width="{TemplateBinding ActualWidth}"
-                                        MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                        <ItemsPresenter/>
-                                    </ScrollViewer>
-                                </Border>
+                                <Grid Width="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                    <local:PopupBackdrop/>
+                                    <Border BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+                                            CornerRadius="{StaticResource ControlCorners}" Padding="4">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <ItemsPresenter/>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
                             </Popup>
                         </Grid>
                     </Border>
@@ -229,14 +232,37 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style TargetType="ToolTip">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Placement" Value="Bottom"/>
+        <Setter Property="VerticalOffset" Value="6"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Grid>
+                        <local:PopupBackdrop Radius="8"/>
+                        <Border CornerRadius="8" BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+                                Padding="10,6" MaxWidth="320">
+                            <ContentPresenter/>
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style TargetType="ContextMenu">
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
-                            BorderThickness="1" CornerRadius="{StaticResource ControlCorners}" Padding="4">
-                        <ItemsPresenter/>
-                    </Border>
+                    <Grid>
+                        <local:PopupBackdrop/>
+                        <Border BorderBrush="{DynamicResource Edge}" BorderThickness="1"
+                                CornerRadius="{StaticResource ControlCorners}" Padding="4">
+                            <ItemsPresenter/>
+                        </Border>
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -250,7 +276,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
-                    <Border x:Name="Item" Padding="{TemplateBinding Padding}" CornerRadius="10" Background="Transparent">
+                    <Border x:Name="Item" Padding="{TemplateBinding Padding}" CornerRadius="8" Background="Transparent">
                         <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>

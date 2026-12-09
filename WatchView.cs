@@ -18,13 +18,11 @@ namespace LettList
     {
         private void OpenTitle(Title title, Episode resume = null)
         {
-            if (page != "detail") lastPage = page;
-            selected = title;
-            current = resume ?? title.Next ?? title.Episodes.LastOrDefault();
+            var episode = resume ?? title.Next ?? title.Episodes.LastOrDefault();
             title.LastOpened = DateTime.UtcNow.Ticks;
-            if (title.IsWatchTitle) Record(title, "opened", current);
+            if (title.IsWatchTitle) Record(title, "opened", episode);
             Save();
-            Navigate("detail");
+            Navigate("detail", title, episode);
             QueueCover(title);
             if (!title.Demo && !title.ManualEpisodes && title.CatalogId > 0 &&
                 title.CatalogChecked < DateTime.UtcNow.AddHours(-12).Ticks) Refresh(title, true);
@@ -43,7 +41,6 @@ namespace LettList
         private void RenderDetail()
         {
             var title = selected;
-            var back = Button("Назад", () => Navigate(lastPage), "back", null, iconOnly: compact);
             var menu = Button("Действия с тайтлом", () => { }, "more", null, iconOnly: true);
             menu.Click += (_, __) =>
             {
@@ -67,7 +64,7 @@ namespace LettList
                 Menu(menu, entries.ToArray());
             };
             Header(title.Name, title.Meta + (title.Demo ? "  ·  Пример" : "") +
-                (string.IsNullOrWhiteSpace(title.Collection) ? "" : "  ·  " + title.Collection), back, menu);
+                (string.IsNullOrWhiteSpace(title.Collection) ? "" : "  ·  " + title.Collection), menu);
 
             if (!title.IsWatchTitle)
             {
@@ -80,7 +77,7 @@ namespace LettList
                     open.HorizontalAlignment = HorizontalAlignment.Left;
                     open.Margin = new Thickness(0, 12, 0, 0);
                     summary.Children.Add(open);
-                    Page.Children.Add(Card(summary, 20, padding: new Thickness(16), outlined: true));
+                    Page.Children.Add(Card(summary, padding: new Thickness(16), outlined: true));
                 }
                 return;
             }
@@ -111,14 +108,14 @@ namespace LettList
             };
             info.Children.Add(status);
 
-            var cover = Poster(title, 14, 200);
+            var cover = Poster(title, 12, 200);
             cover.Width = compact ? 87 : 108;
             cover.Height = compact ? 129 : 151;
-            Page.Children.Add(Card(Split(cover, info, GridLength.Auto, new GridLength(1, GridUnitType.Star)), 22,
+            Page.Children.Add(Card(Split(cover, info, GridLength.Auto, new GridLength(1, GridUnitType.Star)),
                 padding: new Thickness(16), outlined: true));
 
             var nextHeading = Text("Эпизоды", 22, bold: true);
-            nextHeading.Margin = new Thickness(0, 22, 0, 10);
+            nextHeading.Margin = new Thickness(0, 20, 0, 10);
             Page.Children.Add(nextHeading);
 
             var part = new StackPanel();
@@ -175,7 +172,7 @@ namespace LettList
             }
             part.Children.Add(episodeActions);
             RenderEpisodeActions();
-            Page.Children.Add(Card(part, 20, padding: new Thickness(16), outlined: true));
+            Page.Children.Add(Card(part, padding: new Thickness(16), outlined: true));
 
             var sources = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             var bookmark = Links.Parse(title.SourceUrl);

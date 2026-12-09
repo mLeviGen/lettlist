@@ -35,6 +35,7 @@ namespace LettList
             ["check"] = "M4 12L9 17L20 6",
             ["arrow"] = "M4 12H20 M14 6L20 12L14 18",
             ["back"] = "M20 12H4 M10 6L4 12L10 18",
+            ["up"] = "M6 15L12 9L18 15",
             ["more"] = "M4 12H5 M11.5 12H12.5 M19 12H20",
             ["link"] = "M13 4H20V11 M20 4L11 13 M9 5H4V20H19V15",
             ["min"] = "M5 12H19",
@@ -135,7 +136,7 @@ namespace LettList
             return panel;
         }
 
-        public static Border Card(UIElement content, int radius = 20, string color = "Surface",
+        public static Border Card(UIElement content, int radius = 16, string color = "Surface",
             Thickness? padding = null, bool outlined = false) => new Border
         {
             Child = content, CornerRadius = new CornerRadius(radius), Background = Brush(color),

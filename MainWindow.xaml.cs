@@ -30,7 +30,12 @@ namespace LettList
         private string filter = "all";
         private string category = "Тайтлы";
         private string collection;
-        private string lastPage = "queue";
+        private readonly Stack<(string Page, string TitleId, string EpisodeKey)> backHistory = new();
+        private readonly Stack<(string Page, string TitleId, string EpisodeKey)> forwardHistory = new();
+        private Button backButton;
+        private Button forwardButton;
+        private Button dockDetails;
+        private Popup dockPopup;
         private Title selected;
         private Episode current;
         private ComboBox episodes;
@@ -45,12 +50,22 @@ namespace LettList
             this.library = library;
             ThemePreset.Apply(library.ThemeId);
             InitializeComponent();
-            Icon = Brand.Source = Ui.Brand();
+            Icon = Ui.Brand();
             Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
             Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
             compact = Width < 830;
             CreateWindowMenu();
             UpdateChrome();
+            Loaded += (_, __) => UpdateHeaderBackdrop();
+            StickyHeader.SizeChanged += (_, __) => UpdateHeaderBackdrop();
+            PageScroll.ScrollChanged += (_, __) => HeaderBlur.Visibility =
+                PageScroll.VerticalOffset > 0 ? Visibility.Visible : Visibility.Hidden;
+            StickyHeader.PreviewMouseWheel += (_, e) =>
+            {
+                if (e.Handled || PageScroll.ScrollableHeight == 0) return;
+                PageScroll.ScrollToVerticalOffset(PageScroll.VerticalOffset - e.Delta * .5);
+                e.Handled = true;
+            };
             StartCovers();
             Render();
             SizeChanged += (_, __) =>
@@ -61,6 +76,12 @@ namespace LettList
                 Render(false);
             };
             StateChanged += (_, __) => UpdateChrome();
+            Deactivated += (_, __) => CloseDockDetails();
+            Dock.SizeChanged += (_, __) => CloseDockDetails();
+            PreviewMouseDown += (_, __) =>
+            {
+                if (dockDetails?.IsMouseOver != true) CloseDockDetails();
+            };
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control)
@@ -69,10 +90,19 @@ namespace LettList
                     if (page == "tasks") EditTask();
                     else AddTitle();
                 }
-                if (e.Key == Key.Escape && page == "detail")
+                if (e.Key == Key.Escape && dockPopup?.IsOpen == true)
                 {
+                    dockPopup.IsOpen = false;
                     e.Handled = true;
-                    Navigate(lastPage);
+                }
+                else if (e.Key == Key.Escape && page == "detail")
+                {
+                    e.Handled = MoveHistory(backHistory, forwardHistory);
+                }
+                else if (Keyboard.Modifiers == ModifierKeys.Alt && e.Key == Key.System)
+                {
+                    if (e.SystemKey == Key.Left) e.Handled = MoveHistory(backHistory, forwardHistory);
+                    if (e.SystemKey == Key.Right) e.Handled = MoveHistory(forwardHistory, backHistory);
                 }
             };
             reminderPoll.Tick += (_, __) => CheckReminders();
@@ -96,19 +126,76 @@ namespace LettList
             WindowButtons.Children.Add(Button("Скрыть в трей", Close, "close", null, "Dim", true));
         }
 
-        private void Navigate(string target)
+        private void UpdateHeaderBackdrop()
         {
-            bool changed = page != target;
+            if (StickyHeader.ActualWidth <= 0 || StickyHeader.ActualHeight <= 0) return;
+            HeaderSample.Viewbox = new Rect(0, 0, StickyHeader.ActualWidth, StickyHeader.ActualHeight);
+            if (PageScroll.Template.FindName("PART_VerticalScrollBar", PageScroll) is ScrollBar bar)
+                bar.Margin = new Thickness(0, StickyHeader.ActualHeight, 0, 0);
+        }
+
+        private (string Page, string TitleId, string EpisodeKey) CurrentPage =>
+            page == "detail" ? (page, selected?.Id, current?.Key) : (page, null, null);
+
+        private void Navigate(string target, Title title = null, Episode episode = null)
+        {
+            var previous = CurrentPage;
+            bool changed = previous.Page != target || previous.TitleId != title?.Id;
+            if (changed)
+            {
+                backHistory.Push(previous);
+                forwardHistory.Clear();
+            }
+            ShowPage(target, title, episode, changed);
+        }
+
+        private bool MoveHistory(Stack<(string Page, string TitleId, string EpisodeKey)> from,
+            Stack<(string Page, string TitleId, string EpisodeKey)> to)
+        {
+            DiscardMissingPages(from);
+            if (from.Count == 0) return false;
+            var next = from.Pop();
+            var title = next.Page == "detail" ? library.Titles.Find(t => t.Id == next.TitleId) : null;
+            var episode = title?.Episodes.Find(e => e.Key == next.EpisodeKey);
+            to.Push(CurrentPage);
+            ShowPage(next.Page, title, episode, true);
+            return true;
+        }
+
+        private void DiscardMissingPages(Stack<(string Page, string TitleId, string EpisodeKey)> history)
+        {
+            var visible = CurrentPage;
+            while (history.Count > 0)
+            {
+                var previous = history.Peek();
+                bool samePage = previous.Page == visible.Page && previous.TitleId == visible.TitleId;
+                if (!samePage && (previous.Page != "detail" || library.Titles.Any(title => title.Id == previous.TitleId)))
+                    return;
+                history.Pop();
+            }
+        }
+
+        private void ShowPage(string target, Title title, Episode episode, bool animate)
+        {
             page = target;
+            selected = title;
+            current = episode ?? title?.Next ?? title?.Episodes.LastOrDefault();
             Render();
-            if (changed) Motion.Reveal(PageFrame, 7);
+            if (animate)
+            {
+                Motion.Reveal(Page, 7);
+                Motion.Reveal(PageHeader, 4);
+            }
         }
 
         private void Render(bool top = true)
         {
             RenderRail();
-            var edge = compact ? 14 : 29;
-            PageFrame.Margin = new Thickness(0, 22, edge, 0);
+            DiscardMissingPages(backHistory);
+            DiscardMissingPages(forwardHistory);
+            backButton.IsEnabled = backHistory.Count > 0;
+            forwardButton.IsEnabled = forwardHistory.Count > 0;
+            PageFrame.Margin = new Thickness(10, 0, compact ? 10 : 16, 0);
             var railWidth = RailColumn.Width.Value;
             Dock.Margin = new Thickness(railWidth, 4, railWidth, 11);
             Page.Children.Clear();
@@ -131,7 +218,7 @@ namespace LettList
         private void RenderRail()
         {
             RailColumn.Width = new GridLength(compact ? 54 : 72);
-            RailPanel.Padding = new Thickness(4);
+            RailPanel.VerticalAlignment = library.RailCentered ? VerticalAlignment.Center : VerticalAlignment.Top;
             Rail.Children.Clear();
             AddRail("queue", "Очередь");
             AddRail("tasks", "Дела");
@@ -158,7 +245,7 @@ namespace LettList
             button.Width = compact ? 39 : 54;
             button.Height = compact ? 39 : 47;
             button.ToolTip = label;
-            button.Margin = new Thickness(0, 1, 0, 2);
+            button.Margin = new Thickness(0, 1, 0, 1);
             Rail.Children.Add(button);
         }
 
@@ -169,14 +256,13 @@ namespace LettList
             if (!string.IsNullOrEmpty(sub))
             {
                 var subtitle = Text(sub, 13, "Dim", wrap: compact);
-                subtitle.Margin = new Thickness(1, 5, 0, 0);
+                subtitle.Margin = new Thickness(0, 4, 0, 0);
                 head.Children.Add(subtitle);
             }
-            PageHeader.Margin = new Thickness(0, 0, 0, 21);
             PageHeader.Children.Add(head);
             var tray = Row(actions);
             tray.VerticalAlignment = VerticalAlignment.Center;
-            foreach (Button b in tray.Children) b.Margin = new Thickness(7, 0, 0, 0);
+            foreach (Button b in tray.Children) b.Margin = new Thickness(8, 0, 0, 0);
             Grid.SetColumn(tray, 1);
             PageHeader.Children.Add(tray);
         }
@@ -198,9 +284,13 @@ namespace LettList
                 Button("Добавить тайтл", () => AddTitle(), "plus", "Accent", "DarkInk", compact), more);
 
             var upNext = UpNext();
+            bool hasLead = false;
             if (upNext != null && category == "Тайтлы" && collection == null &&
                 filter == "all" && string.IsNullOrWhiteSpace(query))
+            {
                 Page.Children.Add(Showcase(upNext));
+                hasLead = true;
+            }
             else if (library.Titles.Count == 0)
             {
                 var intro = new StackPanel();
@@ -210,7 +300,8 @@ namespace LettList
                 action.HorizontalAlignment = HorizontalAlignment.Left;
                 action.Margin = new Thickness(0, 17, 0, 0);
                 intro.Children.Add(action);
-                Page.Children.Add(Card(intro, 23, padding: new Thickness(23)));
+                Page.Children.Add(Card(intro, padding: new Thickness(20)));
+                hasLead = true;
             }
 
             var section = Text(category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки", 23, bold: true);
@@ -231,7 +322,7 @@ namespace LettList
             hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             searchBox.Children.Add(hint);
             var line = Split(section, searchBox);
-            line.Margin = new Thickness(0, 20, 0, 11);
+            line.Margin = new Thickness(0, hasLead ? 16 : 0, 0, 12);
             Page.Children.Add(line);
             QueueCollections();
             if (category == "Тайтлы")
@@ -239,7 +330,7 @@ namespace LettList
                 var chips = new WrapPanel();
                 AddFilter(chips, "all", "Все");
                 foreach (var state in statuses) AddFilter(chips, state.Key, state.Value);
-                chips.Margin = new Thickness(0, 0, 0, 7);
+                chips.Margin = new Thickness(0, 0, 0, 4);
                 Page.Children.Add(chips);
             }
             var rows = new StackPanel();
@@ -257,9 +348,9 @@ namespace LettList
                 bool active = filter == key;
                 var button = Button(label, () => { filter = key; Render(false); }, background: active ? "Accent" : "Surface",
                     color: active ? "DarkInk" : "Dim");
-                button.Height = 33;
+                button.Height = 34;
                 button.Padding = new Thickness(compact ? 10 : 14, 0, compact ? 10 : 14, 0);
-                button.Margin = new Thickness(0, 0, 6, 6);
+                button.Margin = new Thickness(0, 0, 8, 8);
                 chips.Children.Add(button);
             }
         }
@@ -272,12 +363,12 @@ namespace LettList
             var hasMaterials = library.Titles.Any(t => !t.IsWatchTitle);
             if (!hasMaterials && groups.Count == 0) return;
 
-            var container = new WrapPanel { Margin = new Thickness(0, 0, 0, 9) };
+            var container = new WrapPanel();
             if (hasMaterials)
             {
                 var types = Choice("Раздел библиотеки");
                 types.Width = compact ? 130 : 150;
-                types.Margin = new Thickness(0, 0, 7, 0);
+                types.Margin = new Thickness(0, 0, 8, 8);
                 types.ItemsSource = new[] { "Тайтлы", "Чтение", "Ссылки" };
                 types.SelectedItem = category;
                 types.SelectionChanged += (_, __) =>
@@ -294,6 +385,7 @@ namespace LettList
             {
                 var collections = Choice("Подборка");
                 collections.Width = compact ? 155 : 225;
+                collections.Margin = new Thickness(0, 0, 0, 8);
                 collections.Items.Add("Все подборки");
                 foreach (var group in groups) collections.Items.Add(group);
                 collections.SelectedIndex = groups.IndexOf(collection) + 1;
@@ -347,21 +439,22 @@ namespace LettList
         private FrameworkElement Showcase(Title item)
         {
             var grid = new Grid { MinHeight = compact ? 218 : 247 };
-            var artwork = item.Backdrop == null ? Poster(item, 22, 760) : Art(item.Backdrop, "film", 22, 800);
+            var artwork = item.Backdrop == null ? Poster(item, 16, 760) : Art(item.Backdrop, "film", 16, 800);
             artwork.HorizontalAlignment = HorizontalAlignment.Stretch;
             artwork.Width = double.NaN;
             artwork.Margin = new Thickness(compact ? 96 : 245, 0, 0, 0);
             artwork.Opacity = .87;
             grid.Children.Add(artwork);
+            var plate = ((SolidColorBrush)Brush("Raised")).Color;
             grid.Children.Add(new Border
             {
-                CornerRadius = new CornerRadius(22),
+                CornerRadius = new CornerRadius(16),
                 Background = new LinearGradientBrush(new GradientStopCollection
                 {
-                    new GradientStop(Color.FromRgb(34, 34, 38), 0),
-                    new GradientStop(Color.FromRgb(34, 34, 38), compact ? .25 : .42),
-                    new GradientStop(Color.FromArgb(188, 34, 34, 38), compact ? .52 : .59),
-                    new GradientStop(Color.FromArgb(28, 27, 27, 30), 1)
+                    new GradientStop(plate, 0),
+                    new GradientStop(plate, compact ? .25 : .42),
+                    new GradientStop(Color.FromArgb(214, plate.R, plate.G, plate.B), compact ? .52 : .59),
+                    new GradientStop(Color.FromArgb(28, plate.R, plate.G, plate.B), 1)
                 }, 0)
             });
             var body = new StackPanel
@@ -393,7 +486,7 @@ namespace LettList
             buttons.Margin = new Thickness(0, 15, 0, 0);
             body.Children.Add(buttons);
             grid.Children.Add(body);
-            return Card(grid, 23, "Raised", outlined: true);
+            return Card(grid, color: "Raised", outlined: true);
         }
 
         private static Grid Progress(int value, int total, int width)
@@ -414,18 +507,20 @@ namespace LettList
             row.Tag = t;
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             row.Height = 60;
-            row.Padding = new Thickness(6, 0, 12, 0);
-            var artwork = Poster(t, 9, 110);
-            artwork.Width = 37;
-            artwork.Height = 49;
+            row.Padding = new Thickness(6, 0, 10, 0);
+            var artwork = Poster(t, 8, 110);
+            artwork.Width = 38;
+            artwork.Height = 48;
             artwork.VerticalAlignment = VerticalAlignment.Center;
-            var details = new StackPanel { Margin = new Thickness(11, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            var details = new StackPanel { Margin = new Thickness(10, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
             details.Children.Add(Text(t.Name, 15, bold: true));
             var metadata = Text(t.Meta + (string.IsNullOrWhiteSpace(t.Collection) ? "" : " · " + t.Collection), 12, "Dim");
             metadata.Margin = new Thickness(0, 3, 0, 0);
             details.Children.Add(metadata);
-            var status = Text(statuses.TryGetValue(t.Status, out var label) ? label : "В планах", 11.5, "Dim", true);
-            var chip = Card(status, 12, "Raised", new Thickness(10, 4, 10, 4));
+            var status = Text(StatusName(t), 11.5, "Dim", true);
+            status.TextAlignment = TextAlignment.Center;
+            var chip = Card(status, 8, "Raised", new Thickness(8, 4, 8, 4));
+            chip.Width = 98;
             chip.VerticalAlignment = VerticalAlignment.Center;
             var indicator = Row();
             if (!compact && t.Episodes.Count > 0)
@@ -439,14 +534,28 @@ namespace LettList
             }
             if (t.IsWatchTitle) indicator.Children.Add(chip);
             var arrow = Ui.Icon("arrow", 15, "Quiet");
-            arrow.Margin = new Thickness(12, 0, 0, 0);
+            arrow.Margin = new Thickness(10, 0, 0, 0);
             indicator.Children.Add(arrow);
             row.Content = Split(Split(artwork, details, GridLength.Auto, new GridLength(1, GridUnitType.Star)), indicator);
+            var menu = CreateMenu(("Открыть карточку", () => OpenTitle(t)));
+            menu.Opened += (_, __) =>
+            {
+                var summary = new MenuItem
+                {
+                    Header = TitleSummary(t, t.Next), IsEnabled = false, Focusable = false, IsHitTestVisible = false,
+                    Padding = new Thickness(8), MaxWidth = 340
+                };
+                menu.Items.Insert(0, summary);
+            };
+            menu.Closed += (_, __) => menu.Items.RemoveAt(0);
+            row.ContextMenu = menu;
             return row;
         }
 
         private void RenderDock()
         {
+            CloseDockDetails();
+            dockDetails = null;
             var (title, resume) = LastAnime();
             if (title == null)
             {
@@ -460,8 +569,80 @@ namespace LettList
             cover.Height = 40;
             var name = Text(title.Name, 14, bold: true);
             name.Margin = new Thickness(10, 0, 10, 0);
+            dockDetails = Button("Сведения о тайтле", () => ToggleDockDetails(title, resume), background: null);
+            dockDetails.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            dockDetails.Padding = new Thickness(4, 0, 8, 0);
+            dockDetails.Height = 44;
+            dockDetails.Margin = new Thickness(0, 0, 8, 0);
+            dockDetails.ToolTip = "Сведения о тайтле";
+            var titleLabel = Split(cover, name, GridLength.Auto, new GridLength(1, GridUnitType.Star));
+            dockDetails.Content = Split(titleLabel, Ui.Icon("up", 14, "Dim"));
             var play = Button("Продолжить", () => OpenTitle(title, resume), "play", "Accent", "DarkInk");
-            Dock.Child = Split(Split(cover, name, GridLength.Auto, new GridLength(1, GridUnitType.Star)), play);
+            Dock.Child = Split(dockDetails, play);
+        }
+
+        private string StatusName(Title title) =>
+            statuses.TryGetValue(title.Status, out var label) ? label : "В планах";
+
+        private FrameworkElement TitleSummary(Title title, Episode next)
+        {
+            var cover = Poster(title, 8, 144);
+            cover.Width = 48;
+            cover.Height = 64;
+            cover.VerticalAlignment = VerticalAlignment.Top;
+            var labels = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            labels.Children.Add(Text(title.Name, 15, bold: true, wrap: true));
+            var metadata = title.Meta + (string.IsNullOrWhiteSpace(title.Collection) ? "" : " · " + title.Collection);
+            labels.Children.Add(Text(metadata, 12, "Dim", wrap: true));
+            if (title.IsWatchTitle)
+            {
+                var progress = Text(StatusName(title) + " · " + title.Progress, 12, "Dim", wrap: true);
+                progress.Margin = new Thickness(0, 4, 0, 0);
+                labels.Children.Add(progress);
+                if (next != null) labels.Children.Add(Text(next.Label, 12, "Ink", wrap: true));
+            }
+            return Split(cover, labels, GridLength.Auto, new GridLength(1, GridUnitType.Star));
+        }
+
+        private void ToggleDockDetails(Title title, Episode resume)
+        {
+            if (dockPopup?.IsOpen == true)
+            {
+                CloseDockDetails();
+                return;
+            }
+            var contents = new StackPanel();
+            contents.Children.Add(TitleSummary(title, resume));
+            var open = Button("Открыть карточку", () => OpenTitle(title, resume), "arrow");
+            open.HorizontalAlignment = HorizontalAlignment.Right;
+            open.Margin = new Thickness(0, 10, 0, 0);
+            contents.Children.Add(open);
+            var card = new Grid();
+            card.Children.Add(new PopupBackdrop { Radius = 16 });
+            var border = Card(contents, padding: new Thickness(12), outlined: true);
+            border.Background = Brushes.Transparent;
+            card.Children.Add(border);
+            dockPopup = new Popup
+            {
+                Placement = PlacementMode.Top, PlacementTarget = Dock, VerticalOffset = -6,
+                AllowsTransparency = true, Child = card, Width = Dock.ActualWidth
+            };
+            card.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Escape) return;
+                CloseDockDetails();
+                dockDetails?.Focus();
+                e.Handled = true;
+            };
+            dockPopup.IsOpen = true;
+            Motion.Reveal(card, 8, 180, .55);
+        }
+
+        private void CloseDockDetails()
+        {
+            if (dockPopup == null) return;
+            dockPopup.IsOpen = false;
+            dockPopup = null;
         }
 
         private (Title Item, Episode Resume) LastAnime()
@@ -482,7 +663,15 @@ namespace LettList
 
         private void Menu(Button anchor, params (string label, Action action)[] items)
         {
-            var menu = new ContextMenu { Background = Brush("Surface"), Foreground = Brush("Ink"), BorderBrush = Brush("Edge") };
+            var menu = CreateMenu(items);
+            menu.PlacementTarget = anchor;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+
+        private static ContextMenu CreateMenu(params (string label, Action action)[] items)
+        {
+            var menu = new ContextMenu();
             foreach (var (label, action) in items)
             {
                 if (label == null)
@@ -494,9 +683,7 @@ namespace LettList
                 item.Click += (_, __) => action();
                 menu.Items.Add(item);
             }
-            menu.PlacementTarget = anchor;
-            menu.Placement = PlacementMode.Bottom;
-            menu.IsOpen = true;
+            return menu;
         }
 
         private static FrameworkElement Empty(string text) => Card(Text(text, 14, "Dim", wrap: true), 16,

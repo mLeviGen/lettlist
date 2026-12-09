@@ -42,7 +42,8 @@ namespace LettList
             {
                 if (!(row.Tag is Title title) || !row.IsLoaded) continue;
                 var top = row.TranslatePoint(new Point(), PageScroll).Y;
-                if (top + row.ActualHeight >= -80 && top < PageScroll.ActualHeight + 130) QueueCover(title);
+                if (top + row.ActualHeight >= StickyHeader.ActualHeight - 80 &&
+                    top < PageScroll.ActualHeight + 130) QueueCover(title);
             }
         }
 
