@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using System.Windows;
@@ -23,7 +24,7 @@ namespace LettList
             new Dictionary<(Uri, int), Task<BitmapSource>>();
         private static readonly Queue<(Uri, int)> ArtOrder = new Queue<(Uri, int)>();
 
-        private static readonly Dictionary<string, string> Icons = new Dictionary<string, string>
+        private static readonly Dictionary<string, Geometry> Icons = new Dictionary<string, string>
         {
             ["queue"] = "M3 5H21V17H3Z M9 21H15 M10 8L15 11L10 14Z",
             ["menu"] = "M4 6H20 M4 12H20 M4 18H20",
@@ -47,7 +48,12 @@ namespace LettList
             ["film"] = "M2 5H22V19H2Z M6 5V19 M18 5V19 M2 10H6 M2 14H6 M18 10H22 M18 14H22",
             ["bell"] = "M3 17H21L18 14V9A6 6 0 0 0 6 9V14Z M10 21H14",
             ["search"] = "M10 3A7 7 0 1 1 10 17A7 7 0 1 1 10 3 M15 15L21 21"
-        };
+        }.ToDictionary(pair => pair.Key, pair =>
+        {
+            var geometry = Geometry.Parse(pair.Value);
+            geometry.Freeze();
+            return geometry;
+        });
 
         public static Brush Brush(string name) => (Brush)Application.Current.FindResource(name);
 
@@ -74,7 +80,7 @@ namespace LettList
                     {
                         new Path
                         {
-                            Data = Geometry.Parse(Icons[icon]), Stroke = ink,
+                            Data = Icons[icon], Stroke = ink,
                             Fill = icon == "play" ? ink : null,
                             StrokeThickness = icon == "more" ? 2.4 : 1.65,
                             StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
@@ -176,9 +182,8 @@ namespace LettList
                 nameof(ImageUrl), typeof(string), typeof(ArtFrame),
                 new PropertyMetadata(null, (obj, _) => ((ArtFrame)obj).Reload()));
 
-            private readonly string icon;
             private readonly int decode;
-            private readonly bool portrait;
+            private readonly FrameworkElement placeholder;
             public string ImageUrl
             {
                 get => (string)GetValue(ImageUrlProperty);
@@ -187,19 +192,26 @@ namespace LettList
 
             public ArtFrame(string icon, double radius, int decode, bool portrait)
             {
-                this.icon = icon;
                 this.decode = decode;
-                this.portrait = portrait;
                 CornerRadius = new CornerRadius(radius);
-                Reload();
+                Background = Brush("Raised");
+                placeholder = Icon(icon, portrait ? 21 : 48, "Quiet");
+                placeholder.HorizontalAlignment = HorizontalAlignment.Center;
+                Child = placeholder;
+                Loaded += (_, __) =>
+                {
+                    if (Child == placeholder) LoadImage();
+                };
             }
 
             private void Reload()
             {
-                Background = Brush("Raised");
-                var glyph = Icon(icon, portrait ? 21 : 48, "Quiet");
-                glyph.HorizontalAlignment = HorizontalAlignment.Center;
-                Child = glyph;
+                Child = placeholder;
+                if (IsLoaded) LoadImage();
+            }
+
+            private void LoadImage()
+            {
                 var uri = Links.Parse(ImageUrl);
                 if (uri != null && uri.Scheme == "https" &&
                     (uri.Host == "static.tvmaze.com" || CoverCatalog.IsShiki(uri)))
@@ -217,7 +229,7 @@ namespace LettList
                 if (ArtOrder.Count > 64) Artwork.Remove(ArtOrder.Dequeue());
             }
             var image = await pending;
-            if (image == null || Links.Parse(frame.ImageUrl) != uri) return;
+            if (image == null || !frame.IsLoaded || Links.Parse(frame.ImageUrl) != uri) return;
             var artwork = new Border
             {
                 CornerRadius = frame.CornerRadius,

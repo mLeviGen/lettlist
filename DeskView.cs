@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using static LettList.Ui;
@@ -13,20 +15,26 @@ namespace LettList
         private static readonly CultureInfo Russian = CultureInfo.GetCultureInfo("ru-RU");
         private const string DatePattern = "dd.MM.yyyy HH:mm";
 
-        private void RenderTasks()
+        private async Task RenderTasksAsync(CancellationToken token)
         {
-            var pending = library.Tasks.Count(t => !t.Done);
-            Header("Дела", $"Открыто: {pending}  ·  Выполнено: {library.Tasks.Count - pending}",
+            var tasks = library.Tasks.Select(t => (Task: t, t.Done, t.Due)).ToArray();
+            var result = await Task.Run(() =>
+            {
+                var open = tasks.Where(t => !t.Done).OrderBy(t => t.Due == 0 ? long.MaxValue : t.Due)
+                    .Select(t => t.Task).ToArray();
+                var done = tasks.Where(t => t.Done).Select(t => t.Task).ToArray();
+                return (Open: open, Done: done);
+            }, token);
+            token.ThrowIfCancellationRequested();
+            Header("Дела", $"Открыто: {result.Open.Length}  ·  Выполнено: {result.Done.Length}",
                 Button("Добавить дело", () => EditTask(), "plus", "Accent", "DarkInk", compact));
-            var open = library.Tasks.Where(t => !t.Done).OrderBy(t => t.Due == 0 ? long.MaxValue : t.Due).ToList();
-            var done = library.Tasks.Where(t => t.Done).ToList();
             Section("Предстоит");
-            if (open.Count == 0) Page.Children.Add(Empty("Добавьте дело и при необходимости назначьте напоминание."));
-            foreach (var task in open) Page.Children.Add(TaskRow(task));
-            if (done.Count > 0)
+            if (result.Open.Length == 0) Page.Children.Add(Empty("Добавьте дело и при необходимости назначьте напоминание."));
+            else Page.Children.Add(new ViewportRows(PageScroll, result.Open.Length, 64, i => TaskRow(result.Open[i])));
+            if (result.Done.Length > 0)
             {
                 Section("Выполнено", 20);
-                foreach (var task in done) Page.Children.Add(TaskRow(task));
+                Page.Children.Add(new ViewportRows(PageScroll, result.Done.Length, 64, i => TaskRow(result.Done[i])));
             }
         }
 
@@ -61,6 +69,7 @@ namespace LettList
             }));
             var entry = Split(Split(toggle, text, GridLength.Auto, new GridLength(1, GridUnitType.Star)), more);
             var card = Card(entry, padding: new Thickness(8), outlined: true);
+            card.Height = 56;
             card.Margin = new Thickness(0, 0, 0, 8);
             return card;
         }
@@ -138,49 +147,65 @@ namespace LettList
 
         private bool? showDemoStats;
 
-        private void RenderStats()
+        private async Task RenderStatsAsync(CancellationToken token)
         {
-            var hasDemo = library.History.Any(e => e.Demo);
-            var demo = hasDemo && (showDemoStats ?? !library.History.Any(e => !e.Demo));
-            var items = library.History.Where(e => e.Demo == demo).ToList();
-            var watched = items.Where(e => e.Action == "watched").ToList();
-            var starts = items.Count(e => e.Action == "opened");
-            var minutes = watched.Sum(e => (long)e.Minutes);
-            var subtitle = demo ? "Демонстрационная история" : "Ваша история просмотра";
+            var history = library.History.Select(e => (e.TitleId, e.TitleName, e.Action, e.Description, e.Minutes, e.At, e.Demo)).ToArray();
+            var demoPreference = showDemoStats;
+            var today = DateTime.Today;
+            var stats = await Task.Run(() =>
+            {
+                bool hasDemo = history.Any(e => e.Demo);
+                bool demo = hasDemo && (demoPreference ?? !history.Any(e => !e.Demo));
+                var days = new int[7];
+                int watched = 0, starts = 0;
+                long minutes = 0;
+                foreach (var entry in history)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (entry.Demo != demo) continue;
+                    if (entry.Action == "opened") starts++;
+                    if (entry.Action != "watched") continue;
+                    watched++;
+                    minutes += entry.Minutes;
+                    int day = (LocalTime(entry.At).Date - today).Days + 6;
+                    if (day >= 0 && day < days.Length) days[day]++;
+                }
+                var recent = history.Where(e => e.Demo == demo).OrderByDescending(e => e.At).Take(12).ToArray();
+                return (HasDemo: hasDemo, Demo: demo, Watched: watched, Starts: starts, Minutes: minutes, Days: days, Recent: recent);
+            }, token);
+            token.ThrowIfCancellationRequested();
+            var subtitle = stats.Demo ? "Демонстрационная история" : "Ваша история просмотра";
             var display = new List<Button>();
-            if (hasDemo) display.Add(Button(demo ? "Мои данные" : "Демо", () => { showDemoStats = !demo; Render(); }));
+            if (stats.HasDemo) display.Add(Button(stats.Demo ? "Мои данные" : "Демо", () => { showDemoStats = !stats.Demo; Render(); }));
             Header("Статистика", subtitle, display.ToArray());
             var metrics = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 18) };
-            Metric(watched.Count.ToString(Russian), "Просмотрено");
+            Metric(stats.Watched.ToString(Russian), "Просмотрено");
+            long minutes = stats.Minutes;
             Metric(minutes >= 60 ? $"{minutes / 60} ч {minutes % 60:00} мин" : minutes + " мин", "По данным серий");
-            Metric(starts.ToString(Russian), "Открытий тайтлов");
+            Metric(stats.Starts.ToString(Russian), "Открытий тайтлов");
             Page.Children.Add(metrics);
 
             Section("Последние 7 дней");
             var days = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7 };
-            var today = DateTime.Today;
-            var counts = Enumerable.Range(0, 7).Select(i =>
+            var maximum = Math.Max(1, stats.Days.Max());
+            for (int i = 0; i < stats.Days.Length; i++)
             {
-                var date = today.AddDays(i - 6);
-                return (date, count: watched.Count(e => LocalTime(e.At).Date == date));
-            }).ToList();
-            var maximum = Math.Max(1, counts.Max(c => c.count));
-            foreach (var day in counts)
-            {
+                int count = stats.Days[i];
+                var day = today.AddDays(i - 6);
                 var bar = new Grid { Height = 83, Width = compact ? 23 : 35 };
                 bar.Children.Add(new Border { Background = Brush("Raised"), CornerRadius = new CornerRadius(8) });
                 bar.Children.Add(new Border
                 {
                     Background = Brush("Accent"), CornerRadius = new CornerRadius(8),
-                    Height = Math.Max(3, day.count * 83.0 / maximum), VerticalAlignment = VerticalAlignment.Bottom
+                    Height = Math.Max(3, count * 83.0 / maximum), VerticalAlignment = VerticalAlignment.Bottom
                 });
-                var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, ToolTip = day.date.ToString("dd MMMM", Russian) };
-                var amount = Text(day.count.ToString(Russian), 13, day.count == 0 ? "Quiet" : "Ink", true);
+                var column = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, ToolTip = day.ToString("dd MMMM", Russian) };
+                var amount = Text(count.ToString(Russian), 13, count == 0 ? "Quiet" : "Ink", true);
                 amount.HorizontalAlignment = HorizontalAlignment.Center;
                 amount.Margin = new Thickness(0, 0, 0, 6);
                 column.Children.Add(amount);
                 column.Children.Add(bar);
-                var date = Text(day.date.ToString("ddd", Russian), 12, "Dim");
+                var date = Text(day.ToString("ddd", Russian), 12, "Dim");
                 date.HorizontalAlignment = HorizontalAlignment.Center;
                 date.Margin = new Thickness(0, 7, 0, 0);
                 column.Children.Add(date);
@@ -188,8 +213,12 @@ namespace LettList
             }
             Page.Children.Add(Card(days, padding: new Thickness(16), outlined: true));
             Section("Недавнее", 20);
-            foreach (var entry in items.OrderByDescending(e => e.At).Take(12))
+            if (stats.Recent.Length == 0) Page.Children.Add(Empty("История появится после открытия тайтла или отметки серии."));
+            else Page.Children.Add(new ViewportRows(PageScroll, stats.Recent.Length, 52, RecentRow));
+
+            FrameworkElement RecentRow(int index)
             {
+                var entry = stats.Recent[index];
                 var action = entry.Action == "watched" ? "Просмотрено" : entry.Action == "link" ? "Открыта ссылка" : "Открыта карточка";
                 var name = new StackPanel();
                 name.Children.Add(Text(entry.TitleName, 15, bold: true));
@@ -200,17 +229,15 @@ namespace LettList
                 var content = Split(name, date);
                 if (saved == null)
                 {
-                    Page.Children.Add(Card(content, padding: new Thickness(12, 8, 12, 8)));
-                    continue;
+                    return Card(content, padding: new Thickness(12, 8, 12, 8));
                 }
                 var row = Button(entry.TitleName, () => OpenTitle(saved), background: null);
                 row.Height = 52;
                 row.Padding = new Thickness(11, 0, 11, 0);
                 row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 row.Content = content;
-                Page.Children.Add(row);
+                return row;
             }
-            if (items.Count == 0) Page.Children.Add(Empty("История появится после открытия тайтла или отметки серии."));
 
             void Metric(string value, string label)
             {

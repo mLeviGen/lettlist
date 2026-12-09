@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -41,6 +42,8 @@ namespace LettList
         private bool compact;
         private bool dirty;
         private string query = "";
+        private CancellationTokenSource pageLoad;
+        private double? pendingScroll;
 
         internal MainWindow(LibraryStore store, Library library)
         {
@@ -55,6 +58,7 @@ namespace LettList
             CreateWindowMenu();
             SourceInitialized += (_, __) => InitializeCaption();
             Loaded += (_, __) => UpdateHeaderBackdrop();
+            Closed += (_, __) => pageLoad?.Cancel();
             // The first rendered frame provides the final DWM caption button bounds.
             ContentRendered += (_, __) => ReserveCaptionButtons();
             StickyHeader.SizeChanged += (_, __) => UpdateHeaderBackdrop();
@@ -171,38 +175,68 @@ namespace LettList
             page = target;
             selected = title;
             current = episode ?? title?.Next ?? title?.Episodes.LastOrDefault();
-            Render();
-            if (animate)
-            {
-                Motion.Reveal(Page, 7);
-                Motion.Reveal(PageHeader, 4);
-            }
+            Render(animate: animate);
         }
 
-        private void Render(bool top = true)
+        private async void Render(bool top = true, bool animate = false)
         {
+            double offset = top ? 0 : pendingScroll ?? PageScroll.VerticalOffset;
+            pageLoad?.Cancel();
+            pageLoad?.Dispose();
+            pageLoad = new CancellationTokenSource();
+            var token = pageLoad.Token;
+            pendingScroll = offset;
             RenderRail();
             DiscardMissingPages(backHistory);
             DiscardMissingPages(forwardHistory);
             backButton.IsEnabled = backHistory.Count > 0;
             forwardButton.IsEnabled = forwardHistory.Count > 0;
             selectedQueueRow = null;
+            selectedQueueTitleId = null;
             collectionGrid = null;
-            titleRows.Clear();
             Page.Children.Clear();
-            PageHeader.Children.Clear();
-            PageHeader.ColumnDefinitions.Clear();
-            PageHeader.ColumnDefinitions.Add(new ColumnDefinition());
-            PageHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            switch (page)
+            if (PageHeader.ColumnDefinitions.Count == 0)
             {
-                case "detail": RenderDetail(); break;
-                case "tasks": RenderTasks(); break;
-                case "stats": RenderStats(); break;
-                case "settings": RenderSettings(); break;
-                default: RenderQueue(); break;
+                PageHeader.ColumnDefinitions.Add(new ColumnDefinition());
+                PageHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             }
-            if (top) PageScroll.ScrollToTop();
+            PageScroll.ScrollToTop();
+            var target = page;
+            Header(target switch
+            {
+                "detail" => selected?.Name,
+                "tasks" => "Дела",
+                "stats" => "Статистика",
+                "settings" => "Настройки",
+                _ => "Очередь просмотра"
+            }, null);
+
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                token.ThrowIfCancellationRequested();
+                switch (target)
+                {
+                    case "detail": RenderDetail(); break;
+                    case "tasks": await RenderTasksAsync(token); break;
+                    case "stats": await RenderStatsAsync(token); break;
+                    case "settings": RenderSettings(); break;
+                    default: await RenderQueueAsync(token); break;
+                }
+                token.ThrowIfCancellationRequested();
+                if (animate) Motion.Reveal(PageHeader, 4);
+                if (offset > 0)
+                {
+                    await Dispatcher.Yield(DispatcherPriority.Loaded);
+                    token.ThrowIfCancellationRequested();
+                    PageScroll.ScrollToVerticalOffset(offset);
+                }
+                pendingScroll = null;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested || Dispatcher.HasShutdownStarted)
+            {
+                // A newer page render owns the viewport now.
+            }
         }
 
         private void RenderRail()
@@ -241,6 +275,7 @@ namespace LettList
 
         private void Header(string title, string sub, params Button[] actions)
         {
+            PageHeader.Children.Clear();
             var head = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
             head.Children.Add(Text(title, compact ? 27 : 34, bold: true));
             if (!string.IsNullOrEmpty(sub))

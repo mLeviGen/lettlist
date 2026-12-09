@@ -14,11 +14,17 @@ namespace LettList
         private readonly HashSet<string> pendingCovers = new HashSet<string>();
         private readonly Dictionary<string, DateTime> coverRetries = new Dictionary<string, DateTime>();
         private readonly DispatcherTimer coverWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        private readonly List<Button> titleRows = new List<Button>();
+        private readonly DispatcherTimer coverSave = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
+        private readonly HashSet<Button> titleRows = new HashSet<Button>();
         private bool coverWorker;
 
         private void StartCovers()
         {
+            coverSave.Tick += (_, __) =>
+            {
+                coverSave.Stop();
+                if (dirty) Save();
+            };
             coverWatch.Tick += (_, __) =>
             {
                 coverWatch.Stop();
@@ -93,9 +99,16 @@ namespace LettList
                         title.Poster = found.Poster;
                         title.PosterSource = found.Page;
                     }
-                    var saved = Save();
-                    if (entry.Feedback && saved)
-                        Message(found.Poster == null ? "Точного совпадения для обложки не нашлось." : "Обложка обновлена.");
+                    if (entry.Feedback)
+                    {
+                        if (Save())
+                            Message(found.Poster == null ? "Точного совпадения для обложки не нашлось." : "Обложка обновлена.");
+                    }
+                    else
+                    {
+                        dirty = true;
+                        if (!coverSave.IsEnabled) coverSave.Start();
+                    }
                 }
                 catch (Exception ex) when (CatalogError(ex))
                 {

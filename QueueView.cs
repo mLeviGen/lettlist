@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using static LettList.Ui;
 
 namespace LettList
@@ -12,13 +15,15 @@ namespace LettList
     public partial class MainWindow
     {
         private const string OpenTitleHint = "Дважды щёлкните по строке, чтобы открыть карточку";
-        private const int QueuePageSize = 40;
+        private const double QueueRowHeight = 52;
+        private const double FolderRowHeight = 48;
         private readonly HashSet<(string Category, string Folder)> expandedCollections = new();
         private bool showCollections;
         private Button selectedQueueRow;
+        private string selectedQueueTitleId;
         private CollectionGrid collectionGrid;
 
-        private void RenderQueue()
+        private async Task RenderQueueAsync(CancellationToken token)
         {
             var watching = library.Titles.Count(t => t.IsWatchTitle && t.Status == "watching");
             var planned = library.Titles.Count(t => t.IsWatchTitle && t.Status == "planned");
@@ -67,17 +72,85 @@ namespace LettList
             Page.Children.Add(QueueFilters());
             var rows = new StackPanel();
             Page.Children.Add(rows);
-            search.TextChanged += (_, __) =>
+            var titles = library.Titles.Select(t => (Title: t, t.Category, t.Name, t.SourceUrl, t.Collection, t.Status, t.LastOpened)).ToArray();
+            var area = category;
+            var state = filter;
+            var group = collection;
+            var grouped = showCollections;
+            int revision = 0;
+            search.TextChanged += async (_, __) =>
             {
                 query = search.Text;
-                RefreshResults();
+                await RefreshResultsAsync(typing: true);
             };
-            RefreshResults();
+            await RefreshResultsAsync(typing: false);
 
-            void RefreshResults()
+            async Task RefreshResultsAsync(bool typing)
             {
+                int request = ++revision;
+                var term = search.Text.Trim();
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                openHint.Visibility = FillQueue(rows) ? Visibility.Visible : Visibility.Collapsed;
+                try
+                {
+                    if (typing) await Task.Delay(100, token);
+                    if (request != revision || token.IsCancellationRequested) return;
+                    var result = await Task.Run(() =>
+                    {
+                        var matches = titles.Where(t => t.Category == area &&
+                                (grouped || group == null || t.Collection == group) &&
+                                (state == "all" || t.Status == state) &&
+                                (t.Name.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
+                                    (t.SourceUrl?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0 ||
+                                    (grouped && (t.Collection?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0)))
+                            .OrderBy(t => StatusOrder(t.Status))
+                            .ThenByDescending(t => t.Status == "watching" ? t.LastOpened : 0)
+                            .ToArray();
+                        token.ThrowIfCancellationRequested();
+                        var folders = grouped
+                            ? matches.GroupBy(t => string.IsNullOrWhiteSpace(t.Collection) ? "" : t.Collection)
+                                .OrderBy(g => g.Key.Length == 0)
+                                .ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
+                                .Select(g => (g.Key, Titles: g.Select(t => t.Title).ToArray())).ToArray()
+                            : null;
+                        return (Titles: matches.Select(t => t.Title).ToArray(), Folders: folders);
+                    }, token);
+                    if (request != revision || token.IsCancellationRequested) return;
+
+                    selectedQueueRow = null;
+                    selectedQueueTitleId = null;
+                    collectionGrid = null;
+                    rows.Children.Clear();
+                    openHint.Visibility = result.Titles.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                    if (result.Titles.Length == 0)
+                    {
+                        var empty = term.Length > 0 ? "Ничего не найдено."
+                            : titles.Length == 0 ? "Добавьте первый тайтл или импортируйте закладки." : "Здесь пока пусто.";
+                        rows.Children.Add(Empty(empty));
+                        return;
+                    }
+                    if (!grouped)
+                    {
+                        rows.Children.Add(QueueRows(result.Titles, insideFolder: false));
+                        return;
+                    }
+
+                    var grid = new CollectionGrid();
+                    collectionGrid = grid;
+                    rows.Children.Add(grid);
+                    for (int i = 0; i < result.Folders.Length; i++)
+                    {
+                        if (i > 0 && i % 6 == 0)
+                        {
+                            await Dispatcher.Yield(DispatcherPriority.Background);
+                            if (request != revision || token.IsCancellationRequested) return;
+                        }
+                        var folder = result.Folders[i];
+                        grid.Children.Add(CollectionFolder(folder.Key, folder.Titles, term.Length > 0));
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested || Dispatcher.HasShutdownStarted)
+                {
+                }
             }
         }
 
@@ -115,8 +188,7 @@ namespace LettList
                 collections.Width = compact ? 137 : 172;
                 collections.Height = 34;
                 collections.Margin = new Thickness(0, 0, 8, 8);
-                collections.Items.Add("Все подборки");
-                foreach (var group in groups) collections.Items.Add(group);
+                collections.ItemsSource = new[] { "Все подборки" }.Concat(groups).ToArray();
                 collections.SelectedIndex = groups.IndexOf(collection) + 1;
                 collections.SelectionChanged += (_, __) =>
                 {
@@ -164,46 +236,7 @@ namespace LettList
             }
         }
 
-        private bool FillQueue(StackPanel rows)
-        {
-            titleRows.Clear();
-            selectedQueueRow = null;
-            collectionGrid = null;
-            rows.Children.Clear();
-            var term = query.Trim();
-            var matches = OrderedTitles().Where(t => t.Category == category &&
-                (showCollections || collection == null || t.Collection == collection) &&
-                (filter == "all" || t.Status == filter) &&
-                (t.Name.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
-                    (t.SourceUrl?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0 ||
-                    (showCollections && (t.Collection?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0)))
-                .ToList();
-
-            if (matches.Count == 0)
-            {
-                var empty = term.Length > 0 ? "Ничего не найдено."
-                    : library.Titles.Count == 0 ? "Добавьте первый тайтл или импортируйте закладки." : "Здесь пока пусто.";
-                rows.Children.Add(Empty(empty));
-                return false;
-            }
-
-            if (!showCollections)
-            {
-                AppendTitleRows(rows, matches, false);
-                return true;
-            }
-
-            collectionGrid = new CollectionGrid();
-            var groups = matches.GroupBy(t => string.IsNullOrWhiteSpace(t.Collection) ? "" : t.Collection)
-                .OrderBy(g => g.Key.Length == 0)
-                .ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase);
-            foreach (var group in groups)
-                collectionGrid.Children.Add(CollectionFolder(group.Key, group.ToList(), term.Length > 0));
-            rows.Children.Add(collectionGrid);
-            return true;
-        }
-
-        private Expander CollectionFolder(string name, List<Title> titles, bool searchActive)
+        private Expander CollectionFolder(string name, Title[] titles, bool searchActive)
         {
             var key = (category, name);
             var label = name.Length == 0 ? "Без подборки" : name;
@@ -211,7 +244,7 @@ namespace LettList
             mark.Margin = new Thickness(0, 0, 9, 0);
             var heading = Split(mark, Text(label, 14, bold: true), GridLength.Auto, new GridLength(1, GridUnitType.Star));
             heading.Margin = new Thickness(0, 0, 10, 0);
-            var count = Text(titles.Count.ToString(), 12, "Dim");
+            var count = Text(titles.Length.ToString(), 12, "Dim");
             var expander = new Expander
             {
                 Style = (Style)FindResource("CollectionFolder"),
@@ -219,51 +252,33 @@ namespace LettList
                 IsExpanded = searchActive || expandedCollections.Contains(key)
             };
             AutomationProperties.SetName(expander, label);
-            var contents = new StackPanel();
-            expander.Content = contents;
-            if (expander.IsExpanded) AppendTitleRows(contents, titles, true);
+            if (expander.IsExpanded) expander.Content = QueueRows(titles, insideFolder: true);
 
             expander.Expanded += (_, __) =>
             {
                 if (!searchActive) expandedCollections.Add(key);
-                if (contents.Children.Count == 0) AppendTitleRows(contents, titles, true);
-                WatchCovers();
+                expander.Content ??= QueueRows(titles, insideFolder: true);
             };
             expander.Collapsed += (_, __) =>
             {
                 if (!searchActive) expandedCollections.Remove(key);
+                expander.Content = null;
             };
             return expander;
         }
 
-        private void AppendTitleRows(StackPanel rows, List<Title> titles, bool insideFolder, int offset = 0)
-        {
-            foreach (var title in titles.Skip(offset).Take(QueuePageSize))
-            {
-                var row = TitleRow(title, insideFolder);
-                titleRows.Add(row);
-                rows.Children.Add(row);
-            }
-            WatchCovers();
-
-            int next = offset + QueuePageSize;
-            if (titles.Count <= next) return;
-            Button more = null;
-            more = Button($"Показать ещё · {titles.Count - next}", () =>
-            {
-                rows.Children.Remove(more);
-                AppendTitleRows(rows, titles, insideFolder, next);
-            }, "plus");
-            more.HorizontalAlignment = HorizontalAlignment.Left;
-            more.Margin = new Thickness(0, 6, 0, 0);
-            rows.Children.Add(more);
-        }
+        private ViewportRows QueueRows(Title[] titles, bool insideFolder) =>
+            new ViewportRows(PageScroll, titles.Length, insideFolder ? FolderRowHeight : QueueRowHeight,
+                index => TitleRow(titles[index], insideFolder));
 
         private IEnumerable<Title> OrderedTitles() => library.Titles
-            .OrderBy(t => t.Status == "watching" ? 0 : t.Status == "planned" ? 1 : 2)
+            .OrderBy(t => StatusOrder(t.Status))
             .ThenByDescending(t => t.Status == "watching" ? t.LastOpened : 0);
 
-        private Title UpNext() => OrderedTitles().FirstOrDefault(t => t.IsWatchTitle && t.Status == "watching");
+        private static int StatusOrder(string status) => status == "watching" ? 0 : status == "planned" ? 1 : 2;
+
+        private Title UpNext() => library.Titles.Where(t => t.IsWatchTitle && t.Status == "watching")
+            .OrderByDescending(t => t.LastOpened).FirstOrDefault();
 
         private FrameworkElement ContinueCard()
         {
@@ -283,6 +298,7 @@ namespace LettList
             labels.Children.Add(Text(resume?.Short ?? title.Meta, 12, "Dim"));
             var card = new StackPanel();
             FrameworkElement summary = null;
+            bool expanded = false;
             Button details = null;
             var label = Split(cover, labels, GridLength.Auto, new GridLength(1, GridUnitType.Star));
             var marker = new ContentControl
@@ -300,10 +316,9 @@ namespace LettList
                     if (!string.IsNullOrWhiteSpace(resume?.Name))
                         info.Children.Add(Text(resume.Name, 12, "Ink", wrap: true));
                     summary = info;
-                    summary.Visibility = Visibility.Collapsed;
                     card.Children.Add(summary);
                 }
-                bool expanded = summary.Visibility != Visibility.Visible;
+                expanded = !expanded;
                 summary.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
                 marker.Content = Ui.Icon(expanded ? "up" : "down", 14, "Dim");
                 AutomationProperties.SetItemStatus(details, expanded ? "Раскрыто" : "Свёрнуто");
@@ -347,6 +362,7 @@ namespace LettList
                 if (selectedQueueRow == row) return;
                 if (selectedQueueRow != null) selectedQueueRow.Background = Brushes.Transparent;
                 selectedQueueRow = row;
+                selectedQueueTitleId = title.Id;
                 row.Background = Brush(insideFolder ? "Raised" : "Surface");
             }, background: null);
             row.PreviewMouseLeftButtonDown += (_, e) =>
@@ -358,7 +374,22 @@ namespace LettList
             AutomationProperties.SetHelpText(row, OpenTitleHint);
             row.Tag = title;
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            row.Height = insideFolder ? 48 : 52;
+            row.Height = insideFolder ? FolderRowHeight : QueueRowHeight;
+            if (selectedQueueTitleId == title.Id)
+            {
+                selectedQueueRow = row;
+                row.Background = Brush(insideFolder ? "Raised" : "Surface");
+            }
+            row.Loaded += (_, __) =>
+            {
+                titleRows.Add(row);
+                WatchCovers();
+            };
+            row.Unloaded += (_, __) =>
+            {
+                titleRows.Remove(row);
+                if (selectedQueueRow == row) selectedQueueRow = null;
+            };
             row.Padding = new Thickness(5, 0, insideFolder ? 6 : 10, 0);
             var artwork = Poster(title, 7, 100);
             artwork.Width = insideFolder ? 29 : 33;
@@ -379,10 +410,11 @@ namespace LettList
             {
                 if (!compact && title.Episodes.Count > 0)
                 {
-                    var meter = Progress(title.Seen, title.Episodes.Count, 58);
+                    int seen = title.Seen;
+                    var meter = Progress(seen, title.Episodes.Count, 58);
                     meter.Margin = new Thickness(0, 0, 8, 0);
                     indicator.Children.Add(meter);
-                    var number = Text($"{title.Seen} / {title.Episodes.Count}", 12, "Dim");
+                    var number = Text($"{seen} / {title.Episodes.Count}", 12, "Dim");
                     number.Width = 70;
                     indicator.Children.Add(number);
                 }
@@ -440,7 +472,7 @@ namespace LettList
 
         private (Title Item, Episode Resume) LastAnime()
         {
-            var watched = library.Titles.Where(t => CoverCatalog.IsAnime(t) && t.Seen != 0).ToList();
+            var watched = library.Titles.Where(t => t.Watched?.Count > 0 && CoverCatalog.IsAnime(t) && t.Seen != 0).ToList();
             if (watched.Any(t => !t.Demo)) watched.RemoveAll(t => t.Demo);
             if (watched.Count == 0) return (null, null);
             var titles = watched.ToDictionary(t => t.Id);

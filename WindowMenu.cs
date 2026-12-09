@@ -303,8 +303,7 @@ namespace LettList
                     ThemePreset.Apply(preset.Id);
                     CreateWindowMenu();
                     ApplyCaptionTheme();
-                    Render(false);
-                    Motion.Reveal(Page, 4, from: .7);
+                    Render(false, animate: true);
                     Save();
                 }, background: "Surface");
                 option.HorizontalContentAlignment = HorizontalAlignment.Stretch;

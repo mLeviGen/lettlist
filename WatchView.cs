@@ -132,10 +132,16 @@ namespace LettList
                 part.Children.Add(dropdowns);
                 feature.Margin = new Thickness(0, 14, 0, 0);
                 part.Children.Add(feature);
-                seasons.SelectionChanged += (_, __) => ChooseSeason(values[seasons.SelectedIndex]);
+                List<Episode> seasonEpisodes = null;
+                seasons.SelectionChanged += (_, __) =>
+                {
+                    if (seasons.SelectedIndex >= 0) ChooseSeason(values[seasons.SelectedIndex]);
+                };
                 episodes.SelectionChanged += (_, __) =>
                 {
-                    if (!(episodes.SelectedItem is ComboBoxItem x) || !(x.Tag is Episode ep)) return;
+                    int index = episodes.SelectedIndex;
+                    if (seasonEpisodes == null || index < 0 || index >= seasonEpisodes.Count) return;
+                    var ep = seasonEpisodes[index];
                     current = ep;
                     feature.Text = ep.Label + (ep.Minutes > 0 ? $"  ·  {ep.Minutes} мин" : "");
                     RenderEpisodeActions();
@@ -145,15 +151,16 @@ namespace LettList
                 void ChooseSeason(int season)
                 {
                     var set = title.Episodes.Where(e => e.Season == season).ToList();
-                    episodes.Items.Clear();
                     int preferred = set.FindIndex(e => e.Key == current?.Key);
                     if (preferred < 0) preferred = set.FindIndex(e => !title.Watched.Contains(e.Key));
-                    foreach (var ep in set)
+                    seasonEpisodes = set;
+                    var watched = new HashSet<string>(title.Watched);
+                    episodes.ItemsSource = set.Select(ep =>
                     {
                         var label = ep.Season == 0 ? "Фильм" : $"Серия {ep.Number}";
                         var name = string.IsNullOrWhiteSpace(ep.Name) ? "" : " — " + ep.Name;
-                        episodes.Items.Add(new ComboBoxItem { Content = label + name + (title.Watched.Contains(ep.Key) ? "  ✓" : ""), Tag = ep });
-                    }
+                        return label + name + (watched.Contains(ep.Key) ? "  ✓" : "");
+                    }).ToArray();
                     episodes.SelectedIndex = Math.Max(0, preferred);
                 }
             }
