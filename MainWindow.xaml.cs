@@ -107,14 +107,10 @@ namespace LettList
         private void Render(bool top = true)
         {
             RenderRail();
-            var railWidth = RailColumn.Width.Value;
-            bool queue = page == "queue";
-            var edge = queue ? railWidth : compact ? 14 : 29;
-            var contentWidth = queue ? 560 : double.PositiveInfinity;
+            var edge = compact ? 14 : 29;
             PageFrame.Margin = new Thickness(0, 22, edge, 0);
-            PageFrame.MaxWidth = contentWidth;
-            Dock.Margin = new Thickness(railWidth, 4, edge, 11);
-            Dock.MaxWidth = contentWidth;
+            var railWidth = RailColumn.Width.Value;
+            Dock.Margin = new Thickness(railWidth, 4, railWidth, 11);
             Page.Children.Clear();
             PageHeader.Children.Clear();
             PageHeader.ColumnDefinitions.Clear();
@@ -171,8 +167,7 @@ namespace LettList
         private void Header(string title, string sub, params Button[] actions)
         {
             var head = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-            bool queue = page == "queue";
-            head.Children.Add(Text(title, compact ? 29 : queue ? 31 : 36, bold: true, wrap: queue));
+            head.Children.Add(Text(title, compact ? 29 : 36, bold: true));
             if (!string.IsNullOrEmpty(sub))
             {
                 var subtitle = Text(sub, 13, "Dim", wrap: compact);
@@ -199,11 +194,9 @@ namespace LettList
                 ("Синхронизировать сейчас", () => SyncBridge(true)),
                 ("Открыть папку данных", OpenData),
                 (hasDemo ? "Убрать демонстрационные тайтлы" : "Загрузить демонстрационные тайтлы", ToggleDemo));
-            var add = Button("Добавить", () => AddTitle(), "plus", "Accent", "DarkInk", compact);
-            AutomationName(add, "Добавить тайтл");
-            add.ToolTip = "Добавить тайтл";
             Header("Очередь просмотра", $"{watching} смотрю  ·  {planned} в планах" + (hasDemo ? "  ·  Есть примеры" : ""),
-                Button("Импорт закладок", ImportBookmarks, "import", background: null, iconOnly: true), add, more);
+                Button("Импорт закладок", ImportBookmarks, "import", background: null, iconOnly: compact),
+                Button("Добавить тайтл", () => AddTitle(), "plus", "Accent", "DarkInk", compact), more);
 
             var upNext = UpNext();
             if (upNext != null && category == "Тайтлы" && collection == null &&
@@ -435,11 +428,11 @@ namespace LettList
             var indicator = Row();
             if (!compact && t.Episodes.Count > 0)
             {
-                var meter = Progress(t.Seen, t.Episodes.Count, 45);
+                var meter = Progress(t.Seen, t.Episodes.Count, 65);
                 meter.Margin = new Thickness(0, 0, 10, 0);
                 indicator.Children.Add(meter);
                 var number = Text($"{t.Seen} / {t.Episodes.Count}", 12, "Dim");
-                number.Width = 61;
+                number.Width = 77;
                 indicator.Children.Add(number);
             }
             if (t.IsWatchTitle) indicator.Children.Add(chip);

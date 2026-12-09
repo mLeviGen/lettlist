@@ -51,6 +51,6 @@
             </Grid>
         </Grid>
         <Border Grid.Row="2" x:Name="Dock" Background="{StaticResource Surface}" BorderBrush="{StaticResource Edge}"
-                BorderThickness="1" CornerRadius="22" Padding="12,6" Margin="99,4,29,11" />
+                BorderThickness="1" CornerRadius="22" Padding="12,6" Margin="99,4,99,11" MaxWidth="560" />
     </Grid>
 </Window>
