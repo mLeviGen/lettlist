@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Path = System.Windows.Shapes.Path;
+
+namespace LettList
+{
+    internal static class Ui
+    {
+        private static readonly HttpClient ArtClient = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 8 * 1024 * 1024
+        };
+        private static readonly Dictionary<(Uri, int), Task<BitmapSource>> Artwork =
+            new Dictionary<(Uri, int), Task<BitmapSource>>();
+        private static readonly Queue<(Uri, int)> ArtOrder = new Queue<(Uri, int)>();
+
+        private static readonly Dictionary<string, string> Icons = new Dictionary<string, string>
+        {
+            ["queue"] = "M3 5H21V17H3Z M9 21H15 M10 8L15 11L10 14Z",
+            ["tasks"] = "M9 5H21 M9 12H21 M9 19H21 M2 4L4 6L7 3 M2 11L4 13L7 10 M2 18L4 20L7 17",
+            ["clock"] = "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3 M12 7V12L15 14",
+            ["stats"] = "M4 20H21 M6 16V10 M12 16V4 M18 16V7",
+            ["plus"] = "M12 5V19 M5 12H19",
+            ["import"] = "M12 3V15 M7 10L12 15L17 10 M4 15V20H20V15",
+            ["play"] = "M8 5L19 12L8 19Z",
+            ["check"] = "M4 12L9 17L20 6",
+            ["arrow"] = "M4 12H20 M14 6L20 12L14 18",
+            ["back"] = "M20 12H4 M10 6L4 12L10 18",
+            ["more"] = "M4 12H5 M11.5 12H12.5 M19 12H20",
+            ["link"] = "M13 4H20V11 M20 4L11 13 M9 5H4V20H19V15",
+            ["refresh"] = "M20 10A8 8 0 1 0 19 17 M20 4V10H14",
+            ["min"] = "M5 12H19",
+            ["max"] = "M6 6H18V18H6Z",
+            ["restore"] = "M5 9H15V19H5Z M9 6V4H20V15H18",
+            ["close"] = "M6 6L18 18 M18 6L6 18",
+            ["pause"] = "M8 5V19 M16 5V19",
+            ["film"] = "M2 5H22V19H2Z M6 5V19 M18 5V19 M2 10H6 M2 14H6 M18 10H22 M18 14H22",
+            ["bell"] = "M3 17H21L18 14V9A6 6 0 0 0 6 9V14Z M10 21H14",
+            ["search"] = "M10 3A7 7 0 1 1 10 17A7 7 0 1 1 10 3 M15 15L21 21"
+        };
+
+        public static Brush Brush(string name) => (Brush)Application.Current.FindResource(name);
+
+        public static TextBlock Text(string text, double size = 14, string color = "Ink",
+            bool bold = false, bool wrap = false) => new TextBlock
+        {
+            Text = text ?? "", FontSize = size, Foreground = Brush(color),
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        public static FrameworkElement Icon(string icon, double size, string color = "Ink")
+        {
+            var ink = Brush(color);
+            return new Viewbox
+            {
+                Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center,
+                Child = new Canvas
+                {
+                    Width = 24, Height = 24,
+                    Children =
+                    {
+                        new Path
+                        {
+                            Data = Geometry.Parse(Icons[icon]), Stroke = ink,
+                            Fill = icon == "play" ? ink : null,
+                            StrokeThickness = icon == "more" ? 2.4 : 1.65,
+                            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                            StrokeLineJoin = PenLineJoin.Round
+                        }
+                    }
+                }
+            };
+        }
+
+        public static Button Button(string label, Action click, string icon = null,
+            string background = "Raised", string color = "Ink", bool iconOnly = false)
+        {
+            var button = new Button
+            {
+                Style = (Style)Application.Current.FindResource("Pill"),
+                Background = background == null ? Brushes.Transparent : Brush(background),
+                Foreground = Brush(color), ToolTip = iconOnly ? label : null
+            };
+            AutomationProperties.SetName(button, label);
+            if (icon == null) button.Content = label;
+            else if (iconOnly)
+            {
+                button.Width = 39;
+                button.Padding = new Thickness(0);
+                button.Content = Icon(icon, 17, color);
+            }
+            else
+            {
+                var line = Row(Icon(icon, 17, color), Text(label, 14, color, true));
+                ((FrameworkElement)line.Children[0]).Margin = new Thickness(0, 0, 8, 0);
+                button.Content = line;
+            }
+            button.Click += (_, __) => click();
+            return button;
+        }
+
+        public static TextBox Input(string name, string value = "", int max = 256)
+        {
+            var field = new TextBox
+            {
+                Style = (Style)Application.Current.FindResource("Input"),
+                Text = value ?? "", MaxLength = max
+            };
+            AutomationProperties.SetName(field, name);
+            return field;
+        }
+
+        public static ComboBox Choice(string name)
+        {
+            var choice = new ComboBox { Style = (Style)Application.Current.FindResource("Choice") };
+            AutomationProperties.SetName(choice, name);
+            return choice;
+        }
+
+        public static StackPanel Row(params UIElement[] elements)
+        {
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var e in elements) panel.Children.Add(e);
+            return panel;
+        }
+
+        public static Border Card(UIElement content, int radius = 20, string color = "Surface",
+            Thickness? padding = null, bool outlined = false) => new Border
+        {
+            Child = content, CornerRadius = new CornerRadius(radius), Background = Brush(color),
+            Padding = padding ?? new Thickness(), BorderBrush = Brush("Edge"),
+            BorderThickness = new Thickness(outlined ? 1 : 0)
+        };
+
+        public static Grid Split(UIElement first, UIElement second, GridLength? left = null, GridLength? right = null)
+        {
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = left ?? new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = right ?? GridLength.Auto });
+            grid.Children.Add(first);
+            grid.Children.Add(second);
+            Grid.SetColumn(second, 1);
+            return grid;
+        }
+
+        public static Border Art(string url, string icon, double radius, double decode, bool portrait = false)
+        {
+            var frame = new Border
+            {
+                CornerRadius = new CornerRadius(radius),
+                Background = new LinearGradientBrush(Color.FromRgb(54, 54, 61), Color.FromRgb(32, 32, 36), 35),
+                Child = Icon(icon, portrait ? 21 : 48, "Quiet")
+            };
+            ((FrameworkElement)frame.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            if (Links.Parse(url) is Uri uri && uri.Scheme == "https" && uri.Host == "static.tvmaze.com")
+                DisplayArtwork(frame, uri, (int)decode);
+            return frame;
+        }
+
+        private static async void DisplayArtwork(Border frame, Uri uri, int width)
+        {
+            var key = (uri, width);
+            if (!Artwork.TryGetValue(key, out var pending))
+            {
+                Artwork[key] = pending = LoadArtwork(uri, width);
+                ArtOrder.Enqueue(key);
+                if (ArtOrder.Count > 64) Artwork.Remove(ArtOrder.Dequeue());
+            }
+            var image = await pending;
+            if (image == null) return;
+            frame.Background = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+            frame.Child = null;
+        }
+
+        private static async Task<BitmapSource> LoadArtwork(Uri uri, int width)
+        {
+            try
+            {
+                var bytes = await ArtClient.GetByteArrayAsync(uri).ConfigureAwait(false);
+                using (var stream = new MemoryStream(bytes, writable: false))
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.DecodePixelWidth = width;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException ||
+                ex is IOException || ex is NotSupportedException || ex is InvalidOperationException ||
+                ex is ArgumentException || ex is System.Runtime.InteropServices.COMException)
+            {
+                return null;
+            }
+        }
+
+        public static BitmapImage Brand() => new BitmapImage(new Uri("pack://application:,,,/Assets/LettList.png"));
+    }
+}
