@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lettlist/library.dart';
 import 'package:lettlist/main.dart';
+import 'package:lettlist/themes.dart';
 import 'package:lettlist/ui_parts.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,7 +14,58 @@ class _ScreenLibrary extends MobileLibrary {
   void opened(Fields title) {}
 }
 
+class _ProfileScreenLibrary extends _ScreenLibrary {
+  _ProfileScreenLibrary(super.file);
+
+  @override
+  Future<void> setProfile(String name, String handle) async {
+    profileName = name.trim();
+    profileHandle = handle.trim().replaceFirst(RegExp(r'^@+'), '').trim();
+    notifyListeners();
+  }
+}
+
 void main() {
+  testWidgets('settings profile can be edited', (tester) async {
+    final folder = Directory.systemTemp.createTempSync('lettlist-profile-');
+    final library = _ProfileScreenLibrary(File('${folder.path}/library.json'));
+    await tester.pumpWidget(MaterialApp(
+      theme: buildLettThemeData(themeById('material-dark')),
+      home: ThemesPage(library: library, onOpenBridge: () {}),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Профиль и синхронизация'), findsOneWidget);
+    expect(find.text('Не подключено'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Редактировать профиль'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).at(0), 'Мария Иванова');
+    await tester.enterText(find.byType(TextFormField).at(1), '@maria');
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Мария Иванова'), findsOneWidget);
+    expect(find.text('@maria'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    library.dispose();
+    folder.deleteSync(recursive: true);
+  });
+
+  test('profile data and device ID survive a reload', () async {
+    final folder = Directory.systemTemp.createTempSync('lettlist-profile-store-');
+    final file = File('${folder.path}/library.json');
+    final library = _ScreenLibrary(file);
+    await library.setProfile('Мария Иванова', '@maria');
+    final restored = _ScreenLibrary(file);
+    await restored.load();
+    expect(restored.profileName, 'Мария Иванова');
+    expect(restored.profileHandle, 'maria');
+    expect(restored.profileDeviceId, library.profileDeviceId);
+    library.dispose();
+    restored.dispose();
+    folder.deleteSync(recursive: true);
+  });
+
   testWidgets('queue, details and tasks fit a phone viewport', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

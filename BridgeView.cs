@@ -49,6 +49,7 @@ namespace LettList
             }
             if (!CanApplyBridge()) return;
 
+            settings.DeviceId = CurrentProfile.DeviceId;
             bridgeBusy = true;
             if (report) Message("Связываюсь с мостом…");
             try

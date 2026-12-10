@@ -91,6 +91,11 @@ class MobileLibrary extends ChangeNotifier {
   String _key = '';
   String get key => _key;
   String themeId = 'silver';
+  String profileName = '';
+  String profileHandle = '';
+  String _profileDeviceId = id();
+  bool _profileIdPending = true;
+  String get profileDeviceId => _profileDeviceId;
   String? syncError;
   String? storageError;
   bool busy = false;
@@ -100,6 +105,7 @@ class MobileLibrary extends ChangeNotifier {
   Timer? _push;
   Future<void> _writes = Future.value();
   int _config = 0;
+  int get profileConnectionRevision => _config;
   String? _etag;
   bool _active = true;
   bool _disposed = false;
@@ -113,6 +119,50 @@ class MobileLibrary extends ChangeNotifier {
       address = stored['address'] as String? ?? '';
       _key = stored['key'] as String? ?? '';
       themeId = stored['themeId'] as String? ?? 'silver';
+      final profile = stored['profile'];
+      if (profile is Map) {
+        profileName = profile['name'] is String ? profile['name'] as String : '';
+        profileHandle = profile['handle'] is String ? profile['handle'] as String : '';
+        final device = profile['deviceId'];
+        if (device is String && RegExp(r'^[a-f0-9]{32}$').hasMatch(device)) {
+          _profileDeviceId = device;
+          _profileIdPending = false;
+        }
+      }
+    }
+  }
+
+  Future<void> setProfile(String name, String handle) async {
+    profileName = name.trim();
+    profileHandle = handle.trim().replaceFirst(RegExp(r'^@+'), '').trim();
+    await _save();
+    _notify();
+  }
+
+  Future<List<({String id, String platform})>?> profileDevices() async {
+    final libraryUri = endpoint(address);
+    if (libraryUri == null) return null;
+    final uri = libraryUri.replace(path: libraryUri.path.replaceFirst(RegExp(r'/library$'), '/devices'));
+    final config = _config;
+    try {
+      final response = await _request(uri, 'GET', _key);
+      final body = await readBody(response);
+      if (_disposed || config != _config || response.statusCode != 200) return null;
+      final entries = fields(body)['devices'];
+      if (entries is! List) return null;
+      return [
+        for (final entry in entries)
+          if (entry is Map &&
+              entry['id'] is String &&
+              (entry['platform'] == 'android' || entry['platform'] == 'windows'))
+            (id: entry['id'] as String, platform: entry['platform'] as String),
+      ];
+    } on IOException {
+      return null;
+    } on TimeoutException {
+      return null;
+    } on FormatException {
+      return null;
     }
   }
 
@@ -181,6 +231,8 @@ class MobileLibrary extends ChangeNotifier {
         .timeout(const Duration(seconds: 8));
     request.followRedirects = false;
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+    request.headers.set('X-LettList-Device', _profileDeviceId);
+    request.headers.set('X-LettList-Platform', 'android');
     if (etag != null) request.headers.set(HttpHeaders.ifMatchHeader, etag);
     if (cacheTag != null) {
       request.headers.set(HttpHeaders.ifNoneMatchHeader, cacheTag);
@@ -242,7 +294,7 @@ class MobileLibrary extends ChangeNotifier {
         _baseline = next;
         _etag = published ? null : tag;
         lastSync = DateTime.now();
-        if (changed || checkpoint) await _save();
+        if (changed || checkpoint || _profileIdPending) await _save();
         if (changed) unawaited(_alerts());
         if (!mapEquals(visible, next)) _schedule();
         return;
@@ -578,6 +630,7 @@ class MobileLibrary extends ChangeNotifier {
       'address': address,
       'key': _key,
       'themeId': themeId,
+      'profile': {'name': profileName, 'handle': profileHandle, 'deviceId': _profileDeviceId},
     });
     _writes = _writes.then((_) async {
       try {
@@ -585,6 +638,7 @@ class MobileLibrary extends ChangeNotifier {
         final temp = File('${file.path}.tmp');
         await temp.writeAsString(snapshot, flush: true);
         await temp.rename(file.path);
+        _profileIdPending = false;
         storageError = null;
       } on FileSystemException {
         storageError = 'Телефон не смог сохранить список.';

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
 import 'poster_cache.dart';
+import 'profile_section.dart';
 import 'themes.dart';
 
 /// Wraps any child with a subtle tactile press-scale animation without
@@ -335,55 +336,7 @@ class ThemesPage extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(17, 10, 17, 28),
           children: [
             if (onOpenBridge != null) ...[
-              PressScale(
-                downScale: 0.99,
-                child: Card(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                    side: BorderSide(color: lt.edge),
-                  ),
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
-                    ),
-                    leading: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: lt.raised,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        library.connected
-                            ? Icons.cloud_done_outlined
-                            : Icons.cloud_outlined,
-                        color: library.connected ? lt.accent : lt.dim,
-                      ),
-                    ),
-                    title: Text(
-                      'Мост LettList',
-                      style: TextStyle(
-                        color: lt.ink,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    subtitle: Text(
-                      library.connected
-                          ? 'Подключён · ${library.address}'
-                          : 'Синхронизация с компьютером',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: lt.dim, fontSize: 12),
-                    ),
-                    trailing: Icon(
-                      Icons.chevron_right_rounded,
-                      color: lt.quiet,
-                    ),
-                    onTap: onOpenBridge,
-                  ),
-                ),
-              ),
+              ProfileSection(library: library, onOpenBridge: onOpenBridge!),
               const SizedBox(height: 20),
             ],
             Text(
@@ -423,7 +376,7 @@ class ThemesPage extends StatelessWidget {
             const SizedBox(height: 24),
             Center(
               child: Text(
-                'LettList · v0.5.5',
+                'LettList · v0.6.2',
                 style: TextStyle(
                   color: lt.quiet,
                   fontSize: 12,

@@ -14,6 +14,8 @@ namespace LettList
         public string Address { get; set; }
         public string RemoteAddress { get; set; }
         public string Key { get; set; }
+        [ScriptIgnore]
+        public string DeviceId { get; set; }
         public Dictionary<string, string> Baseline { get; set; } = new Dictionary<string, string>();
     }
 
@@ -41,6 +43,7 @@ namespace LettList
         public static async Task<(Dictionary<string, string> Remote, string Tag)> Get(BridgeSettings settings, string cachedTag)
         {
             using var request = Request(settings, HttpMethod.Get);
+            ProfileBridge.AddDeviceHeaders(request, settings.DeviceId);
             if (cachedTag != null) request.Headers.TryAddWithoutValidation("If-None-Match", cachedTag);
             using var response = await Client.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.NotModified) return (null, cachedTag);

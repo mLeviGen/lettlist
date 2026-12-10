@@ -14,6 +14,7 @@ namespace LettList
         public List<WatchEvent> History { get; set; } = new List<WatchEvent>();
         public List<DeskTask> Tasks { get; set; } = new List<DeskTask>();
         public BridgeSettings Bridge { get; set; } = new BridgeSettings();
+        public LocalProfile Profile { get; set; } = new LocalProfile();
         public string ThemeId { get; set; } = "silver";
         public bool RailCentered { get; set; }
         public double? WindowWidth { get; set; }
@@ -25,6 +26,13 @@ namespace LettList
         public string TrackerToken { get; set; }
         public Dictionary<string, List<string>> CollectionOrder { get; set; } = new Dictionary<string, List<string>>();
         public Dictionary<string, List<string>> TitleOrder { get; set; } = new Dictionary<string, List<string>>();
+    }
+
+    internal sealed class LocalProfile
+    {
+        public string Name { get; set; } = "";
+        public string Handle { get; set; } = "";
+        public string DeviceId { get; set; }
     }
 
     internal sealed class Title : INotifyPropertyChanged

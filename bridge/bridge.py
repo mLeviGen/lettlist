@@ -76,6 +76,7 @@ class LibraryBridge:
         self._records: dict[str, str] = {}
         self._etag: str = f'"{make_secret(12)}"'
         self.qr_pairing = QrPairing()
+        self._devices: dict[str, tuple[str, float]] = {}
 
     def load(self) -> None:
         if not self._data_path.exists():
@@ -92,6 +93,21 @@ class LibraryBridge:
         if not header or not header.startswith("Bearer "):
             return False
         return hmac.compare_digest(header[7:].encode("utf-8"), self.key.encode("utf-8"))
+
+    def note_device(self, device: str | None, platform: str | None) -> None:
+        if not device or not re.fullmatch(r"[a-f0-9]{32}", device) or platform not in ("windows", "android"):
+            return
+        with self._lock:
+            if device not in self._devices and len(self._devices) >= 32:
+                del self._devices[min(self._devices, key=lambda identifier: self._devices[identifier][1])]
+            self._devices[device] = (platform, time.monotonic())
+
+    def recent_devices(self) -> list[dict[str, str]]:
+        with self._lock:
+            cutoff = time.monotonic() - 300
+            self._devices = {device: entry for device, entry in self._devices.items() if entry[1] > cutoff}
+            ordered = sorted(self._devices.items(), key=lambda entry: entry[1][1], reverse=True)
+            return [{"id": device, "platform": platform} for device, (platform, _) in ordered]
 
     def get_snapshot(self, if_none_match: str | None) -> tuple[int, str, dict | None]:
         with self._lock:
@@ -149,11 +165,15 @@ def make_handler(bridge: LibraryBridge):
             if path == "/v1/ping":
                 self._reply(200, {"service": "lettlist", "version": 1})
                 return
-            if path != "/v1/library":
+            if path not in ("/v1/library", "/v1/devices"):
                 self._reply(404)
                 return
             if not bridge.check_auth(self.headers.get("Authorization")):
                 self._reply(401)
+                return
+            bridge.note_device(self.headers.get("X-LettList-Device"), self.headers.get("X-LettList-Platform"))
+            if path == "/v1/devices":
+                self._reply(200, {"devices": bridge.recent_devices()})
                 return
             code, etag, payload = bridge.get_snapshot(self.headers.get("If-None-Match"))
             self._reply(code, payload, {"ETag": etag})

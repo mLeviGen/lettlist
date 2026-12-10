@@ -395,7 +395,8 @@ namespace LettList
         private void RenderSettings()
         {
             Header("Настройки", null);
-            Section("Тема");
+            RenderProfile();
+            Section("Тема", 18);
             var cards = new UniformGrid { Columns = compact ? 2 : 3, Margin = new Thickness(-4, 0, -4, 0) };
             foreach (var preset in ThemePreset.All)
             {
