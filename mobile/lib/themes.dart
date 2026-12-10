@@ -499,11 +499,6 @@ ThemeData buildLettThemeData(LettTheme t) {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
     ),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: t.surface,
-      surfaceTintColor: Colors.transparent,
-      indicatorColor: t.raised,
-    ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: t.raised,
       contentTextStyle: TextStyle(color: t.ink),

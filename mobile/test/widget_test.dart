@@ -26,6 +26,48 @@ class _ProfileScreenLibrary extends _ScreenLibrary {
 }
 
 void main() {
+  testWidgets('phone tabs fit above the system navigation and switch selection', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final folder = Directory.systemTemp.createTempSync('lettlist-tabs-');
+    final library = _ScreenLibrary(File('${folder.path}/library.json'));
+    await tester.pumpWidget(LettListApp(library: library));
+    await tester.pumpAndSettle();
+
+    final tabs = find.byType(LettListTabs);
+    final buttons = find.descendant(of: tabs, matching: find.byType(InkWell));
+    expect(buttons, findsNWidgets(3));
+    final first = tester.getRect(buttons.first);
+    final last = tester.getRect(buttons.last);
+    expect(first.width, closeTo(last.width, 0.1));
+    expect(first.height, greaterThanOrEqualTo(48));
+    expect(first.left, closeTo(320 - last.right, 0.1));
+    expect(last.bottom, lessThan(640 - 24));
+    expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
+
+    await tester.tapAt(last.bottomRight - const Offset(14, 14));
+    await tester.pumpAndSettle();
+    expect(tester.widget<LettListTabs>(tabs).selectedIndex, 2);
+    expect(find.text('История просмотра'), findsOneWidget);
+
+    await tester.tap(find.text('Очередь'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
+    expect(find.text('Очередь просмотра'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    library.dispose();
+    folder.deleteSync(recursive: true);
+  });
+
   testWidgets('settings profile can be edited', (tester) async {
     final folder = Directory.systemTemp.createTempSync('lettlist-profile-');
     final library = _ProfileScreenLibrary(File('${folder.path}/library.json'));

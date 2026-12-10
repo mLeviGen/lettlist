@@ -50,6 +50,111 @@ class _PressScaleState extends State<PressScale> {
   );
 }
 
+class LettListTabs extends StatelessWidget {
+  const LettListTabs({
+    required this.selectedIndex,
+    required this.onSelected,
+    super.key,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  static const _tabs = [
+    (Icons.video_library_outlined, 'Очередь'),
+    (Icons.checklist_rounded, 'Дела'),
+    (Icons.bar_chart_rounded, 'Статистика'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.lt;
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    final duration = animate ? const Duration(milliseconds: 220) : Duration.zero;
+    final indicator = Color.lerp(theme.raised, theme.ink, 0.08)!;
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.symmetric(horizontal: 16),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Material(
+          color: theme.surface,
+          shape: StadiumBorder(side: BorderSide(color: theme.edge)),
+          child: Padding(
+            padding: const EdgeInsets.all(5),
+            child: SizedBox(
+              height: 52,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var index = 0; index < _tabs.length; index++)
+                    Expanded(
+                      child: _tab(index, theme, indicator, duration),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tab(int index, LettTheme theme, Color indicator, Duration duration) {
+    final (icon, label) = _tabs[index];
+    final selected = selectedIndex == index;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: PressScale(
+        enabled: duration != Duration.zero,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: selected ? 1.0 : 0.0),
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          builder: (context, selection, _) {
+            final color = Color.lerp(theme.dim, theme.ink, selection);
+            return Material(
+              color: indicator.withValues(alpha: selection),
+              shape: const StadiumBorder(),
+              animationDuration: Duration.zero,
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: () => onSelected(index),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 22, color: color),
+                    const SizedBox(height: 2),
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.15,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
 VoidCallback? _activeToastDismiss;
 
 /// Shows a sleek frosted rounded floating pill at the top center of the screen.

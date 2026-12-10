@@ -202,24 +202,9 @@ class _LibraryScreenState extends State<LibraryScreen>
             ],
           ),
         ),
-        bottomNavigationBar: NavigationBar(
+        bottomNavigationBar: LettListTabs(
           selectedIndex: tab,
-          onDestinationSelected: (value) => setState(() => tab = value),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.video_library_outlined),
-              selectedIcon: Icon(Icons.video_library_rounded),
-              label: 'Очередь',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.checklist_rounded),
-              label: 'Дела',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.bar_chart_rounded),
-              label: 'Статистика',
-            ),
-          ],
+          onSelected: (value) => setState(() => tab = value),
         ),
       );
     },
