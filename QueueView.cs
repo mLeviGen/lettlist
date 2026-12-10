@@ -34,7 +34,7 @@ namespace LettList
             var menu = new List<(string Label, Action Run)>
             {
                 ("Найти недостающие обложки", FindMissingCovers),
-                ("Синхронизировать сейчас", () => SyncBridge(true)),
+                ("Синхронизировать сейчас", () => SyncLettId(true)),
                 ("Открыть папку данных", OpenData)
             };
             if (hasDemo) menu.Add(("Убрать демонстрационные тайтлы", RemoveDemoTitles));

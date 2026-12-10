@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bridge_qr.dart';
 import 'catalog.dart' show CatalogPage;
+import 'letthub_sheet.dart';
 import 'library.dart';
 import 'poster_cache.dart';
 import 'themes.dart';
@@ -71,7 +72,9 @@ class LettListApp extends StatelessWidget {
           home: LibraryScreen(library: library),
           onGenerateRoute: (settings) {
             final offer = BridgeQrOffer.parse(settings.name ?? '');
-            if (offer == null) return null;
+            if (offer == null || !isLocalBridgeAddress(offer.server.toString())) {
+              return null;
+            }
             return MaterialPageRoute<void>(
               settings: settings,
               builder: (_) => BridgePage(library: library, qrOffer: offer),
@@ -123,9 +126,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   void _openBridge() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => BridgePage(library: library)),
-    );
+    unawaited(openLettHubPage(context, library));
   }
 
   @override
@@ -2690,6 +2691,13 @@ class _BridgePageState extends State<BridgePage> {
                   onPressed: pairing || library.busy ? null : _enterCode,
                   icon: const Icon(Icons.pin_outlined),
                   label: const Text('Подключить по коду'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: pairing || library.busy
+                      ? null
+                      : () => openLettHubPage(context, library),
+                  icon: const Icon(Icons.hub_outlined),
+                  label: const Text('Войти через LettID'),
                 ),
               ],
             ),

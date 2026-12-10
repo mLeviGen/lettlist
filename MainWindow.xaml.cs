@@ -149,7 +149,7 @@ namespace LettList
             };
             reminderPoll.Tick += (_, __) => CheckReminders();
             reminderPoll.Start();
-            StartBridge();
+            StartLettId();
             if (string.IsNullOrWhiteSpace(library.TrackerToken))
             {
                 library.TrackerToken = TrackerServer.GenerateToken();

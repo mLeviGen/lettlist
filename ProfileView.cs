@@ -92,95 +92,22 @@ namespace LettList
 
         private void RenderProfile()
         {
-            var profile = CurrentProfile;
-            var settings = library.Bridge;
-            bool configured = !string.IsNullOrWhiteSpace(settings?.Key) &&
-                (BridgeSync.Endpoint(settings.Address) != null || BridgeSync.Endpoint(settings.RemoteAddress) != null);
-
             SettingsSection("Профиль и синхронизация");
-
-            const int radius = 28;
-            var avatar = Card(Text(Initials(profile.Name), 23, "DarkInk", bold: true), 32, "Accent");
-            avatar.Width = avatar.Height = 64;
-            ((TextBlock)avatar.Child).TextAlignment = TextAlignment.Center;
-            var identity = new StackPanel { Margin = new Thickness(14, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
-            identity.Children.Add(Text(string.IsNullOrWhiteSpace(profile.Name) ? "Профиль LettList" : profile.Name, 20, bold: true));
-            if (!string.IsNullOrWhiteSpace(profile.Handle))
-            {
-                var handle = Text("@" + profile.Handle, 13, "Dim");
-                handle.Margin = new Thickness(0, 2, 0, 0);
-                identity.Children.Add(handle);
-            }
-            var edit = Button("Редактировать профиль", EditLocalProfile, "edit", null, "Dim", iconOnly: true);
-            edit.Content = Ui.Icon("edit", 20, "Dim");
-            var card = Card(Split(Split(avatar, identity, GridLength.Auto, new GridLength(1, GridUnitType.Star)), edit),
-                radius: radius, padding: new Thickness(16));
-            card.Margin = new Thickness(0, 0, 0, 12);
-            Page.Children.Add(card);
-
-            var actions = new StackPanel();
-            var status = Text(configured ? "Проверка…" : "Не подключено", 12, "Dim");
-            status.FontWeight = FontWeights.SemiBold;
-            var dot = new System.Windows.Shapes.Ellipse
-            {
-                Width = 8, Height = 8, Fill = Brush("Quiet"),
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
-            };
-            var indicator = Card(Row(dot, status), 14, "Raised", new Thickness(10, 4, 10, 4));
-            indicator.VerticalAlignment = VerticalAlignment.Center;
-            actions.Children.Add(ProfileRow("Подключение", "connection", indicator, BridgeDialog));
-            Divider();
-            var count = Text("", 12, "Dim");
-            count.Margin = new Thickness(0, 0, 3, 0);
-            ProfileBridge.Device[] devices = null;
-            actions.Children.Add(ProfileRow("Устройства", "devices", Row(count, Ui.Icon("chevron", 22, "Dim")),
-                () => ShowProfileDevices(profile.DeviceId, devices)));
-            if (configured)
-            {
-                Divider();
-                actions.Children.Add(ProfileRow("Выйти", "logout", new Border(), DisconnectProfile, "Error"));
-            }
-            var actionCard = Card(actions, radius: radius);
-            actionCard.SizeChanged += (_, args) =>
-                actionCard.Clip = new RectangleGeometry(new Rect(args.NewSize), radius, radius);
-            Page.Children.Add(actionCard);
-            if (configured)
-            {
-                var lifetime = new CancellationTokenSource();
-                RoutedEventHandler unloaded = (_, __) => lifetime.Cancel();
-                actionCard.Unloaded += unloaded;
-                actionCard.Loaded += Load;
-                async void Load(object sender, RoutedEventArgs args)
-                {
-                    actionCard.Loaded -= Load;
-                    try
-                    {
-                        var state = await ProfileBridge.Probe(settings, profile.DeviceId, lifetime.Token);
-                        if (lifetime.IsCancellationRequested || !actionCard.IsLoaded || library.Bridge != settings) return;
-                        status.Text = state.Online ? "Онлайн" : "Нет связи";
-                        if (state.Online)
-                        {
-                            var surface = ((SolidColorBrush)Brush("Surface")).Color;
-                            var isLight = surface.R + surface.G + surface.B > 3 * 150;
-                            var green = isLight ? Color.FromRgb(40, 118, 59) : Color.FromRgb(102, 187, 106);
-                            status.Foreground = dot.Fill = new SolidColorBrush(green);
-                            indicator.Background = new SolidColorBrush(Color.FromArgb(46, green.R, green.G, green.B));
-                        }
-                        devices = state.Devices;
-                        count.Text = devices?.Length.ToString(CultureInfo.InvariantCulture) ?? "";
-                    }
-                    finally
-                    {
-                        actionCard.Unloaded -= unloaded;
-                        lifetime.Dispose();
-                    }
-                }
-            }
-
-            void Divider() => actions.Children.Add(new Border
-            {
-                Height = 1, Opacity = 0.06, Background = Brush("Ink")
-            });
+            var user = lettId?.user;
+            var name = user?.displayName;
+            if (string.IsNullOrWhiteSpace(name)) name = user?.username;
+            var label = user == null ? "Войти через LettID" : name;
+            var identity = new StackPanel();
+            identity.Children.Add(Text(label, 18, bold: true));
+            if (user != null) identity.Children.Add(Text("@" + user.username, 13, "Dim"));
+            var button = Button("Аккаунт LettID", ShowLettId, background: "Surface");
+            button.Padding = new Thickness(16, 0, 16, 0);
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            button.Height = 74;
+            button.Content = Split(Row(Ui.Icon("connection", 24, "Dim"),
+                new Border { Margin = new Thickness(12, 0, 0, 0), Child = identity }),
+                Ui.Icon("chevron", 20, "Dim"));
+            Page.Children.Add(button);
         }
 
         private static Button ProfileRow(string label, string icon, FrameworkElement trailing, Action run, string ink = "Ink")

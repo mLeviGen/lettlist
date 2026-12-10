@@ -5,7 +5,10 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:letthub_sdk/letthub_sdk.dart';
 
+import 'letthub_sync.dart';
 import 'poster_cache.dart';
 
 const device = MethodChannel('app.lettcups.lettlist/device');
@@ -94,18 +97,17 @@ Uri? endpoint(String input) => endpointFor(input, '/v1/library');
 bool isLocalBridgeAddress(String input) {
   final host = Uri.tryParse(input.trim())?.host.toLowerCase() ?? '';
   if (host.isEmpty) return false;
-  if (host == 'localhost' ||
-      host.startsWith('127.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('10.') ||
-      host.endsWith('.local')) {
+  if (host == 'localhost' || host.endsWith('.local')) {
     return true;
   }
   final parts = host.split('.');
-  if (parts.length == 4) {
-    final a = int.tryParse(parts[0]);
-    final b = int.tryParse(parts[1]);
-    if (a == 172 && b != null && b >= 16 && b <= 31) return true;
+  if (parts.length == 4 && InternetAddress.tryParse(host) != null) {
+    final a = int.parse(parts[0]);
+    final b = int.parse(parts[1]);
+    return a == 127 ||
+        a == 10 ||
+        (a == 192 && b == 168) ||
+        (a == 172 && b >= 16 && b <= 31);
   }
   return false;
 }
@@ -204,12 +206,30 @@ bool isLocalBridgeAddress(String input) {
 }
 
 class MobileLibrary extends ChangeNotifier {
-  MobileLibrary(this.file);
+  MobileLibrary(
+    this.file, {
+    SessionStorage? hubStorage,
+    http.Client? hubHttpClient,
+    this.persist = true,
+  }) {
+    _hub = LettHubSyncAdapter(
+      storage:
+          hubStorage ??
+          LettListSecureStorage(deviceIdProvider: () => _profileDeviceId),
+      httpClient: hubHttpClient,
+      onSessionExpired: _onHubSessionExpired,
+    );
+  }
 
   final File file;
+  final bool persist;
   Directory get cacheDir => Directory('${file.parent.path}/cache/posters');
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 6);
+  late final LettHubSyncAdapter _hub;
+  int _hubVersion = 0;
+  String? _hubOwner;
+  bool _hubAuthInProgress = false;
   Records _records = {};
   Records _baseline = {};
   String address = '';
@@ -219,9 +239,10 @@ class MobileLibrary extends ChangeNotifier {
   String themeId = 'silver';
   String _legacyProfileName = '';
   String _legacyProfileHandle = '';
-  String get profileName => _records[_profileNameKey] ?? _legacyProfileName;
+  String get profileName =>
+      hubUser?.displayName ?? _records[_profileNameKey] ?? _legacyProfileName;
   String get profileHandle =>
-      _records[_profileHandleKey] ?? _legacyProfileHandle;
+      hubUser?.username ?? _records[_profileHandleKey] ?? _legacyProfileHandle;
   String _profileDeviceId = id();
   bool _profileIdPending = true;
   String get profileDeviceId => _profileDeviceId;
@@ -229,7 +250,11 @@ class MobileLibrary extends ChangeNotifier {
   String? storageError;
   String? activeTransport;
   bool busy = false;
-  bool get connected => address.isNotEmpty || remoteAddress.isNotEmpty;
+  bool get hubConnected => _hub.connected;
+  String get hubServerUrl => _hub.serverUrl;
+  User? get hubUser => _hub.user;
+  bool get connected =>
+      hubConnected || _candidateEndpoints('/v1/library').isNotEmpty;
   bool get online => connected && lastSync != null && syncError == null;
   String get connectionStatus => !connected
       ? 'Не подключено'
@@ -257,6 +282,8 @@ class MobileLibrary extends ChangeNotifier {
       address = stored['address'] as String? ?? '';
       remoteAddress = stored['remoteAddress'] as String? ?? '';
       _key = stored['key'] as String? ?? '';
+      _hubVersion = (stored['hubVersion'] as num?)?.toInt() ?? 0;
+      _hubOwner = stored['hubOwner'] as String?;
       themeId = stored['themeId'] as String? ?? 'silver';
       final profile = stored['profile'];
       if (profile is Map) {
@@ -271,6 +298,103 @@ class MobileLibrary extends ChangeNotifier {
         }
       }
     }
+    try {
+      await _hub.init();
+    } on PlatformException {
+      syncError = 'Защищённое хранилище LettID недоступно.';
+    }
+  }
+
+  void _onHubSessionExpired() {
+    _config++;
+    _hub.user = null;
+    _hubVersion = 0;
+    lastSync = null;
+    activeTransport = null;
+    syncError = 'Сессия LettHub истекла. Войдите снова.';
+    _notify();
+  }
+
+  Future<void> _finishHubAuth(Future<AuthSession> Function() action) async {
+    if (_hubAuthInProgress || busy) {
+      throw const FormatException('Дождись завершения текущей синхронизации.');
+    }
+    _hubAuthInProgress = true;
+    try {
+      final session = await action();
+      _config++;
+      if (_hubOwner != null && _hubOwner != session.user.id) {
+        await _hub.logout();
+        throw const FormatException(
+          'Эта библиотека уже привязана к другому LettID.',
+        );
+      }
+      if (_hubOwner == null) {
+        _hubOwner = session.user.id;
+        _baseline = {};
+        _hubVersion = 0;
+      }
+      _etag = null;
+      lastSync = null;
+      activeTransport = null;
+      syncError = null;
+      if (session.user.displayName.isNotEmpty) {
+        _records.putIfAbsent(_profileNameKey, () => session.user.displayName);
+      }
+      if (session.user.username.isNotEmpty) {
+        _records.putIfAbsent(_profileHandleKey, () => session.user.username);
+      }
+      await _save();
+      _notify();
+    } finally {
+      _hubAuthInProgress = false;
+    }
+    await sync();
+  }
+
+  Future<void> loginLettHub({
+    required String username,
+    required String password,
+    String? serverUrl,
+  }) => _finishHubAuth(
+    () => _hub.login(
+      username: username,
+      password: password,
+      serverUrl: serverUrl,
+    ),
+  );
+
+  Future<void> registerLettHub({
+    required String username,
+    required String password,
+    String? displayName,
+    String? serverUrl,
+  }) => _finishHubAuth(
+    () => _hub.register(
+      username: username,
+      password: password,
+      displayName: displayName,
+      serverUrl: serverUrl,
+    ),
+  );
+
+  Future<void> pairLettHub({String? code, String? secret, String? serverUrl}) =>
+      _finishHubAuth(
+        () => _hub.redeemPair(code: code, secret: secret, serverUrl: serverUrl),
+      );
+
+  Future<void> disconnectLettHub() async {
+    _config++;
+    try {
+      await _hub.logout();
+    } on ApiException {
+      // Clear local credentials even if server is temporarily unreachable.
+    }
+    lastSync = null;
+    activeTransport = null;
+    syncError = null;
+    await _save();
+    _notify();
   }
 
   static Records _recordsFrom(Object? value) =>
@@ -291,11 +415,34 @@ class MobileLibrary extends ChangeNotifier {
     final saving = _save();
     _schedule();
     _notify();
+    if (hubConnected && nextName != null && nextName.isNotEmpty) {
+      unawaited(_pushHubDisplayName(nextName));
+    }
     await saving;
+  }
+
+  Future<void> _pushHubDisplayName(String name) async {
+    try {
+      await _hub.updateDisplayName(name);
+      _notify();
+    } on ApiException {
+      // Keep local profile edit; next sync or online check will refresh.
+    }
   }
 
   Future<List<({String id, String platform})>?> profileDevices() async {
     final config = _config;
+    if (hubConnected) {
+      try {
+        final devs = await _hub.listDevices();
+        if (_disposed || config != _config) return null;
+        return [for (final d in devs) (id: d.id, platform: d.platform)];
+      } on ApiException {
+        return null;
+      } on FormatException {
+        return null;
+      }
+    }
     for (final (_, uri) in _candidateEndpoints('/v1/devices')) {
       try {
         final response = await _request(uri, 'GET', _key);
@@ -350,14 +497,22 @@ class MobileLibrary extends ChangeNotifier {
     final next = address.trim();
     final nextRemote = remoteAddress.trim();
     final secret = key.trim();
+    if (_hubOwner != null) {
+      throw const FormatException(
+        'Эта библиотека синхронизируется через LettID.',
+      );
+    }
     if (next.isEmpty && nextRemote.isEmpty) {
       throw const FormatException('Укажи хотя бы один адрес HTTP(S) моста.');
     }
-    if ((next.isNotEmpty && endpoint(next) == null) ||
-        (nextRemote.isNotEmpty && endpoint(nextRemote) == null) ||
+    if ((next.isNotEmpty &&
+            (endpoint(next) == null || !isLocalBridgeAddress(next))) ||
+        (nextRemote.isNotEmpty &&
+            (endpoint(nextRemote) == null ||
+                !isLocalBridgeAddress(nextRemote))) ||
         !RegExp(r'^[!-~]{24,512}$').hasMatch(secret)) {
       throw const FormatException(
-        'Укажи адрес HTTP(S) и ключ моста без пробелов.',
+        'Укажи адрес моста в локальной сети и ключ без пробелов.',
       );
     }
     if (this.address != next ||
@@ -377,8 +532,13 @@ class MobileLibrary extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    if (_hubOwner != null || hubConnected) {
+      await disconnectLettHub();
+      return;
+    }
     _config++;
     _etag = null;
+    _hubVersion = 0;
     address = '';
     remoteAddress = '';
     _key = '';
@@ -394,7 +554,7 @@ class MobileLibrary extends ChangeNotifier {
     final list = <(String, Uri)>[];
     final seen = <String>{};
     void addCandidate(String label, String raw) {
-      if (raw.trim().isEmpty) return;
+      if (_hubOwner != null || !isLocalBridgeAddress(raw)) return;
       final uri = endpointFor(raw, route);
       if (uri == null) return;
       final normalized = uri.toString();
@@ -600,9 +760,14 @@ class MobileLibrary extends ChangeNotifier {
   }
 
   Future<void> sync() async {
-    final candidates = _candidateEndpoints('/v1/library');
-    if (_disposed || candidates.isEmpty || busy) return;
+    if (_disposed || busy || _hubAuthInProgress) return;
     final config = _config;
+    if (hubConnected) {
+      await _syncLettHub(config);
+      return;
+    }
+    final candidates = _candidateEndpoints('/v1/library');
+    if (candidates.isEmpty) return;
     final key = _key;
     busy = true;
     syncError = null;
@@ -728,6 +893,84 @@ class MobileLibrary extends ChangeNotifier {
     } catch (_) {
       if (config == _config) {
         syncError = 'Мост недоступен. Изменения сохранены на телефоне.';
+      }
+    } finally {
+      busy = false;
+      if (config != _config) _schedule();
+      _notify();
+    }
+  }
+
+  Future<void> _syncLettHub(int config) async {
+    busy = true;
+    syncError = null;
+    _notify();
+    try {
+      if (_hub.user == null) {
+        final profile = await _hub.fetchProfile();
+        if (_disposed || config != _config) return;
+        if (_hubOwner != null && _hubOwner != profile.id) {
+          await _hub.logout();
+          throw const FormatException(
+            'Эта библиотека привязана к другому LettID.',
+          );
+        }
+        if (_hubOwner == null) {
+          _hubOwner = profile.id;
+          _baseline = {};
+          _hubVersion = 0;
+          await _save();
+        }
+      }
+      var sent = Map<String, String>.of(_records);
+      final outcome = await _hub.syncRecords(
+        cachedVersion: _hubVersion,
+        canUseNotModified: mapEquals(_baseline, _records),
+        buildNext: (rawRemote) {
+          final remote = normalize(rawRemote);
+          sent = Map<String, String>.of(_records);
+          final next = merge(_baseline, sent, remote);
+          if (profileName.isNotEmpty) {
+            next.putIfAbsent(_profileNameKey, () => profileName);
+          }
+          if (profileHandle.isNotEmpty) {
+            next.putIfAbsent(_profileHandleKey, () => profileHandle);
+          }
+          return next;
+        },
+      );
+      if (_disposed || config != _config) return;
+      if (outcome.notModified) {
+        activeTransport = 'LettHub';
+        lastSync = DateTime.now();
+        if (!mapEquals(_baseline, _records)) _schedule();
+        return;
+      }
+      final next = outcome.finalRecords!;
+      final visible = merge(sent, _records, next);
+      final changed = !mapEquals(_records, visible);
+      final checkpoint =
+          !mapEquals(_baseline, next) || _hubVersion != outcome.version;
+      _records = visible;
+      _baseline = next;
+      _hubVersion = outcome.version;
+      activeTransport = 'LettHub';
+      lastSync = DateTime.now();
+      if (changed || checkpoint || _profileIdPending) await _save();
+      if (changed) unawaited(_alerts());
+      if (!mapEquals(visible, next)) _schedule();
+    } on ApiException catch (e) {
+      if (config == _config) {
+        syncError = e.code == 'conflict'
+            ? 'Мост занят другим устройством. Повторим синхронизацию.'
+            : e.localizedMessage;
+      }
+    } on FormatException catch (error) {
+      if (config == _config) syncError = error.message;
+    } catch (_) {
+      if (config == _config) {
+        syncError =
+            'Сервер LettHub недоступен. Изменения сохранены на телефоне.';
       }
     } finally {
       busy = false;
@@ -1047,12 +1290,19 @@ class MobileLibrary extends ChangeNotifier {
   Future<void> flush() => _writes;
 
   Future<void> _save() {
+    if (!persist) {
+      _profileIdPending = false;
+      storageError = null;
+      return _writes;
+    }
     final snapshot = jsonEncode({
       'records': _records,
       'baseline': _baseline,
       'address': address,
       'remoteAddress': remoteAddress,
       'key': _key,
+      'hubVersion': _hubVersion,
+      'hubOwner': _hubOwner,
       'themeId': themeId,
       'profile': {
         'name': profileName,
@@ -1085,6 +1335,7 @@ class MobileLibrary extends ChangeNotifier {
     _disposed = true;
     _poll?.cancel();
     _push?.cancel();
+    _hub.close();
     _client.close(force: true);
     super.dispose();
   }

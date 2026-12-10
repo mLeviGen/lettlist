@@ -1,7 +1,7 @@
 name: lettlist
 description: Очередь просмотра и дела с напоминаниями LettList.
 publish_to: 'none'
-version: 0.6.3+4014
+version: 0.7.0+4015
 
 environment:
   sdk: '>=3.13.0 <4.0.0'
@@ -9,6 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_secure_storage: ^10.0.0
+  http: ^1.6.0
+  letthub_sdk:
+    path: packages/letthub_sdk
   material_ui: ^1.11.0
   mobile_scanner: ^7.5.0
 

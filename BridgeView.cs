@@ -29,7 +29,7 @@ namespace LettList
 
         private void ScheduleBridge()
         {
-            if (!BridgeSync.HasEndpoint(library.Bridge) || string.IsNullOrEmpty(library.Bridge?.Key)) return;
+            if (lettId == null) return;
             bridgeDebounce.Stop();
             bridgeDebounce.Start();
         }

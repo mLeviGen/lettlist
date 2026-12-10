@@ -69,14 +69,8 @@ void main() {
       expect(find.text('Профиль'), findsOneWidget);
       await tester.tap(find.text('Сервер'));
       await tester.pumpAndSettle();
-      expect(find.text('Мост LettList'), findsOneWidget);
-      expect(find.text('Сканировать QR-код'), findsOneWidget);
-      await tester.tap(find.text('Подключить по коду'));
-      await tester.pumpAndSettle();
-      expect(find.text('Адрес сервера'), findsOneWidget);
-      expect(find.text('Код с ПК'), findsOneWidget);
-      await tester.tap(find.text('Отмена'));
-      await tester.pumpAndSettle();
+      expect(find.text('Аккаунт LettID'), findsOneWidget);
+      expect(find.text('Войти через LettID'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(tester.widget<LettListTabs>(tabs).selectedIndex, 3);

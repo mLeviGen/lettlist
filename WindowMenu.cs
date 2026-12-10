@@ -227,8 +227,7 @@ namespace LettList
             (string Label, Action Run)[] items =
             {
                 ("Настройки", () => Navigate("settings")),
-                ("Мост LettList", BridgeDialog),
-                ("Подключить телефон по QR", ShowBridgeQr),
+                ("Аккаунт LettID", ShowLettId),
                 ("Трекер браузера", TrackerDialog),
                 (null, null),
                 ("Свернуть", () => SystemCommands.MinimizeWindow(this)),

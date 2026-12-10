@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'letthub_sheet.dart';
 import 'library.dart';
 import 'themes.dart';
 
@@ -177,6 +178,30 @@ class _ProfileSectionState extends State<ProfileSection> {
                     ),
                     Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                     ListTile(
+                      leading: Icon(Icons.hub_outlined, color: lt.dim),
+                      title: const Text('Аккаунт LettID'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            library.hubConnected
+                                ? (library.hubUser?.username.isNotEmpty == true
+                                      ? '@${library.hubUser!.username}'
+                                      : 'Подключено')
+                                : 'Войти',
+                            style: TextStyle(color: lt.dim, fontSize: 12),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: lt.dim,
+                            size: 22,
+                          ),
+                        ],
+                      ),
+                      onTap: () => openLettHubPage(context, library),
+                    ),
+                    Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                    ListTile(
                       leading: Icon(Icons.devices_rounded, color: lt.dim),
                       title: const Text('Устройства'),
                       trailing: Row(
@@ -323,11 +348,16 @@ class _ProfileSectionState extends State<ProfileSection> {
                     leading: Icon(
                       entry.platform == 'windows'
                           ? Icons.desktop_windows_outlined
+                          : entry.platform == 'linux'
+                          ? Icons.computer_outlined
                           : Icons.phone_android_outlined,
                     ),
-                    title: Text(
-                      entry.platform == 'windows' ? 'Windows' : 'Android',
-                    ),
+                    title: Text(switch (entry.platform) {
+                      'windows' => 'Windows',
+                      'android' => 'Android',
+                      'linux' => 'Linux',
+                      _ => entry.platform,
+                    }),
                   )
               else
                 Text(

@@ -15,6 +15,8 @@ namespace LettList
         public List<DeskTask> Tasks { get; set; } = new List<DeskTask>();
         public BridgeSettings Bridge { get; set; } = new BridgeSettings();
         public LocalProfile Profile { get; set; } = new LocalProfile();
+        public string LettIdOwner { get; set; }
+        public Dictionary<string, string> LettIdBaseline { get; set; } = new Dictionary<string, string>();
         public string ThemeId { get; set; } = "silver";
         public bool RailCentered { get; set; }
         public double? WindowWidth { get; set; }
