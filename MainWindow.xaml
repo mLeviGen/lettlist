@@ -29,8 +29,8 @@
                 <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <StackPanel x:Name="NavigationButtons" Orientation="Horizontal"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-                <TextBlock Text="LettList" Margin="10,0,0,0" Foreground="{DynamicResource Ink}" FontSize="15"
-                           FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="LettList" Margin="6,0,0,0" Foreground="{DynamicResource Ink}" Opacity=".85"
+                           FontSize="13" FontWeight="Medium" VerticalAlignment="Center"/>
             </StackPanel>
         </DockPanel>
         <StackPanel x:Name="CaptionButtons" Panel.ZIndex="2" Orientation="Horizontal"

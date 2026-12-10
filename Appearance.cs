@@ -37,8 +37,8 @@ namespace LettList
                 "#27342B", "#E8F0EA", "#A7BAA9", "#8DA394", "#7FD3A3", "#0B2617", "#F1AAA8"),
             new ThemePreset("midnight", "Midnight", "#0F1216", "#181D23", "#232A33", "#303A45",
                 "#36414D", "#E6EDF3", "#A8B5C4", "#8796A6", "#7FD1B9", "#0C3229", "#F1AAA8"),
-            new ThemePreset("material-dark", "Material Dark", "#141218", "#1D1B20", "#2B2930", "#3B3643",
-                "#423C49", "#E6E0E9", "#CAC4D0", "#A098AC", "#D0BCFF", "#271344", "#FFB4AB"),
+            new ThemePreset("material-dark", "Material Dark", "#141218", "#1C1A1F", "#2B2930", "#4A4458",
+                "#393540", "#E6E0E9", "#CAC4D0", "#A098AC", "#D0BCFF", "#271344", "#CF6679"),
             new ThemePreset("material-light", "Material Light", "#FEF7FF", "#F3EDF7", "#ECE6F0", "#DED5E8",
                 "#D7CDDF", "#1D1B20", "#49454F", "#655D6D", "#6750A4", "#FFFFFF", "#9E2529"),
             new ThemePreset("material-blue", "Material Blue", "#111418", "#1D2024", "#272A2F", "#343942",
@@ -62,7 +62,6 @@ namespace LettList
         public Brush Surface => brushes[1];
         public Brush Ink => brushes[5];
         public Brush Accent => brushes[8];
-        public Brush OnAccent => brushes[9];
 
         private ThemePreset(string id, string name, params string[] colors)
         {

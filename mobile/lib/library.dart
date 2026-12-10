@@ -25,6 +25,11 @@ String id() {
 typedef Records = Map<String, String>;
 typedef Fields = Map<String, dynamic>;
 
+const _profileNameKey = 'profile/name';
+const _profileHandleKey = 'profile/handle';
+bool _isProfileField(String key) =>
+    key == _profileNameKey || key == _profileHandleKey;
+
 const statuses = {
   'planned': 'В планах',
   'watching': 'Смотрю',
@@ -55,15 +60,18 @@ Records normalize(Records source) => {
 Records merge(Records baseline, Records local, Records remote) {
   final result = Map<String, String>.of(remote);
   for (final entry in local.entries) {
-    if (baseline[entry.key] != entry.value) result[entry.key] = entry.value;
+    if (baseline[entry.key] != entry.value ||
+        (_isProfileField(entry.key) && !remote.containsKey(entry.key))) {
+      result[entry.key] = entry.value;
+    }
   }
   for (final key in baseline.keys) {
-    if (!local.containsKey(key)) result.remove(key);
+    if (!local.containsKey(key) && !_isProfileField(key)) result.remove(key);
   }
   return result;
 }
 
-Uri? endpoint(String input) {
+Uri? endpointFor(String input, String route) {
   final uri = Uri.tryParse(input.trim());
   if (uri == null ||
       !['http', 'https'].contains(uri.scheme) ||
@@ -73,9 +81,126 @@ Uri? endpoint(String input) {
       uri.hasFragment) {
     return null;
   }
-  return uri.replace(
-    path: '${uri.path.replaceFirst(RegExp(r'/+$'), '')}/v1/library',
+  final base = uri.path.replaceFirst(
+    RegExp(r'(/v1/(library|ping|pair(/redeem)?))?/*$'),
+    '',
   );
+  final suffix = route.startsWith('/') ? route : '/$route';
+  return uri.replace(path: '$base$suffix');
+}
+
+Uri? endpoint(String input) => endpointFor(input, '/v1/library');
+
+bool isLocalBridgeAddress(String input) {
+  final host = Uri.tryParse(input.trim())?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return false;
+  if (host == 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('10.') ||
+      host.endsWith('.local')) {
+    return true;
+  }
+  final parts = host.split('.');
+  if (parts.length == 4) {
+    final a = int.tryParse(parts[0]);
+    final b = int.tryParse(parts[1]);
+    if (a == 172 && b != null && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+({String local, String remote, String key})? parseBridgeLink(String raw) =>
+    _parseBridgeLink(raw);
+
+({String local, String remote, String key})? _parseBridgeLink(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+
+  final linkMatch = RegExp(
+    r'lettlist://bridge(?:\?[^\s]+)?',
+    caseSensitive: false,
+  ).firstMatch(trimmed);
+  if (linkMatch != null) {
+    final uri = Uri.tryParse(linkMatch.group(0)!);
+    if (uri == null) return null;
+    final qp = uri.queryParameters;
+    final localRaw = (qp['local'] ?? qp['address'] ?? qp['url'] ?? '').trim();
+    final remoteRaw = (qp['remote'] ?? '').trim();
+    final key = (qp['key'] ?? '').trim();
+    final local = localRaw.isNotEmpty && endpoint(localRaw) != null
+        ? localRaw
+        : '';
+    final remote = remoteRaw.isNotEmpty && endpoint(remoteRaw) != null
+        ? remoteRaw
+        : '';
+    if (local.isEmpty && remote.isEmpty && key.isEmpty) return null;
+    return (local: local, remote: remote, key: key);
+  }
+
+  var local = '';
+  var remote = '';
+  var loopbackFallback = '';
+  var key = '';
+
+  final urlPattern = RegExp(r'''https?://[^\s<>"'`]+''', caseSensitive: false);
+  final keyPattern = RegExp(
+    r'(?:^|\s)(?:key|ключ(?:\s+моста)?)\s*[:=]\s*([!-~]{24,512})',
+    caseSensitive: false,
+  );
+
+  for (final rawLine in trimmed.split(RegExp(r'\r?\n'))) {
+    final line = rawLine.trim();
+    if (line.isEmpty) continue;
+    final lower = line.toLowerCase();
+
+    if (key.isEmpty) {
+      final km = keyPattern.firstMatch(line);
+      if (km != null) {
+        key = km.group(1)!.trim();
+      }
+    }
+
+    for (final match in urlPattern.allMatches(line)) {
+      final candidate = match.group(0)!.replaceFirst(RegExp(r'[.,;)\]]+$'), '');
+      if (endpoint(candidate) == null) continue;
+      final host = Uri.tryParse(candidate)?.host.toLowerCase() ?? '';
+      final isLoopback = host == 'localhost' || host.startsWith('127.');
+      if (isLoopback) {
+        if (loopbackFallback.isEmpty) loopbackFallback = candidate;
+        continue;
+      }
+      final taggedRemote =
+          lower.contains('remote') ||
+          lower.contains('вне дома') ||
+          lower.contains('tailscale') ||
+          lower.contains('сервер');
+      final taggedLocal =
+          !taggedRemote &&
+          (lower.contains('local') ||
+              lower.contains('дома') ||
+              lower.contains('wi-fi') ||
+              lower.contains('wifi') ||
+              lower.contains('lan'));
+
+      if (taggedRemote) {
+        if (remote.isEmpty) remote = candidate;
+      } else if (taggedLocal) {
+        if (local.isEmpty) local = candidate;
+      } else if (isLocalBridgeAddress(candidate)) {
+        if (local.isEmpty) local = candidate;
+      } else {
+        if (remote.isEmpty) remote = candidate;
+      }
+    }
+  }
+
+  if (local.isEmpty && remote.isEmpty && loopbackFallback.isNotEmpty) {
+    local = loopbackFallback;
+  }
+
+  if ((local.isEmpty && remote.isEmpty) || key.isEmpty) return null;
+  return (local: local, remote: remote, key: key);
 }
 
 class MobileLibrary extends ChangeNotifier {
@@ -88,18 +213,31 @@ class MobileLibrary extends ChangeNotifier {
   Records _records = {};
   Records _baseline = {};
   String address = '';
+  String remoteAddress = '';
   String _key = '';
   String get key => _key;
   String themeId = 'silver';
-  String profileName = '';
-  String profileHandle = '';
+  String _legacyProfileName = '';
+  String _legacyProfileHandle = '';
+  String get profileName => _records[_profileNameKey] ?? _legacyProfileName;
+  String get profileHandle =>
+      _records[_profileHandleKey] ?? _legacyProfileHandle;
   String _profileDeviceId = id();
   bool _profileIdPending = true;
   String get profileDeviceId => _profileDeviceId;
   String? syncError;
   String? storageError;
+  String? activeTransport;
   bool busy = false;
-  bool get connected => address.isNotEmpty;
+  bool get connected => address.isNotEmpty || remoteAddress.isNotEmpty;
+  bool get online => connected && lastSync != null && syncError == null;
+  String get connectionStatus => !connected
+      ? 'Не подключено'
+      : online
+      ? 'Онлайн'
+      : syncError != null
+      ? 'Нет связи'
+      : 'Проверка…';
   DateTime? lastSync;
   Timer? _poll;
   Timer? _push;
@@ -117,12 +255,15 @@ class MobileLibrary extends ChangeNotifier {
       _records = normalize(_recordsFrom(stored['records']));
       _baseline = normalize(_recordsFrom(stored['baseline']));
       address = stored['address'] as String? ?? '';
+      remoteAddress = stored['remoteAddress'] as String? ?? '';
       _key = stored['key'] as String? ?? '';
       themeId = stored['themeId'] as String? ?? 'silver';
       final profile = stored['profile'];
       if (profile is Map) {
-        profileName = profile['name'] is String ? profile['name'] as String : '';
-        profileHandle = profile['handle'] is String ? profile['handle'] as String : '';
+        final name = profile['name'];
+        final handle = profile['handle'];
+        if (name is String) _legacyProfileName = name.trim();
+        if (handle is String) _legacyProfileHandle = _cleanHandle(handle);
         final device = profile['deviceId'];
         if (device is String && RegExp(r'^[a-f0-9]{32}$').hasMatch(device)) {
           _profileDeviceId = device;
@@ -132,42 +273,58 @@ class MobileLibrary extends ChangeNotifier {
     }
   }
 
-  Future<void> setProfile(String name, String handle) async {
-    profileName = name.trim();
-    profileHandle = handle.trim().replaceFirst(RegExp(r'^@+'), '').trim();
-    await _save();
+  static Records _recordsFrom(Object? value) =>
+      value is Map ? value.cast<String, String>() : {};
+
+  static String _cleanHandle(String handle) =>
+      handle.trim().replaceFirst(RegExp(r'^@+'), '').trim();
+
+  Future<void> setProfile(String? name, String? handle) async {
+    final nextName = name?.trim();
+    final nextHandle = handle == null ? null : _cleanHandle(handle);
+    if (nextName != null && nextName != profileName) {
+      _records[_profileNameKey] = nextName;
+    }
+    if (nextHandle != null && nextHandle != profileHandle) {
+      _records[_profileHandleKey] = nextHandle;
+    }
+    final saving = _save();
+    _schedule();
     _notify();
+    await saving;
   }
 
   Future<List<({String id, String platform})>?> profileDevices() async {
-    final libraryUri = endpoint(address);
-    if (libraryUri == null) return null;
-    final uri = libraryUri.replace(path: libraryUri.path.replaceFirst(RegExp(r'/library$'), '/devices'));
     final config = _config;
-    try {
-      final response = await _request(uri, 'GET', _key);
-      final body = await readBody(response);
-      if (_disposed || config != _config || response.statusCode != 200) return null;
-      final entries = fields(body)['devices'];
-      if (entries is! List) return null;
-      return [
-        for (final entry in entries)
-          if (entry is Map &&
-              entry['id'] is String &&
-              (entry['platform'] == 'android' || entry['platform'] == 'windows'))
-            (id: entry['id'] as String, platform: entry['platform'] as String),
-      ];
-    } on IOException {
-      return null;
-    } on TimeoutException {
-      return null;
-    } on FormatException {
-      return null;
+    for (final (_, uri) in _candidateEndpoints('/v1/devices')) {
+      try {
+        final response = await _request(uri, 'GET', _key);
+        final body = await readBody(response);
+        if (_disposed || config != _config) return null;
+        if (response.statusCode != 200) continue;
+        final entries = fields(body)['devices'];
+        if (entries is! List) continue;
+        return [
+          for (final entry in entries)
+            if (entry is Map &&
+                entry['id'] is String &&
+                (entry['platform'] == 'android' ||
+                    entry['platform'] == 'windows'))
+              (
+                id: entry['id'] as String,
+                platform: entry['platform'] as String,
+              ),
+        ];
+      } on IOException {
+        continue;
+      } on TimeoutException {
+        continue;
+      } on FormatException {
+        continue;
+      }
     }
+    return null;
   }
-
-  static Records _recordsFrom(Object? value) =>
-      value is Map ? value.cast<String, String>() : {};
 
   void start() {
     _poll ??= Timer.periodic(const Duration(seconds: 45), (_) {
@@ -185,22 +342,35 @@ class MobileLibrary extends ChangeNotifier {
     }
   }
 
-  Future<void> configure(String address, String key) async {
+  Future<void> configure(
+    String address,
+    String key, {
+    String remoteAddress = '',
+  }) async {
     final next = address.trim();
+    final nextRemote = remoteAddress.trim();
     final secret = key.trim();
-    if (endpoint(next) == null ||
+    if (next.isEmpty && nextRemote.isEmpty) {
+      throw const FormatException('Укажи хотя бы один адрес HTTP(S) моста.');
+    }
+    if ((next.isNotEmpty && endpoint(next) == null) ||
+        (nextRemote.isNotEmpty && endpoint(nextRemote) == null) ||
         !RegExp(r'^[!-~]{24,512}$').hasMatch(secret)) {
       throw const FormatException(
         'Укажи адрес HTTP(S) и ключ моста без пробелов.',
       );
     }
-    if (this.address != next || _key != secret) {
+    if (this.address != next ||
+        this.remoteAddress != nextRemote ||
+        _key != secret) {
       _config++;
       _etag = null;
       this.address = next;
+      this.remoteAddress = nextRemote;
       _key = secret;
       _baseline = {};
       lastSync = null;
+      activeTransport = null;
       await _save();
     }
     await sync();
@@ -210,12 +380,196 @@ class MobileLibrary extends ChangeNotifier {
     _config++;
     _etag = null;
     address = '';
+    remoteAddress = '';
     _key = '';
     _baseline = {};
     lastSync = null;
+    activeTransport = null;
     syncError = null;
     await _save();
     _notify();
+  }
+
+  List<(String label, Uri uri)> _candidateEndpoints(String route) {
+    final list = <(String, Uri)>[];
+    final seen = <String>{};
+    void addCandidate(String label, String raw) {
+      if (raw.trim().isEmpty) return;
+      final uri = endpointFor(raw, route);
+      if (uri == null) return;
+      final normalized = uri.toString();
+      if (seen.add(normalized)) list.add((label, uri));
+    }
+
+    addCandidate('Дома', address);
+    addCandidate('Вне дома', remoteAddress);
+    return list;
+  }
+
+  String exportBridgeLink() {
+    final params = <String, String>{
+      if (address.trim().isNotEmpty) 'local': address.trim(),
+      if (remoteAddress.trim().isNotEmpty) 'remote': remoteAddress.trim(),
+      if (_key.trim().isNotEmpty) 'key': _key.trim(),
+    };
+    return Uri(
+      scheme: 'lettlist',
+      host: 'bridge',
+      queryParameters: params.isEmpty ? null : params,
+    ).toString();
+  }
+
+  static ({String local, String remote, String key})? parseBridgeLink(
+    String raw,
+  ) => _parseBridgeLink(raw);
+
+  Future<HttpClientResponse> _requestJson(
+    Uri uri,
+    String method, {
+    String? key,
+    Map<String, Object?>? body,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final request = await _client.openUrl(method, uri).timeout(timeout);
+    request.followRedirects = false;
+    if (key != null && key.isNotEmpty) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+    }
+    if (body != null) {
+      final bytes = utf8.encode(jsonEncode(body));
+      request.headers.contentType = ContentType.json;
+      request.contentLength = bytes.length;
+      request.add(bytes);
+    }
+    return request.close().timeout(timeout);
+  }
+
+  Future<({String code, int expiresIn})> createPairCode() async {
+    final candidates = _candidateEndpoints('/v1/pair');
+    if (candidates.isEmpty || _key.isEmpty) {
+      throw const FormatException('Сначала подключи мост LettList.');
+    }
+    FormatException? lastFormatError;
+    for (var i = 0; i < candidates.length; i++) {
+      final (label, uri) = candidates[i];
+      final hasFallback = i < candidates.length - 1;
+      final timeout = hasFallback
+          ? const Duration(seconds: 3)
+          : const Duration(seconds: 8);
+      try {
+        final response = await _requestJson(
+          uri,
+          'POST',
+          key: _key,
+          body: {'local': address, 'remote': remoteAddress},
+          timeout: timeout,
+        );
+        final body = await readBody(response, timeout: timeout);
+        if (response.statusCode == 401) {
+          throw const FormatException('Мост отклонил ключ подключения.');
+        }
+        if (response.statusCode == 404) {
+          throw const FormatException(
+            'Этот мост не поддерживает подключение по коду.',
+          );
+        }
+        if (response.statusCode != 200 && response.statusCode != 201) {
+          throw HttpException('HTTP ${response.statusCode}');
+        }
+        final data = fields(body);
+        final code = (data['code'] as String? ?? '').trim();
+        final expiresIn =
+            (data['expiresIn'] as num?)?.toInt() ??
+            (data['expires_in'] as num?)?.toInt() ??
+            300;
+        if (code.isEmpty) {
+          throw const FormatException('Сервер не вернул код подключения.');
+        }
+        activeTransport = label;
+        _notify();
+        return (code: code, expiresIn: expiresIn);
+      } on FormatException catch (error) {
+        lastFormatError = error;
+        if (!hasFallback) rethrow;
+      } catch (_) {
+        if (!hasFallback) {
+          if (lastFormatError != null) throw lastFormatError;
+          throw const FormatException(
+            'Не удалось связаться с мостом для создания кода.',
+          );
+        }
+      }
+    }
+    if (lastFormatError != null) throw lastFormatError;
+    throw const FormatException(
+      'Не удалось связаться с мостом для создания кода.',
+    );
+  }
+
+  Future<void> connectWithCode(String serverAddress, String code) async {
+    var trimmedServer = serverAddress.trim();
+    if (trimmedServer.isNotEmpty && !trimmedServer.contains('://')) {
+      trimmedServer = 'http://$trimmedServer';
+    }
+    final uri = endpointFor(trimmedServer, '/v1/pair/redeem');
+    if (uri == null) {
+      throw const FormatException('Укажи корректный адрес сервера моста.');
+    }
+    final cleanCode = code.replaceAll(RegExp(r'[\s-]'), '');
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(cleanCode)) {
+      throw const FormatException('Введи 6-значный код подключения.');
+    }
+    late final HttpClientResponse response;
+    late final String body;
+    try {
+      response = await _requestJson(
+        uri,
+        'POST',
+        body: {'code': cleanCode},
+        timeout: const Duration(seconds: 8),
+      );
+      body = await readBody(response);
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException(
+        'Не удалось связаться с мостом по этому адресу.',
+      );
+    }
+    if (response.statusCode == 400 ||
+        response.statusCode == 404 ||
+        response.statusCode == 410) {
+      throw const FormatException(
+        'Код недействителен, уже использован или истёк.',
+      );
+    }
+    if (response.statusCode == 429) {
+      throw const FormatException('Слишком много попыток. Попробуй позже.');
+    }
+    if (response.statusCode != 200) {
+      throw FormatException(
+        'Мост вернул ошибку (HTTP ${response.statusCode}).',
+      );
+    }
+    final data = fields(body);
+    final redeemedKey = (data['key'] as String? ?? '').trim();
+    final rawLocal = (data['local'] as String? ?? '').trim();
+    final rawRemote = (data['remote'] as String? ?? '').trim();
+    final local = rawLocal.isNotEmpty && endpoint(rawLocal) != null
+        ? rawLocal
+        : '';
+    final remote = rawRemote.isNotEmpty && endpoint(rawRemote) != null
+        ? rawRemote
+        : '';
+    if (redeemedKey.isEmpty) {
+      throw const FormatException('Сервер не вернул ключ моста.');
+    }
+    final isLocal = isLocalBridgeAddress(trimmedServer);
+    final nextLocal = local.isNotEmpty ? local : (isLocal ? trimmedServer : '');
+    final nextRemote = remote.isNotEmpty
+        ? remote
+        : (isLocal ? '' : trimmedServer);
+    await configure(nextLocal, redeemedKey, remoteAddress: nextRemote);
   }
 
   Future<HttpClientResponse> _request(
@@ -225,10 +579,9 @@ class MobileLibrary extends ChangeNotifier {
     String? etag,
     String? cacheTag,
     Records? records,
+    Duration timeout = const Duration(seconds: 8),
   }) async {
-    final request = await _client
-        .openUrl(method, uri)
-        .timeout(const Duration(seconds: 8));
+    final request = await _client.openUrl(method, uri).timeout(timeout);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
     request.headers.set('X-LettList-Device', _profileDeviceId);
@@ -238,27 +591,90 @@ class MobileLibrary extends ChangeNotifier {
       request.headers.set(HttpHeaders.ifNoneMatchHeader, cacheTag);
     }
     if (records != null) {
+      final body = utf8.encode(jsonEncode({'records': records}));
       request.headers.contentType = ContentType.json;
-      request.write(jsonEncode({'records': records}));
+      request.contentLength = body.length;
+      request.add(body);
     }
-    return request.close().timeout(const Duration(seconds: 8));
+    return request.close().timeout(timeout);
   }
 
   Future<void> sync() async {
-    final uri = endpoint(address);
-    if (_disposed || uri == null || busy) return;
+    final candidates = _candidateEndpoints('/v1/library');
+    if (_disposed || candidates.isEmpty || busy) return;
     final config = _config;
     final key = _key;
     busy = true;
     syncError = null;
     _notify();
     try {
+      String? winnerLabel;
+      Uri? winnerUri;
+      HttpClientResponse? firstResponse;
+      String? firstBody;
+      FormatException? lastFormatError;
+      Object? lastNetworkError;
+
+      for (var i = 0; i < candidates.length; i++) {
+        final (label, uri) = candidates[i];
+        final hasFallback = i < candidates.length - 1;
+        final attemptTimeout = hasFallback
+            ? const Duration(seconds: 3)
+            : const Duration(seconds: 8);
+        try {
+          final cached = mapEquals(_baseline, _records) ? _etag : null;
+          final response = await _request(
+            uri,
+            'GET',
+            key,
+            cacheTag: cached,
+            timeout: attemptTimeout,
+          );
+          final body = await readBody(response, timeout: attemptTimeout);
+          if (_disposed || config != _config) return;
+          if (response.statusCode != 304) {
+            _check(response.statusCode);
+            final tag = response.headers.value(HttpHeaders.etagHeader);
+            final incoming = fields(body)['records'];
+            if (tag == null || incoming is! Map) {
+              throw const FormatException(
+                'Сервер не ответил как мост LettList.',
+              );
+            }
+          }
+          winnerLabel = label;
+          winnerUri = uri;
+          firstResponse = response;
+          firstBody = body;
+          break;
+        } on FormatException catch (error) {
+          lastFormatError = error;
+          if (!hasFallback) rethrow;
+        } catch (error) {
+          lastNetworkError = error;
+          if (!hasFallback && lastFormatError == null) rethrow;
+        }
+      }
+
+      if (winnerUri == null || firstResponse == null || firstBody == null) {
+        if (lastFormatError != null) throw lastFormatError;
+        throw lastNetworkError ?? const SocketException('Мост недоступен.');
+      }
+
       for (var attempt = 0; attempt < 4; attempt++) {
-        final cached = mapEquals(_baseline, _records) ? _etag : null;
-        final response = await _request(uri, 'GET', key, cacheTag: cached);
-        final body = await readBody(response);
+        late final HttpClientResponse response;
+        late final String body;
+        if (attempt == 0) {
+          response = firstResponse;
+          body = firstBody;
+        } else {
+          final cached = mapEquals(_baseline, _records) ? _etag : null;
+          response = await _request(winnerUri, 'GET', key, cacheTag: cached);
+          body = await readBody(response);
+        }
         if (_disposed || config != _config) return;
         if (response.statusCode == 304) {
+          activeTransport = winnerLabel;
           lastSync = DateTime.now();
           if (!mapEquals(_baseline, _records)) _schedule();
           return;
@@ -273,10 +689,16 @@ class MobileLibrary extends ChangeNotifier {
         final remote = normalize(_recordsFrom(incoming));
         final sent = Map<String, String>.of(_records);
         final next = merge(_baseline, sent, remote);
+        if (profileName.isNotEmpty) {
+          next.putIfAbsent(_profileNameKey, () => profileName);
+        }
+        if (profileHandle.isNotEmpty) {
+          next.putIfAbsent(_profileHandleKey, () => profileHandle);
+        }
         final published = !mapEquals(next, remote);
         if (published) {
           final written = await _request(
-            uri,
+            winnerUri,
             'PUT',
             key,
             etag: tag,
@@ -293,6 +715,7 @@ class MobileLibrary extends ChangeNotifier {
         _records = visible;
         _baseline = next;
         _etag = published ? null : tag;
+        activeTransport = winnerLabel;
         lastSync = DateTime.now();
         if (changed || checkpoint || _profileIdPending) await _save();
         if (changed) unawaited(_alerts());
@@ -320,9 +743,12 @@ class MobileLibrary extends ChangeNotifier {
     if (status != 200 && status != 204) throw HttpException('HTTP $status');
   }
 
-  static Future<String> readBody(HttpClientResponse response) async {
+  static Future<String> readBody(
+    HttpClientResponse response, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
     final buffer = <int>[];
-    await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+    await for (final chunk in response.timeout(timeout)) {
       if (buffer.length + chunk.length > 16 * 1024 * 1024) {
         throw const FormatException('Список слишком велик.');
       }
@@ -387,10 +813,7 @@ class MobileLibrary extends ChangeNotifier {
     final current = title(titleId);
     if (current == null) return;
     if ((current['SequelDate'] as int? ?? 0) == sequelTicks) return;
-    _records['title/$titleId'] = pack({
-      ...current,
-      'SequelDate': sequelTicks,
-    });
+    _records['title/$titleId'] = pack({...current, 'SequelDate': sequelTicks});
     _changed(alerts: true);
   }
 
@@ -628,9 +1051,14 @@ class MobileLibrary extends ChangeNotifier {
       'records': _records,
       'baseline': _baseline,
       'address': address,
+      'remoteAddress': remoteAddress,
       'key': _key,
       'themeId': themeId,
-      'profile': {'name': profileName, 'handle': profileHandle, 'deviceId': _profileDeviceId},
+      'profile': {
+        'name': profileName,
+        'handle': profileHandle,
+        'deviceId': _profileDeviceId,
+      },
     });
     _writes = _writes.then((_) async {
       try {

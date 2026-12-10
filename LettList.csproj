@@ -20,6 +20,9 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Resource Include="Assets/LettList.png" Condition="Exists('Assets/LettList.png')" />
+    <Resource Include="mobile/assets/fonts/Nunito-*.ttf" />
+    <EmbeddedResource Include="mobile/assets/fonts/OFL-Nunito.txt" LogicalName="LettList.Nunito.OFL.txt" />
+    <EmbeddedResource Include="Assets/MaterialIcons.LICENSE.txt" LogicalName="LettList.MaterialIcons.LICENSE.txt" />
     <EmbeddedResource Include="Assets/LettList.ico" Condition="Exists('Assets/LettList.ico')" />
   </ItemGroup>
 </Project>

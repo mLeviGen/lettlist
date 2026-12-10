@@ -290,6 +290,9 @@
           lastState.connected = true;
           lastState.lastError = null;
           lastState.lastHeartbeatAt = Date.now();
+          if (data && data.ignored === true) {
+            return { ok: true, status: "connected", data: data };
+          }
 
           var delta = Number(payload.deltaSeconds);
           if (Number.isFinite(delta) && delta > 0) {

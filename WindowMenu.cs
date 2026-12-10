@@ -11,7 +11,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -158,11 +157,13 @@ namespace LettList
         private void CreateWindowMenu()
         {
             Button burger = null;
-            burger = Button("Меню окна", () => ShowWindowMenu(burger), "menu", null, "Dim", true);
+            burger = Button("Меню окна", () => ShowWindowMenu(burger), background: null);
+            burger.Content = Ui.Icon("menu", 22, "Dim");
+            burger.ToolTip = "Меню окна";
+            burger.Padding = new Thickness(0);
             burger.Width = 34;
             burger.Height = 34;
             burger.BorderThickness = new Thickness(0);
-            burger.Margin = new Thickness(0, 0, 4, 0);
             WindowMenuSlot.Content = burger;
             NavigationButtons.Children.Clear();
             backButton = HistoryButton("Назад", "back", () => MoveHistory(backHistory, forwardHistory));
@@ -171,42 +172,24 @@ namespace LettList
             NavigationButtons.Children.Add(forwardButton);
 
             CaptionButtons.Children.Clear();
-            CaptionButtons.Children.Add(CaptionAction("Свернуть", "M 0,5 L 10,5", () => SystemCommands.MinimizeWindow(this), false));
-            maximizeButton = CaptionAction("Развернуть", "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z", ToggleMaximized, false);
+            CaptionButtons.Children.Add(CaptionAction("Свернуть", "min", 18, () => SystemCommands.MinimizeWindow(this)));
+            maximizeButton = CaptionAction("Развернуть", "max", 16, ToggleMaximized);
             CaptionButtons.Children.Add(maximizeButton);
-            CaptionButtons.Children.Add(CaptionAction("Закрыть", "M 0.5,0.5 L 9.5,9.5 M 9.5,0.5 L 0.5,9.5", Close, true));
+            CaptionButtons.Children.Add(CaptionAction("Закрыть", "close", 18, Close, isClose: true));
             UpdateMaximizeGlyph();
         }
 
-        private Button CaptionAction(string label, string glyphData, Action click, bool isClose)
+        private Button CaptionAction(string label, string glyph, double size, Action click, bool isClose = false)
         {
             var button = new Button
             {
                 Style = (Style)FindResource(isClose ? "CaptionCloseButton" : "CaptionButton"),
                 ToolTip = label,
-                Content = CaptionGlyph(glyphData)
+                Content = Ui.Icon(glyph, size, null)
             };
             AutomationProperties.SetName(button, label);
             button.Click += (_, __) => click();
             return button;
-        }
-
-        private static UIElement CaptionGlyph(string data)
-        {
-            var path = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse(data),
-                StrokeThickness = 1,
-                SnapsToDevicePixels = true,
-                StrokeStartLineCap = PenLineCap.Flat,
-                StrokeEndLineCap = PenLineCap.Flat
-            };
-            path.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding
-            {
-                Path = new PropertyPath(TextElement.ForegroundProperty),
-                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
-            });
-            return new Canvas { Width = 10, Height = 10, SnapsToDevicePixels = true, Children = { path } };
         }
 
         private void UpdateMaximizeGlyph()
@@ -216,9 +199,7 @@ namespace LettList
             var label = max ? "Восстановить" : "Развернуть";
             maximizeButton.ToolTip = label;
             AutomationProperties.SetName(maximizeButton, label);
-            maximizeButton.Content = CaptionGlyph(max
-                ? "M 0.5,2.5 L 7.5,2.5 L 7.5,9.5 L 0.5,9.5 Z M 2.5,2.5 L 2.5,0.5 L 9.5,0.5 L 9.5,7.5 L 7.5,7.5"
-                : "M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
+            maximizeButton.Content = Ui.Icon(max ? "restore" : "max", max ? 14 : 16, null);
         }
 
         private static Button HistoryButton(string label, string icon, Action click)
@@ -228,9 +209,12 @@ namespace LettList
             {
                 click();
                 if (button.IsMouseOver) Keyboard.ClearFocus();
-            }, icon, null, "Dim", true);
+            }, background: null);
+            button.Content = Ui.Icon(icon, 22, "Dim");
+            button.ToolTip = label;
+            button.Padding = new Thickness(0);
             button.Height = 34;
-            button.Width = 34;
+            button.Width = 32;
             button.BorderThickness = new Thickness(0);
             ToolTipService.SetShowOnDisabled(button, true);
             return button;
@@ -395,11 +379,19 @@ namespace LettList
             }
         }
 
+        private void SettingsSection(string label, double top = 0)
+        {
+            var upper = label.ToUpperInvariant();
+            var heading = Text(string.Join("\u200A", upper.ToCharArray()), 12, "Dim");
+            AutomationProperties.SetName(heading, upper);
+            heading.Margin = new Thickness(4, top, 4, 9);
+            Page.Children.Add(heading);
+        }
+
         private void RenderSettings()
         {
-            Header("Настройки", null);
             RenderProfile();
-            Section("Тема", 18);
+            SettingsSection("Тема", 28);
             var cards = new UniformGrid { Columns = compact ? 2 : 3, Margin = new Thickness(-4, 0, -4, 0) };
             foreach (var preset in ThemePreset.All)
             {
@@ -413,21 +405,16 @@ namespace LettList
                 var highlight = new Border
                 {
                     Background = preset.Surface, CornerRadius = new CornerRadius(14), Padding = new Thickness(10, 4, 10, 4),
-                    Child = new TextBlock { Text = "LettList", Foreground = preset.Ink, FontWeight = FontWeights.SemiBold }
+                    Child = new TextBlock { Text = "LettList", Foreground = preset.Ink, FontWeight = FontWeights.Medium }
                 };
                 var dot = new Border
                 {
-                    Background = preset.Accent, CornerRadius = new CornerRadius(14), Width = 27, Height = 27,
+                    Background = preset.Accent, CornerRadius = new CornerRadius(9), Width = 18, Height = 18,
                     Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center
-                };
-                dot.Child = new TextBlock
-                {
-                    Text = "✓", Foreground = preset.OnAccent, HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center, FontSize = 14
                 };
                 strip.Child = Split(highlight, dot);
                 surface.Children.Add(strip);
-                var caption = Text(preset.Name, 14, bold: true);
+                var caption = Text(preset.Name, 14, bold: active);
                 FrameworkElement flag = active ? Ui.Icon("check", 18, "Accent") : new Border();
                 surface.Children.Add(Split(caption, flag));
 
@@ -451,7 +438,7 @@ namespace LettList
             }
             Page.Children.Add(cards);
 
-            Section("Левое меню", 16);
+            SettingsSection("Левое меню", 20);
             var position = Row(RailPosition("Сверху", false), RailPosition("По центру", true));
             ((FrameworkElement)position.Children[0]).Margin = new Thickness(0, 0, 8, 0);
             Page.Children.Add(position);

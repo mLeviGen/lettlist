@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lettlist/library.dart';
 import 'package:lettlist/main.dart';
-import 'package:lettlist/themes.dart';
 import 'package:lettlist/ui_parts.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,66 +16,98 @@ class _ScreenLibrary extends MobileLibrary {
 class _ProfileScreenLibrary extends _ScreenLibrary {
   _ProfileScreenLibrary(super.file);
 
+  String _name = '';
+  String _handle = '';
+
   @override
-  Future<void> setProfile(String name, String handle) async {
-    profileName = name.trim();
-    profileHandle = handle.trim().replaceFirst(RegExp(r'^@+'), '').trim();
+  String get profileName => _name;
+
+  @override
+  String get profileHandle => _handle;
+
+  @override
+  Future<void> setProfile(String? name, String? handle) async {
+    if (name != null) _name = name.trim();
+    if (handle != null) {
+      _handle = handle.trim().replaceFirst(RegExp(r'^@+'), '').trim();
+    }
     notifyListeners();
   }
 }
 
 void main() {
-  testWidgets('phone tabs fit above the system navigation and switch selection', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    tester.view.padding = const FakeViewPadding(bottom: 24);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPadding);
+  testWidgets(
+    'phone tabs fit above the system navigation and switch selection',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(bottom: 24);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
 
-    final folder = Directory.systemTemp.createTempSync('lettlist-tabs-');
-    final library = _ScreenLibrary(File('${folder.path}/library.json'));
-    await tester.pumpWidget(LettListApp(library: library));
-    await tester.pumpAndSettle();
+      final folder = Directory.systemTemp.createTempSync('lettlist-tabs-');
+      final library = _ScreenLibrary(File('${folder.path}/library.json'));
+      await tester.pumpWidget(LettListApp(library: library));
+      await tester.pumpAndSettle();
 
-    final tabs = find.byType(LettListTabs);
-    final buttons = find.descendant(of: tabs, matching: find.byType(InkWell));
-    expect(buttons, findsNWidgets(3));
-    final first = tester.getRect(buttons.first);
-    final last = tester.getRect(buttons.last);
-    expect(first.width, closeTo(last.width, 0.1));
-    expect(first.height, greaterThanOrEqualTo(48));
-    expect(first.left, closeTo(320 - last.right, 0.1));
-    expect(last.bottom, lessThan(640 - 24));
-    expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
+      final tabs = find.byType(LettListTabs);
+      final buttons = find.descendant(of: tabs, matching: find.byType(InkWell));
+      expect(buttons, findsNWidgets(4));
+      final first = tester.getRect(buttons.first);
+      final last = tester.getRect(buttons.last);
+      expect(first.width, closeTo(last.width, 0.1));
+      expect(first.height, greaterThanOrEqualTo(48));
+      expect(first.left, closeTo(320 - last.right, 0.1));
+      expect(last.bottom, lessThan(640 - 24));
+      expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
 
-    await tester.tapAt(last.bottomRight - const Offset(14, 14));
-    await tester.pumpAndSettle();
-    expect(tester.widget<LettListTabs>(tabs).selectedIndex, 2);
-    expect(find.text('История просмотра'), findsOneWidget);
+      await tester.tapAt(last.bottomRight - const Offset(14, 14));
+      await tester.pumpAndSettle();
+      expect(tester.widget<LettListTabs>(tabs).selectedIndex, 3);
+      expect(find.text('ЕЩЁ'), findsOneWidget);
+      expect(find.text('Профиль'), findsOneWidget);
+      await tester.tap(find.text('Сервер'));
+      await tester.pumpAndSettle();
+      expect(find.text('Мост LettList'), findsOneWidget);
+      expect(find.text('Сканировать QR-код'), findsOneWidget);
+      await tester.tap(find.text('Подключить по коду'));
+      await tester.pumpAndSettle();
+      expect(find.text('Адрес сервера'), findsOneWidget);
+      expect(find.text('Код с ПК'), findsOneWidget);
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(tester.widget<LettListTabs>(tabs).selectedIndex, 3);
 
-    await tester.tap(find.text('Очередь'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
-    expect(find.text('Очередь просмотра'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Статистика'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<LettListTabs>(tabs).selectedIndex, 2);
+      expect(find.text('История просмотра'), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox());
-    library.dispose();
-    folder.deleteSync(recursive: true);
-  });
+      await tester.tap(find.text('Очередь'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
+      expect(find.text('Очередь просмотра'), findsOneWidget);
+      expect(tester.takeException(), isNull);
 
-  testWidgets('settings profile can be edited', (tester) async {
+      await tester.pumpWidget(const SizedBox());
+      library.dispose();
+      folder.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets('profile can be edited from the More tab', (tester) async {
     final folder = Directory.systemTemp.createTempSync('lettlist-profile-');
     final library = _ProfileScreenLibrary(File('${folder.path}/library.json'));
-    await tester.pumpWidget(MaterialApp(
-      theme: buildLettThemeData(themeById('material-dark')),
-      home: ThemesPage(library: library, onOpenBridge: () {}),
-    ));
+    await tester.pumpWidget(LettListApp(library: library));
     await tester.pumpAndSettle();
-    expect(find.text('Профиль и синхронизация'), findsOneWidget);
+    await tester.tap(find.text('Ещё'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Профиль'));
+    await tester.pumpAndSettle();
+    expect(find.text('ПРОФИЛЬ И СИНХРОНИЗАЦИЯ'), findsOneWidget);
     expect(find.text('Не подключено'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Редактировать профиль'));
@@ -94,7 +125,9 @@ void main() {
   });
 
   test('profile data and device ID survive a reload', () async {
-    final folder = Directory.systemTemp.createTempSync('lettlist-profile-store-');
+    final folder = Directory.systemTemp.createTempSync(
+      'lettlist-profile-store-',
+    );
     final file = File('${folder.path}/library.json');
     final library = _ScreenLibrary(file);
     await library.setProfile('Мария Иванова', '@maria');
@@ -178,15 +211,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Весеннее аниме'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Темы и настройки'));
+    await tester.tap(find.text('Ещё'));
     await tester.pumpAndSettle();
-    expect(find.text('Темы и настройки'), findsOneWidget);
-    expect(find.text('Индиго'), findsOneWidget);
+    await tester.tap(find.text('Темы'));
+    await tester.pumpAndSettle();
+    expect(find.text('Темы'), findsOneWidget);
+    for (final preview in ['Серебро', 'Lettudio', 'Индиго', 'Сумерки']) {
+      expect(find.text(preview), findsOneWidget);
+    }
+    expect(find.text('OLED'), findsNothing);
 
     await tester.tap(find.text('Индиго'));
     await tester.pumpAndSettle();
     expect(library.themeId, 'indigo');
 
+    await tester.tap(find.text('Все темы'));
+    await tester.pumpAndSettle();
+    expect(find.text('OLED'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Material Light'),
       240,
@@ -201,52 +242,69 @@ void main() {
     await tester.tap(find.text('Material Light'));
     await tester.pumpAndSettle();
     expect(library.themeId, 'material-light');
-    expect(tester.takeException(), isNull);
-
-    await tester.pumpWidget(const SizedBox());
-    library.dispose();
-    folder.deleteSync(recursive: true);
-  });
-
-  testWidgets('floating continue card expands to reveal notes and sequel date', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-
-    final folder = Directory.systemTemp.createTempSync('lettlist-continue-');
-    final file = File('${folder.path}/library.json');
-    file.writeAsStringSync(
-      '{"records":{"title/active":"{\\"Id\\":\\"active\\",\\"Name\\":\\"Активный тайтл\\",\\"Kind\\":\\"Аниме\\",\\"Episodes\\":[]}","status/active":"watching"}}',
+    final themeScroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(ThemesPage),
+        matching: find.byType(Scrollable),
+      ),
     );
-    final library = _ScreenLibrary(file);
-    await tester.runAsync(library.load);
-    await tester.pumpWidget(LettListApp(library: library));
+    themeScroll.position.jumpTo(0);
     await tester.pumpAndSettle();
-
-    expect(find.text('Продолжить'), findsOneWidget);
-    expect(find.text('Продолжение будет'), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('continue-toggle')));
+    await tester.tap(find.text('Свернуть'));
     await tester.pumpAndSettle();
-
-    expect(find.text('Заметки к тайтлу…'), findsOneWidget);
-    expect(find.text('Продолжение будет'), findsOneWidget);
-
-    await tester.tap(find.text('Продолжение будет'));
-    await tester.pumpAndSettle();
-    expect(find.text('Продолжение тайтла'), findsOneWidget);
-    expect(find.text('Через неделю'), findsOneWidget);
-
-    await tester.tap(find.text('Через неделю'));
-    await tester.pumpAndSettle();
-    expect((library.title('active')?['SequelDate'] as int? ?? 0), greaterThan(0));
+    expect(find.text('Все темы'), findsOneWidget);
+    expect(find.text('OLED'), findsNothing);
+    expect(library.themeId, 'material-light');
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());
     library.dispose();
     folder.deleteSync(recursive: true);
   });
+
+  testWidgets(
+    'floating continue card expands to reveal notes and sequel date',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final folder = Directory.systemTemp.createTempSync('lettlist-continue-');
+      final file = File('${folder.path}/library.json');
+      file.writeAsStringSync(
+        '{"records":{"title/active":"{\\"Id\\":\\"active\\",\\"Name\\":\\"Активный тайтл\\",\\"Kind\\":\\"Аниме\\",\\"Episodes\\":[]}","status/active":"watching"}}',
+      );
+      final library = _ScreenLibrary(file);
+      await tester.runAsync(library.load);
+      await tester.pumpWidget(LettListApp(library: library));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Продолжить'), findsOneWidget);
+      expect(find.text('Продолжение будет'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('continue-toggle')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Заметки к тайтлу…'), findsOneWidget);
+      expect(find.text('Продолжение будет'), findsOneWidget);
+
+      await tester.tap(find.text('Продолжение будет'));
+      await tester.pumpAndSettle();
+      expect(find.text('Продолжение тайтла'), findsOneWidget);
+      expect(find.text('Через неделю'), findsOneWidget);
+
+      await tester.tap(find.text('Через неделю'));
+      await tester.pumpAndSettle();
+      expect(
+        (library.title('active')?['SequelDate'] as int? ?? 0),
+        greaterThan(0),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      library.dispose();
+      folder.deleteSync(recursive: true);
+    },
+  );
 }

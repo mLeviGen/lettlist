@@ -2,9 +2,11 @@
 """LettList HTTP sync bridge (Python 3 standard library, zero dependencies).
 
 Protocol-compatible with bridge/bin/bridge.dart:
-  GET /v1/ping
-  GET /v1/library  (Bearer auth, ETag, If-None-Match -> 304)
-  PUT /v1/library  (Bearer auth, If-Match -> 204 / 409 / 428)
+  GET  /v1/ping
+  GET  /v1/library      (Bearer auth, ETag, If-None-Match -> 304)
+  PUT  /v1/library      (Bearer auth, If-Match -> 204 / 409 / 428)
+  POST /v1/pair         (Bearer auth -> 6-digit one-time pairing code, 5-min TTL)
+  POST /v1/pair/redeem  (redeem 6-digit code -> bridge key & addresses)
 """
 
 from __future__ import annotations
@@ -25,6 +27,11 @@ from urllib.parse import urlsplit
 MAX_BODY = 16 * 1024 * 1024
 MAX_RECORDS = 100_000
 KEY_PATTERN = re.compile(r"^[!-~]{24,}$")
+PAIR_MAX_BODY = 4096
+PAIR_TTL_SECONDS = 300
+PAIR_MAX_OFFERS = 8
+PAIR_RATE_WINDOW = 300
+PAIR_RATE_LIMIT = 10
 
 
 def make_secret(nbytes: int = 32) -> str:
@@ -77,6 +84,8 @@ class LibraryBridge:
         self._etag: str = f'"{make_secret(12)}"'
         self.qr_pairing = QrPairing()
         self._devices: dict[str, tuple[str, float]] = {}
+        self._pair_offers: dict[str, tuple[float, str, str]] = {}
+        self._pair_failures: dict[str, list[float]] = {}
 
     def load(self) -> None:
         if not self._data_path.exists():
@@ -131,6 +140,62 @@ class LibraryBridge:
             self._records = records
             self._etag = revision
             return 204
+
+    def create_pair_offer(self, local_url: str, remote_url: str) -> tuple[str, int]:
+        with self._lock:
+            now = time.monotonic()
+            self._pair_offers = {
+                code: offer for code, offer in self._pair_offers.items() if offer[0] > now
+            }
+            while len(self._pair_offers) >= PAIR_MAX_OFFERS:
+                oldest = next(iter(self._pair_offers))
+                del self._pair_offers[oldest]
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            while code in self._pair_offers:
+                code = f"{secrets.randbelow(1_000_000):06d}"
+            self._pair_offers[code] = (
+                now + PAIR_TTL_SECONDS,
+                local_url.strip(),
+                remote_url.strip(),
+            )
+            return code, PAIR_TTL_SECONDS
+
+    def redeem_pair_offer(self, client_ip: str, code: str) -> tuple[int, dict]:
+        with self._lock:
+            now = time.monotonic()
+            self._pair_offers = {
+                active: offer for active, offer in self._pair_offers.items() if offer[0] > now
+            }
+            stale_ips: list[str] = []
+            for ip, stamps in self._pair_failures.items():
+                fresh = [ts for ts in stamps if now - ts < PAIR_RATE_WINDOW]
+                if fresh:
+                    self._pair_failures[ip] = fresh
+                else:
+                    stale_ips.append(ip)
+            for ip in stale_ips:
+                del self._pair_failures[ip]
+
+            attempts = self._pair_failures.get(client_ip, [])
+            if len(attempts) >= PAIR_RATE_LIMIT:
+                return 429, {"error": "too_many_attempts"}
+
+            normalized = re.sub(r"[\s-]+", "", code or "")
+            matched: str | None = None
+            if re.fullmatch(r"[0-9]{6}", normalized):
+                for candidate in self._pair_offers:
+                    if hmac.compare_digest(candidate, normalized):
+                        matched = candidate
+                        break
+
+            if matched is None:
+                updated = list(attempts)
+                updated.append(now)
+                self._pair_failures[client_ip] = updated
+                return 404, {"error": "invalid_or_expired"}
+
+            _, local_url, remote_url = self._pair_offers.pop(matched)
+            return 200, {"key": self.key, "local": local_url, "remote": remote_url}
 
 
 def make_handler(bridge: LibraryBridge):
@@ -217,9 +282,75 @@ def make_handler(bridge: LibraryBridge):
                 return
             self._reply(status)
 
+        def _read_json_object(self, max_bytes: int, allow_empty: bool = False) -> tuple[int | None, dict | None]:
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                return 400, None
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.close_connection = True
+                return 400, None
+            if length < 0 or length > max_bytes:
+                self.close_connection = True
+                return 413, None
+            if length == 0:
+                return (None, {}) if allow_empty else (400, None)
+            try:
+                raw = self.rfile.read(length)
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                return 400, None
+            if not isinstance(data, dict):
+                return 400, None
+            return None, data
+
         def do_POST(self) -> None:
-            if not self._handle_qr_pairing(urlsplit(self.path).path):
-                self._method_not_allowed()
+            path = urlsplit(self.path).path
+            if self._handle_qr_pairing(path):
+                return
+            if path == "/v1/pair":
+                if not bridge.check_auth(self.headers.get("Authorization")):
+                    self.close_connection = True
+                    self._reply(401)
+                    return
+                err, data = self._read_json_object(PAIR_MAX_BODY, allow_empty=True)
+                if err is not None or data is None:
+                    self._reply(err or 400)
+                    return
+                local_url = data.get("local", "")
+                remote_url = data.get("remote", "")
+                if local_url is None:
+                    local_url = ""
+                if remote_url is None:
+                    remote_url = ""
+                if (
+                    not isinstance(local_url, str)
+                    or not isinstance(remote_url, str)
+                    or len(local_url) > 512
+                    or len(remote_url) > 512
+                ):
+                    self._reply(400)
+                    return
+                code, ttl = bridge.create_pair_offer(local_url, remote_url)
+                self._reply(200, {"code": code, "expiresIn": ttl})
+                return
+
+            if path == "/v1/pair/redeem":
+                err, data = self._read_json_object(PAIR_MAX_BODY, allow_empty=False)
+                if err is not None or data is None:
+                    self._reply(err or 400)
+                    return
+                code = data.get("code")
+                if not isinstance(code, str) or len(code) > 64:
+                    self._reply(400)
+                    return
+                client_ip = self.client_address[0] if self.client_address else "unknown"
+                status, payload = bridge.redeem_pair_offer(client_ip, code)
+                self._reply(status, payload)
+                return
+
+            self._method_not_allowed()
 
         def _handle_qr_pairing(self, path: str) -> bool:
             if path not in ("/v1/pair/qr", "/v1/pair/qr/redeem"):

@@ -3,6 +3,35 @@ import 'package:material_ui/material_ui.dart';
 import 'library.dart';
 import 'themes.dart';
 
+class ProfilePage extends StatelessWidget {
+  const ProfilePage({
+    required this.library,
+    required this.onOpenBridge,
+    super.key,
+  });
+
+  final MobileLibrary library;
+  final VoidCallback onOpenBridge;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Профиль')),
+    body: SafeArea(
+      top: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(17, 10, 17, 18),
+        children: [
+          ListenableBuilder(
+            listenable: library,
+            builder: (context, _) =>
+                ProfileSection(library: library, onOpenBridge: onOpenBridge),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class ProfileSection extends StatefulWidget {
   const ProfileSection({
     required this.library,
@@ -30,55 +59,50 @@ class _ProfileSectionState extends State<ProfileSection> {
       _devices = library.connected ? library.profileDevices() : null;
     }
 
-    final online =
-        library.connected &&
-        library.lastSync != null &&
-        library.syncError == null;
-    final status = !library.connected
-        ? 'Не подключено'
-        : online
-        ? 'Онлайн'
-        : library.syncError == null
-        ? 'Проверка…'
-        : 'Нет связи';
+    final online = library.online;
+    final status = library.connectionStatus;
     final color = online
-        ? (lt.isLight ? const Color(0xff28763b) : const Color(0xff74cb82))
+        ? (lt.isLight ? const Color(0xff28763b) : const Color(0xff66bb6a))
         : lt.dim;
     final name = library.profileName;
     final handle = library.profileHandle;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Профиль и синхронизация',
-          style: TextStyle(
-            color: lt.ink,
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text('ПРОФИЛЬ И СИНХРОНИЗАЦИЯ', style: lt.sectionLabelStyle),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         _card(
           lt.surface,
           ListTile(
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 8,
+              horizontal: 16,
+              vertical: 12,
             ),
+            horizontalTitleGap: 14,
             leading: CircleAvatar(
-              radius: 25,
+              radius: 28,
               backgroundColor: lt.accent,
               foregroundColor: lt.darkInk,
               child: Text(
                 _initials(name),
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             title: Text(
               name.isEmpty ? 'Профиль LettList' : name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: lt.ink, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                color: lt.ink,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             subtitle: handle.isEmpty
                 ? null
@@ -86,16 +110,16 @@ class _ProfileSectionState extends State<ProfileSection> {
                     '@$handle',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: lt.dim),
+                    style: TextStyle(color: lt.dim, fontSize: 13),
                   ),
             trailing: IconButton(
               tooltip: 'Редактировать профиль',
-              icon: const Icon(Icons.edit_outlined),
+              icon: Icon(Icons.edit_outlined, color: lt.dim, size: 20),
               onPressed: _edit,
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         FutureBuilder(
           future: _devices,
           builder: (context, snapshot) {
@@ -106,56 +130,85 @@ class _ProfileSectionState extends State<ProfileSection> {
                 : null;
             return _card(
               lt.surface,
-              Column(
-                children: [
-                  ListTile(
-                    leading: Icon(Icons.sensors_rounded, color: lt.dim),
-                    title: const Text('Подключение'),
-                    trailing: Container(
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: .14),
-                        borderRadius: BorderRadius.circular(20),
+              ListTileTheme(
+                data: ListTileThemeData(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  horizontalTitleGap: 12,
+                  minLeadingWidth: 24,
+                  minTileHeight: 50,
+                  titleTextStyle: TextStyle(fontSize: 16, color: lt.ink),
+                ),
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: Icon(
+                        Icons.wifi_tethering_rounded,
+                        color: lt.dim,
                       ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 5,
+                      title: const Text('Подключение'),
+                      trailing: Container(
+                        decoration: BoxDecoration(
+                          color: online
+                              ? color.withValues(alpha: .18)
+                              : lt.raised,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.circle, size: 8, color: color),
+                            const SizedBox(width: 6),
+                            Text(
+                              status,
+                              style: TextStyle(
+                                color: color,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: Row(
+                      onTap: widget.onOpenBridge,
+                    ),
+                    Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                    ListTile(
+                      leading: Icon(Icons.devices_rounded, color: lt.dim),
+                      title: const Text('Устройства'),
+                      trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.circle, size: 7, color: color),
-                          const SizedBox(width: 5),
-                          Text(
-                            status,
-                            style: TextStyle(color: color, fontSize: 12),
+                          if (devices != null)
+                            Text(
+                              '${devices.length}',
+                              style: TextStyle(color: lt.dim, fontSize: 12),
+                            ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: lt.dim,
+                            size: 22,
                           ),
                         ],
                       ),
+                      onTap: () => _showDevices(devices),
                     ),
-                    onTap: widget.onOpenBridge,
-                  ),
-                  Divider(color: lt.edge, height: 1),
-                  ListTile(
-                    leading: Icon(Icons.devices_outlined, color: lt.dim),
-                    title: const Text('Устройства'),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (devices != null) Text('${devices.length}'),
-                        const Icon(Icons.chevron_right_rounded, size: 20),
-                      ],
-                    ),
-                    onTap: () => _showDevices(devices),
-                  ),
-                  if (library.connected) ...[
-                    Divider(color: lt.edge, height: 1),
-                    ListTile(
-                      leading: Icon(Icons.logout_rounded, color: lt.error),
-                      title: Text('Выйти', style: TextStyle(color: lt.error)),
-                      onTap: _disconnect,
-                    ),
+                    if (library.connected) ...[
+                      Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                      ListTile(
+                        leading: Icon(Icons.logout_rounded, color: lt.error),
+                        title: Text(
+                          'Выйти',
+                          style: TextStyle(color: lt.error, fontSize: 16),
+                        ),
+                        onTap: _disconnect,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             );
           },
@@ -166,7 +219,7 @@ class _ProfileSectionState extends State<ProfileSection> {
 
   Material _card(Color color, Widget child) => Material(
     color: color,
-    borderRadius: BorderRadius.circular(22),
+    borderRadius: BorderRadius.circular(28),
     clipBehavior: Clip.antiAlias,
     child: child,
   );
@@ -187,8 +240,10 @@ class _ProfileSectionState extends State<ProfileSection> {
 
   Future<void> _edit() async {
     final library = widget.library;
-    var name = library.profileName;
-    var handle = library.profileHandle;
+    final initialName = library.profileName;
+    final initialHandle = library.profileHandle;
+    var name = initialName;
+    var handle = initialHandle;
     final result = await showDialog<(String, String)>(
       context: context,
       builder: (context) => AlertDialog(
@@ -232,7 +287,12 @@ class _ProfileSectionState extends State<ProfileSection> {
         ],
       ),
     );
-    if (result != null) await library.setProfile(result.$1, result.$2);
+    if (result != null) {
+      await library.setProfile(
+        result.$1 == initialName ? null : result.$1,
+        result.$2 == initialHandle ? null : result.$2,
+      );
+    }
   }
 
   Future<void> _showDevices(

@@ -16,6 +16,11 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "storage" -> result.success(filesDir.absolutePath)
+                    "updateInfo" -> {
+                        @Suppress("DEPRECATION")
+                        val version = packageManager.getPackageInfo(packageName, 0).versionName
+                        result.success(mapOf("version" to version, "abis" to Build.SUPPORTED_ABIS.toList()))
+                    }
                     "openUrl" -> {
                         val uri = Uri.parse(call.arguments as? String ?: "")
                         if (uri.scheme !in setOf("https", "http") || uri.host.isNullOrEmpty()) {

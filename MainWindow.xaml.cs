@@ -347,14 +347,16 @@ namespace LettList
                 Page.Opacity = 1;
             }
             var target = page;
-            Header(target switch
-            {
-                "detail" => selected?.Name,
-                "tasks" => "Дела",
-                "stats" => "Статистика",
-                "settings" => "Настройки",
-                _ => "Очередь просмотра"
-            }, target is "settings" or "detail" ? null : " ");
+            if (target == "settings")
+                PageHeader.Children.Clear();
+            else
+                Header(target switch
+                {
+                    "detail" => selected?.Name,
+                    "tasks" => "Дела",
+                    "stats" => "Статистика",
+                    _ => "Очередь просмотра"
+                }, target == "detail" ? null : " ");
 
             try
             {
@@ -463,7 +465,7 @@ namespace LettList
             StackPanel Face(string color, bool bold)
             {
                 var face = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-                face.Children.Add(Ui.Icon(target, 19, color));
+                face.Children.Add(Ui.Icon(target, compact ? 20 : 22, color));
                 if (!compact)
                 {
                     var caption = Text(label, 9.5, color, bold);
@@ -745,6 +747,8 @@ namespace LettList
         private object HandleTrackerEvent(TrackerEvent ev)
         {
             if (ev == null) return new { ok = true, matched = (string)null };
+            if (IsExcludedTrackerSite(ev.pageUrl) || IsExcludedTrackerSite(ev.frameUrl))
+                return new { ok = true, ignored = true };
             var title = MatchTrackerTitle(ev);
             if (title == null) return new { ok = true, matched = (string)null };
 
@@ -1016,9 +1020,26 @@ namespace LettList
             return (host, path);
         }
 
+        private static string TrackerHost(string value)
+        {
+            value = value.Trim();
+            var uri = Links.Parse(value.Contains("://") ? value : "https://" + value);
+            return uri?.IdnHost.TrimEnd('.').ToLowerInvariant();
+        }
+
+        private bool IsExcludedTrackerSite(string value)
+        {
+            var uri = Links.Parse(value);
+            if (uri == null) return false;
+            var host = uri.IdnHost.TrimEnd('.');
+            return (library.TrackerExcludedSites ?? new List<string>()).Any(site =>
+                host.Equals(site, StringComparison.OrdinalIgnoreCase) ||
+                host.EndsWith("." + site, StringComparison.OrdinalIgnoreCase));
+        }
+
         private void TrackerDialog()
         {
-            var dialog = Dialog("Трекер браузера", 530, 400, out var panel);
+            var dialog = Dialog("Трекер браузера", 530, 530, out var panel);
             var desc = Text(
                 $"Локальный трекер слушает http://127.0.0.1:{TrackerServer.Port} для расширения Firefox (и будущих браузерных интеграций) и автоматически отмечает просмотренные серии.",
                 13.5, "Dim", wrap: true);
@@ -1112,10 +1133,20 @@ namespace LettList
             hint.Margin = new Thickness(0, 2, 0, 8);
             panel.Children.Add(hint);
 
+            var excluded = Field(panel, "Исключённые сайты (по одному в строке)",
+                string.Join(Environment.NewLine, library.TrackerExcludedSites ?? new List<string>()), 4096);
+            excluded.AcceptsReturn = true;
+            excluded.Height = 90;
+            excluded.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+
             var done = Button("Готово", () =>
             {
                 bool want = enabled.IsChecked == true;
-                bool changed = library.TrackerEnabled != want;
+                var sites = excluded.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(TrackerHost).Where(host => !string.IsNullOrEmpty(host)).Distinct().ToList();
+                bool changed = library.TrackerEnabled != want ||
+                    !sites.SequenceEqual(library.TrackerExcludedSites ?? new List<string>());
+                library.TrackerExcludedSites = sites;
                 library.TrackerEnabled = want;
                 if (want)
                 {

@@ -35,6 +35,9 @@ class LettTheme extends ThemeExtension<LettTheme> {
 
   bool get isLight => brightness == Brightness.light;
 
+  TextStyle get sectionLabelStyle =>
+      TextStyle(color: dim, fontSize: 12, letterSpacing: 1.2);
+
   @override
   LettTheme copyWith({
     String? id,
@@ -275,16 +278,16 @@ const List<LettTheme> lettThemes = [
     id: 'material-dark',
     name: 'Material Dark',
     ground: Color(0xFF141218),
-    surface: Color(0xFF1D1B20),
+    surface: Color(0xFF1C1A1F),
     raised: Color(0xFF2B2930),
-    hover: Color(0xFF3B3643),
-    edge: Color(0xFF423C49),
+    hover: Color(0xFF4A4458),
+    edge: Color(0xFF393540),
     ink: Color(0xFFE6E0E9),
     dim: Color(0xFFCAC4D0),
     quiet: Color(0xFFA098AC),
     accent: Color(0xFFD0BCFF),
     darkInk: Color(0xFF271344),
-    error: Color(0xFFFFB4AB),
+    error: Color(0xFFCF6679),
   ),
   LettTheme(
     id: 'material-light',
@@ -437,6 +440,7 @@ ThemeData buildLettThemeData(LettTheme t) {
 
   return ThemeData(
     useMaterial3: true,
+    fontFamily: 'Nunito',
     brightness: t.brightness,
     scaffoldBackgroundColor: t.ground,
     canvasColor: t.ground,

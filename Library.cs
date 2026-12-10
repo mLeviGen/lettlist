@@ -23,6 +23,7 @@ namespace LettList
         public double? WindowTop { get; set; }
         public bool WindowMaximized { get; set; }
         public bool TrackerEnabled { get; set; } = true;
+        public List<string> TrackerExcludedSites { get; set; } = new List<string> { "youtube.com", "youtu.be", "youtube-nocookie.com" };
         public string TrackerToken { get; set; }
         public Dictionary<string, List<string>> CollectionOrder { get; set; } = new Dictionary<string, List<string>>();
         public Dictionary<string, List<string>> TitleOrder { get; set; } = new Dictionary<string, List<string>>();
@@ -32,6 +33,8 @@ namespace LettList
     {
         public string Name { get; set; } = "";
         public string Handle { get; set; } = "";
+        public bool NameShared { get; set; }
+        public bool HandleShared { get; set; }
         public string DeviceId { get; set; }
     }
 

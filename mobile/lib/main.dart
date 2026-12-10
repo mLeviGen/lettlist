@@ -128,15 +128,6 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  void _openThemes() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) =>
-            ThemesPage(library: library, onOpenBridge: _openBridge),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: library,
@@ -152,33 +143,6 @@ class _LibraryScreenState extends State<LibraryScreen>
               color: lt.ink,
             ),
           ),
-          actions: [
-            IconButton(
-              tooltip: 'Мост LettList',
-              icon: library.busy
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: lt.accent,
-                      ),
-                    )
-                  : Icon(
-                      library.connected
-                          ? Icons.cloud_done_outlined
-                          : Icons.cloud_outlined,
-                      color: library.connected ? lt.accent : lt.dim,
-                    ),
-              onPressed: _openBridge,
-            ),
-            IconButton(
-              tooltip: 'Темы и настройки',
-              icon: Icon(Icons.palette_outlined, color: lt.ink),
-              onPressed: _openThemes,
-            ),
-            const SizedBox(width: 4),
-          ],
         ),
         body: SafeArea(
           top: false,
@@ -196,6 +160,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 child: switch (tab) {
                   1 => _tasks(context),
                   2 => _stats(context),
+                  3 => MoreMenu(library: library, onOpenBridge: _openBridge),
                   _ => _queue(context),
                 },
               ),
@@ -236,9 +201,8 @@ class _LibraryScreenState extends State<LibraryScreen>
 
     final watching =
         videos.where((title) => hasStatus(title, 'watching')).toList()..sort(
-          (a, b) => (lastOpened[b['Id']] ?? 0).compareTo(
-            lastOpened[a['Id']] ?? 0,
-          ),
+          (a, b) =>
+              (lastOpened[b['Id']] ?? 0).compareTo(lastOpened[a['Id']] ?? 0),
         );
     final planned = videos.where((title) => hasStatus(title, 'planned')).length;
 
@@ -545,9 +509,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: selected ? lt.accent : lt.edge,
-              ),
+              border: Border.all(color: selected ? lt.accent : lt.edge),
             ),
             child: Text(
               label,
@@ -582,9 +544,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: selected ? lt.accent : lt.edge,
-              ),
+              border: Border.all(color: selected ? lt.accent : lt.edge),
             ),
             child: Text(
               label,
@@ -878,11 +838,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                     ],
                   )
                 else
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: lt.quiet,
-                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: lt.quiet),
               ],
             ),
           ),
@@ -1071,16 +1027,14 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (category(title) == 'Тайтлы') library.opened(title);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            TitlePage(library: library, id: title['Id'] as String),
+        builder: (_) => TitlePage(library: library, id: title['Id'] as String),
       ),
     );
   }
 
   void _addTitle() async {
-    final title = await Navigator.of(
-      context,
-    ).push<Fields>(MaterialPageRoute(builder: (_) => const CatalogPage()));
+    final title = await Navigator.of(context)
+        .push<Fields>(MaterialPageRoute(builder: (_) => const CatalogPage()));
     if (title == null || !mounted) return;
     library.putTitle(title);
     setState(() {
@@ -1097,15 +1051,15 @@ class _LibraryScreenState extends State<LibraryScreen>
   Widget _tasks(BuildContext context) {
     final lt = context.lt;
     final tasks = library.tasks;
-    final open =
-        tasks.where((task) => task['Done'] != true).toList()..sort((a, b) {
-          final dueA = a['Due'] as int? ?? 0;
-          final dueB = b['Due'] as int? ?? 0;
-          if (dueA == 0 && dueB == 0) return 0;
-          if (dueA == 0) return 1;
-          if (dueB == 0) return -1;
-          return dueA.compareTo(dueB);
-        });
+    final open = tasks.where((task) => task['Done'] != true).toList()
+      ..sort((a, b) {
+        final dueA = a['Due'] as int? ?? 0;
+        final dueB = b['Due'] as int? ?? 0;
+        if (dueA == 0 && dueB == 0) return 0;
+        if (dueA == 0) return 1;
+        if (dueB == 0) return -1;
+        return dueA.compareTo(dueB);
+      });
     final done = tasks.where((task) => task['Done'] == true).toList();
 
     return ListView(
@@ -1231,7 +1185,10 @@ class _LibraryScreenState extends State<LibraryScreen>
     if ((edit['Due'] as int?) != null && edit['Due'] != 0) await enableAlerts();
     library.putTask(edit);
     if (mounted) {
-      showTopToast(context, task == null ? 'Дело добавлено.' : 'Дело обновлено.');
+      showTopToast(
+        context,
+        task == null ? 'Дело добавлено.' : 'Дело обновлено.',
+      );
     }
   }
 
@@ -1320,7 +1277,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                   Expanded(
                     child: _dayBar(
                       context,
-                      label: weekdays[today.subtract(Duration(days: 6 - i)).weekday - 1],
+                      label:
+                          weekdays[today
+                                  .subtract(Duration(days: 6 - i))
+                                  .weekday -
+                              1],
                       valueLabel: useMinutesAxis
                           ? (dayMinutes[i] > 0
                                 ? '${dayMinutes[i]}м'
@@ -1594,9 +1555,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                                 style: TextStyle(color: lt.dim, fontSize: 12),
                               ),
                             Text(
-                              count > 0
-                                  ? 'Смотрю · $seen / $count'
-                                  : 'Смотрю',
+                              count > 0 ? 'Смотрю · $seen / $count' : 'Смотрю',
                               style: TextStyle(color: lt.dim, fontSize: 12),
                             ),
                             if (next != null &&
@@ -1864,7 +1823,8 @@ class _TitlePageState extends State<TitlePage> {
     _notesDebounce?.cancel();
     if (!_notesDirty) return;
     _notesDirty = false;
-    final current = (library.title(widget.id)?['Notes'] as String? ?? '').trim();
+    final current = (library.title(widget.id)?['Notes'] as String? ?? '')
+        .trim();
     final next = _notesController.text.trim();
     if (next == current) return;
     library.setTitleNotes(widget.id, next.isEmpty ? null : next);
@@ -2005,11 +1965,7 @@ class _TitlePageState extends State<TitlePage> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            [
-                              title['Year'],
-                              title['Collection'],
-                              title['Kind'],
-                            ]
+                            [title['Year'], title['Collection'], title['Kind']]
                                 .whereType<String>()
                                 .where((s) => s.isNotEmpty)
                                 .join(' · '),
@@ -2438,10 +2394,7 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
           child: const Text('Отмена'),
         ),
         PressScale(
-          child: FilledButton(
-            onPressed: _save,
-            child: const Text('Сохранить'),
-          ),
+          child: FilledButton(onPressed: _save, child: const Text('Сохранить')),
         ),
       ],
     );
@@ -2573,6 +2526,9 @@ class BridgePage extends StatefulWidget {
 
 class _BridgePageState extends State<BridgePage> {
   late final address = TextEditingController(text: widget.library.address);
+  late final remoteAddress = TextEditingController(
+    text: widget.library.remoteAddress,
+  );
   late final key = TextEditingController(text: widget.library.key);
   String? formError;
   bool hidden = true;
@@ -2614,18 +2570,70 @@ class _BridgePageState extends State<BridgePage> {
       ),
     );
     if (!mounted || confirmed != true) return;
+    await _pair(() async {
+      final redeemedKey = await offer.redeem();
+      if (mounted) {
+        await widget.library.configure(offer.server.toString(), redeemedKey);
+      }
+    });
+  }
+
+  Future<void> _enterCode() async {
+    var server = remoteAddress.text.trim();
+    if (server.isEmpty) server = address.text.trim();
+    var code = '';
+    final offer = await showDialog<(String, String)>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Подключить по коду'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: server,
+                onChanged: (value) => server = value,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(labelText: 'Адрес сервера'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                onChanged: (value) => code = value,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                maxLength: 6,
+                decoration: const InputDecoration(labelText: 'Код с ПК'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, (server, code)),
+            child: const Text('Подключить'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || offer == null) return;
+    await _pair(() => widget.library.connectWithCode(offer.$1, offer.$2));
+  }
+
+  Future<void> _pair(Future<void> Function() connect) async {
     setState(() {
       pairing = true;
       formError = null;
     });
     try {
-      final redeemedKey = await offer.redeem();
+      await connect();
       if (!mounted) return;
-      final server = offer.server.toString();
-      await widget.library.configure(server, redeemedKey);
-      if (!mounted) return;
-      address.text = server;
-      key.text = redeemedKey;
+      address.text = widget.library.address;
+      remoteAddress.text = widget.library.remoteAddress;
+      key.text = widget.library.key;
       if (widget.library.syncError == null) {
         showTopToast(context, 'Синхронизировано.');
       }
@@ -2639,6 +2647,7 @@ class _BridgePageState extends State<BridgePage> {
   @override
   void dispose() {
     address.dispose();
+    remoteAddress.dispose();
     key.dispose();
     super.dispose();
   }
@@ -2655,14 +2664,34 @@ class _BridgePageState extends State<BridgePage> {
           padding: const EdgeInsets.all(17),
           children: [
             Text(
-              'Отсканируй QR-код на ПК или введи адрес и ключ моста.',
+              library.connectionStatus,
+              style: TextStyle(
+                color: lt.ink,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Подключись по QR-коду, коду с ПК или введи адрес и ключ моста.',
               style: TextStyle(color: lt.dim),
             ),
             const SizedBox(height: 13),
-            OutlinedButton.icon(
-              onPressed: pairing || library.busy ? null : _scanQr,
-              icon: const Icon(Icons.qr_code_scanner_rounded),
-              label: const Text('Сканировать QR-код'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: pairing || library.busy ? null : _scanQr,
+                  icon: const Icon(Icons.qr_code_scanner_rounded),
+                  label: const Text('Сканировать QR-код'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: pairing || library.busy ? null : _enterCode,
+                  icon: const Icon(Icons.pin_outlined),
+                  label: const Text('Подключить по коду'),
+                ),
+              ],
             ),
             const SizedBox(height: 13),
             TextField(
@@ -2671,6 +2700,14 @@ class _BridgePageState extends State<BridgePage> {
               decoration: const InputDecoration(
                 labelText: 'Адрес моста',
                 hintText: 'http://192.168.1.20:4535',
+              ),
+            ),
+            const SizedBox(height: 9),
+            TextField(
+              controller: remoteAddress,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'Удалённый адрес (необязательно)',
               ),
             ),
             const SizedBox(height: 9),
@@ -2700,7 +2737,11 @@ class _BridgePageState extends State<BridgePage> {
                     : () async {
                         setState(() => formError = null);
                         try {
-                          await library.configure(address.text, key.text);
+                          await library.configure(
+                            address.text,
+                            key.text,
+                            remoteAddress: remoteAddress.text,
+                          );
                           if (context.mounted && library.syncError == null) {
                             showTopToast(context, 'Синхронизировано.');
                           }
@@ -2740,6 +2781,7 @@ class _BridgePageState extends State<BridgePage> {
                   unawaited(library.disconnect());
                   key.clear();
                   address.clear();
+                  remoteAddress.clear();
                   showTopToast(context, 'Мост отключён.');
                 },
                 child: const Text('Отключить мост'),
@@ -2788,11 +2830,7 @@ class _TaskEditorState extends State<TaskEditor> {
     super.dispose();
   }
 
-  Widget _presetChip(
-    BuildContext context,
-    String label,
-    VoidCallback onTap,
-  ) {
+  Widget _presetChip(BuildContext context, String label, VoidCallback onTap) {
     final lt = context.lt;
     return PressScale(
       child: Material(
@@ -2932,10 +2970,7 @@ class _TaskEditorState extends State<TaskEditor> {
               TextButton(
                 onPressed: () =>
                     Navigator.pop(context, <String, dynamic>{'removed': true}),
-                child: Text(
-                  'Удалить дело',
-                  style: TextStyle(color: lt.error),
-                ),
+                child: Text('Удалить дело', style: TextStyle(color: lt.error)),
               ),
           ],
         ),

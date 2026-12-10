@@ -8,6 +8,7 @@ import 'library.dart';
 import 'poster_cache.dart';
 import 'profile_section.dart';
 import 'themes.dart';
+import 'updates.dart';
 
 /// Wraps any child with a subtle tactile press-scale animation without
 /// competing in the gesture arena.
@@ -61,16 +62,19 @@ class LettListTabs extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   static const _tabs = [
-    (Icons.video_library_outlined, 'Очередь'),
+    (Icons.ondemand_video_rounded, 'Очередь'),
     (Icons.checklist_rounded, 'Дела'),
     (Icons.bar_chart_rounded, 'Статистика'),
+    (Icons.more_horiz_rounded, 'Ещё'),
   ];
 
   @override
   Widget build(BuildContext context) {
     final theme = context.lt;
     final animate = !MediaQuery.disableAnimationsOf(context);
-    final duration = animate ? const Duration(milliseconds: 220) : Duration.zero;
+    final duration = animate
+        ? const Duration(milliseconds: 220)
+        : Duration.zero;
     final indicator = Color.lerp(theme.raised, theme.ink, 0.08)!;
     return SafeArea(
       top: false,
@@ -88,9 +92,7 @@ class LettListTabs extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (var index = 0; index < _tabs.length; index++)
-                    Expanded(
-                      child: _tab(index, theme, indicator, duration),
-                    ),
+                    Expanded(child: _tab(index, theme, indicator, duration)),
                 ],
               ),
             ),
@@ -159,11 +161,7 @@ VoidCallback? _activeToastDismiss;
 
 /// Shows a sleek frosted rounded floating pill at the top center of the screen.
 /// Automatically cancels any previously visible toast.
-void showTopToast(
-  BuildContext context,
-  String message, {
-  bool error = false,
-}) {
+void showTopToast(BuildContext context, String message, {bool error = false}) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
 
@@ -216,16 +214,14 @@ class _TopToastOverlayState extends State<_TopToastOverlay>
     vsync: this,
     duration: const Duration(milliseconds: 200),
   );
-  late final Animation<Offset> _slide = Tween<Offset>(
-    begin: const Offset(0, -0.4),
-    end: Offset.zero,
-  ).animate(
-    CurvedAnimation(
-      parent: _controller,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    ),
-  );
+  late final Animation<Offset> _slide =
+      Tween<Offset>(begin: const Offset(0, -0.4), end: Offset.zero).animate(
+        CurvedAnimation(
+          parent: _controller,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
   late final Animation<double> _fade = CurvedAnimation(
     parent: _controller,
     curve: Curves.easeOutCubic,
@@ -418,77 +414,157 @@ Future<bool> showConfirmDialog(
   return result ?? false;
 }
 
-/// Full settings and 20-theme gallery screen with instant live switching.
-class ThemesPage extends StatelessWidget {
-  const ThemesPage({
+class MoreMenu extends StatelessWidget {
+  const MoreMenu({
     required this.library,
-    this.onOpenBridge,
+    required this.onOpenBridge,
     super.key,
   });
 
   final MobileLibrary library;
-  final VoidCallback? onOpenBridge;
+  final VoidCallback onOpenBridge;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    final actions = <(IconData, String, String?, VoidCallback)>[
+      (
+        Icons.person_outline_rounded,
+        'Профиль',
+        library.profileName.isEmpty ? null : library.profileName,
+        () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                ProfilePage(library: library, onOpenBridge: onOpenBridge),
+          ),
+        ),
+      ),
+      (Icons.cloud_outlined, 'Сервер', library.connectionStatus, onOpenBridge),
+      (
+        Icons.palette_outlined,
+        'Темы',
+        themeById(library.themeId).name,
+        () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => ThemesPage(library: library)),
+        ),
+      ),
+      (
+        Icons.system_update_rounded,
+        'Обновления',
+        null,
+        () => Navigator.of(context)
+            .push<void>(MaterialPageRoute(builder: (_) => const UpdatesPage())),
+      ),
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(17, 10, 17, 18),
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Text('ЕЩЁ', style: lt.sectionLabelStyle),
+        ),
+        const SizedBox(height: 10),
+        Material(
+          color: lt.surface,
+          borderRadius: BorderRadius.circular(28),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (final (icon, label, subtitle, open) in actions)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  leading: Icon(icon, size: 22, color: lt.dim),
+                  title: Text(label),
+                  subtitle: subtitle == null
+                      ? null
+                      : Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                  trailing: Icon(Icons.chevron_right_rounded, color: lt.dim),
+                  onTap: open,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class ThemesPage extends StatefulWidget {
+  const ThemesPage({required this.library, super.key});
+
+  final MobileLibrary library;
+
+  @override
+  State<ThemesPage> createState() => _ThemesPageState();
+}
+
+class _ThemesPageState extends State<ThemesPage> {
+  static const _previewCount = 4;
+  bool _showAll = false;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: library,
+    listenable: widget.library,
     builder: (context, _) {
-      final lt = context.lt;
+      final library = widget.library;
       final activeId = themeById(library.themeId).id;
+      final previewCount = lettThemes.take(_previewCount).length;
+      final extraCount = lettThemes.length - previewCount;
+
+      Widget grid(int start, int count) => SliverGrid.builder(
+        itemCount: count,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 1.52,
+        ),
+        itemBuilder: (context, index) {
+          final preset = lettThemes[start + index];
+          return _ThemePreviewCard(
+            preset: preset,
+            selected: preset.id == activeId,
+            onTap: () => library.setTheme(preset.id),
+          );
+        },
+      );
+
       return Scaffold(
-        appBar: AppBar(title: const Text('Темы и настройки')),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(17, 10, 17, 28),
-          children: [
-            if (onOpenBridge != null) ...[
-              ProfileSection(library: library, onOpenBridge: onOpenBridge!),
-              const SizedBox(height: 20),
-            ],
-            Text(
-              'Оформление',
-              style: TextStyle(
-                color: lt.ink,
-                fontSize: 21,
-                fontWeight: FontWeight.w700,
-              ),
+        appBar: AppBar(title: const Text('Темы')),
+        body: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(17, 10, 17, 0),
+              sliver: grid(0, previewCount),
             ),
-            const SizedBox(height: 4),
-            Text(
-              '${lettThemes.length} тем · мгновенное переключение',
-              style: TextStyle(color: lt.dim, fontSize: 13),
-            ),
-            const SizedBox(height: 14),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: lettThemes.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 1.52,
-              ),
-              itemBuilder: (context, index) {
-                final preset = lettThemes[index];
-                final selected = preset.id == activeId;
-                return _ThemePreviewCard(
-                  preset: preset,
-                  selected: selected,
-                  onTap: () => library.setTheme(preset.id),
-                );
-              },
-            ),
-            const SizedBox(height: 24),
-            Center(
-              child: Text(
-                'LettList · v0.6.3',
-                style: TextStyle(
-                  color: lt.quiet,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
+            if (extraCount > 0) ...[
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Center(
+                    child: OutlinedButton.icon(
+                      onPressed: () => setState(() => _showAll = !_showAll),
+                      icon: Icon(
+                        _showAll
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                      ),
+                      label: Text(_showAll ? 'Свернуть' : 'Все темы'),
+                    ),
+                  ),
                 ),
               ),
-            ),
+              if (_showAll)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 17),
+                  sliver: grid(previewCount, extraCount),
+                ),
+            ],
+            const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
         ),
       );
@@ -564,23 +640,18 @@ class _ThemePreviewCard extends StatelessWidget {
                               style: TextStyle(
                                 color: preset.ink,
                                 fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),
                         ),
                         const SizedBox(width: 7),
                         Container(
-                          width: 22,
-                          height: 22,
+                          width: 16,
+                          height: 16,
                           decoration: BoxDecoration(
                             color: preset.accent,
                             shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            Icons.check_rounded,
-                            size: 13,
-                            color: preset.darkInk,
                           ),
                         ),
                       ],
@@ -599,18 +670,14 @@ class _ThemePreviewCard extends StatelessWidget {
                           color: lt.ink,
                           fontSize: 12.5,
                           fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                         ),
                       ),
                     ),
                     if (selected) ...[
                       const SizedBox(width: 4),
-                      Icon(
-                        Icons.check_circle_rounded,
-                        size: 16,
-                        color: lt.accent,
-                      ),
+                      Icon(Icons.check_rounded, size: 16, color: lt.accent),
                     ],
                   ],
                 ),
@@ -750,10 +817,8 @@ Future<void> showSequelDateDialog(
                 _quickPill(
                   sheetContext,
                   label: 'Через неделю',
-                  onTap: () => applyDate(
-                    sheetContext,
-                    now.add(const Duration(days: 7)),
-                  ),
+                  onTap: () =>
+                      applyDate(sheetContext, now.add(const Duration(days: 7))),
                 ),
                 _quickPill(
                   sheetContext,
@@ -779,7 +844,8 @@ Future<void> showSequelDateDialog(
                   onTap: () async {
                     final first = DateTime(now.year - 1);
                     final last = DateTime(now.year + 10);
-                    final base = currentDate ?? now.add(const Duration(days: 30));
+                    final base =
+                        currentDate ?? now.add(const Duration(days: 30));
                     final initial = base.isBefore(first) || base.isAfter(last)
                         ? now
                         : base;
@@ -877,10 +943,8 @@ Future<Fields?> showEditTitleSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (_) => _EditTitleSheet(
-      title: title,
-      defaultCollection: defaultCollection,
-    ),
+    builder: (_) =>
+        _EditTitleSheet(title: title, defaultCollection: defaultCollection),
   );
   if (saved == null) return null;
   library.putTitle(saved);

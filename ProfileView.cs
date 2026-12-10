@@ -97,49 +97,52 @@ namespace LettList
             bool configured = !string.IsNullOrWhiteSpace(settings?.Key) &&
                 (BridgeSync.Endpoint(settings.Address) != null || BridgeSync.Endpoint(settings.RemoteAddress) != null);
 
-            var heading = Text("Профиль и синхронизация", 16, bold: true);
-            heading.Margin = new Thickness(0, 0, 0, 8);
-            Page.Children.Add(heading);
+            SettingsSection("Профиль и синхронизация");
 
-            var avatar = Card(Text(Initials(profile.Name), 20, "DarkInk", bold: true), 27, "Accent");
-            avatar.Width = avatar.Height = 54;
+            const int radius = 28;
+            var avatar = Card(Text(Initials(profile.Name), 23, "DarkInk", bold: true), 32, "Accent");
+            avatar.Width = avatar.Height = 64;
             ((TextBlock)avatar.Child).TextAlignment = TextAlignment.Center;
-            var identity = new StackPanel { Margin = new Thickness(12, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
-            identity.Children.Add(Text(string.IsNullOrWhiteSpace(profile.Name) ? "Профиль LettList" : profile.Name, 18, bold: true));
-            if (!string.IsNullOrWhiteSpace(profile.Handle)) identity.Children.Add(Text("@" + profile.Handle, 12, "Dim"));
-            var edit = Button("Редактировать профиль", EditLocalProfile, "edit", null, iconOnly: true);
+            var identity = new StackPanel { Margin = new Thickness(14, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            identity.Children.Add(Text(string.IsNullOrWhiteSpace(profile.Name) ? "Профиль LettList" : profile.Name, 20, bold: true));
+            if (!string.IsNullOrWhiteSpace(profile.Handle))
+            {
+                var handle = Text("@" + profile.Handle, 13, "Dim");
+                handle.Margin = new Thickness(0, 2, 0, 0);
+                identity.Children.Add(handle);
+            }
+            var edit = Button("Редактировать профиль", EditLocalProfile, "edit", null, "Dim", iconOnly: true);
+            edit.Content = Ui.Icon("edit", 20, "Dim");
             var card = Card(Split(Split(avatar, identity, GridLength.Auto, new GridLength(1, GridUnitType.Star)), edit),
-                radius: 22, padding: new Thickness(14));
-            card.Margin = new Thickness(0, 0, 0, 9);
+                radius: radius, padding: new Thickness(16));
+            card.Margin = new Thickness(0, 0, 0, 12);
             Page.Children.Add(card);
 
             var actions = new StackPanel();
             var status = Text(configured ? "Проверка…" : "Не подключено", 12, "Dim");
-            status.Margin = new Thickness(0, 0, 4, 0);
+            status.FontWeight = FontWeights.SemiBold;
             var dot = new System.Windows.Shapes.Ellipse
             {
-                Width = 7, Height = 7, Fill = Brush("Quiet"),
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0)
+                Width = 8, Height = 8, Fill = Brush("Quiet"),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
             };
-            var indicator = Card(Row(dot, status), 12, "Raised", new Thickness(9, 4, 9, 4));
+            var indicator = Card(Row(dot, status), 14, "Raised", new Thickness(10, 4, 10, 4));
             indicator.VerticalAlignment = VerticalAlignment.Center;
-            actions.Children.Add(ProfileRow("Подключение", "link", indicator, () =>
-            {
-                BridgeDialog();
-                if (page == "settings") Render(false, animate: false);
-            }));
+            actions.Children.Add(ProfileRow("Подключение", "connection", indicator, BridgeDialog));
             Divider();
             var count = Text("", 12, "Dim");
-            count.Margin = new Thickness(0, 0, 7, 0);
+            count.Margin = new Thickness(0, 0, 3, 0);
             ProfileBridge.Device[] devices = null;
-            actions.Children.Add(ProfileRow("Устройства", "devices", Row(count, Ui.Icon("arrow", 13, "Dim")),
+            actions.Children.Add(ProfileRow("Устройства", "devices", Row(count, Ui.Icon("chevron", 22, "Dim")),
                 () => ShowProfileDevices(profile.DeviceId, devices)));
             if (configured)
             {
                 Divider();
                 actions.Children.Add(ProfileRow("Выйти", "logout", new Border(), DisconnectProfile, "Error"));
             }
-            var actionCard = Card(actions, radius: 22, padding: new Thickness(4));
+            var actionCard = Card(actions, radius: radius);
+            actionCard.SizeChanged += (_, args) =>
+                actionCard.Clip = new RectangleGeometry(new Rect(args.NewSize), radius, radius);
             Page.Children.Add(actionCard);
             if (configured)
             {
@@ -155,7 +158,14 @@ namespace LettList
                         var state = await ProfileBridge.Probe(settings, profile.DeviceId, lifetime.Token);
                         if (lifetime.IsCancellationRequested || !actionCard.IsLoaded || library.Bridge != settings) return;
                         status.Text = state.Online ? "Онлайн" : "Нет связи";
-                        if (state.Online) dot.Fill = new SolidColorBrush(Color.FromRgb(105, 190, 117));
+                        if (state.Online)
+                        {
+                            var surface = ((SolidColorBrush)Brush("Surface")).Color;
+                            var isLight = surface.R + surface.G + surface.B > 3 * 150;
+                            var green = isLight ? Color.FromRgb(40, 118, 59) : Color.FromRgb(102, 187, 106);
+                            status.Foreground = dot.Fill = new SolidColorBrush(green);
+                            indicator.Background = new SolidColorBrush(Color.FromArgb(46, green.R, green.G, green.B));
+                        }
                         devices = state.Devices;
                         count.Text = devices?.Length.ToString(CultureInfo.InvariantCulture) ?? "";
                     }
@@ -169,18 +179,18 @@ namespace LettList
 
             void Divider() => actions.Children.Add(new Border
             {
-                Height = 1, Margin = new Thickness(12, 0, 12, 0), Background = Brush("Edge")
+                Height = 1, Opacity = 0.06, Background = Brush("Ink")
             });
         }
 
         private static Button ProfileRow(string label, string icon, FrameworkElement trailing, Action run, string ink = "Ink")
         {
             var row = Button(label, run, background: null, color: ink);
-            var leading = Ui.Icon(icon, 18, ink);
-            leading.Margin = new Thickness(0, 0, 10, 0);
-            row.Content = Split(Row(leading, Text(label, 14, ink)), trailing);
-            row.Height = 44;
-            row.Padding = new Thickness(13, 0, 12, 0);
+            var leading = Ui.Icon(icon, 24, ink == "Ink" ? "Dim" : ink);
+            leading.Margin = new Thickness(0, 0, 12, 0);
+            row.Content = Split(Row(leading, Text(label, 16, ink)), trailing);
+            row.Height = 48;
+            row.Padding = new Thickness(16, 0, 24, 0);
             row.BorderThickness = new Thickness(0);
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             return row;
@@ -204,8 +214,18 @@ namespace LettList
             var handle = Field(panel, "Имя пользователя", profile.Handle ?? "", 32);
             var confirm = Button("Сохранить", () =>
             {
-                profile.Name = name.Text.Trim();
-                profile.Handle = handle.Text.Trim().TrimStart('@').Trim();
+                var nextName = name.Text.Trim();
+                var nextHandle = handle.Text.Trim().TrimStart('@').Trim();
+                if (nextName != (profile.Name ?? ""))
+                {
+                    profile.Name = nextName;
+                    profile.NameShared = true;
+                }
+                if (nextHandle != (profile.Handle ?? ""))
+                {
+                    profile.Handle = nextHandle;
+                    profile.HandleShared = true;
+                }
                 if (!Save()) return;
                 dialog.Close();
                 Render(false, animate: false);
