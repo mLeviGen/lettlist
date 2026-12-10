@@ -104,6 +104,10 @@ void main() {
 
         expect(phone.titles.single['Name'], 'Frieren');
         expect(phone.profileName, 'E2E User');
+        await phone.setProfile('Новое имя', null);
+        await phone.sync();
+        await pc.sync();
+        expect(pc.profileName, 'Новое имя');
 
         pc.mark(title, pc.episodes(title).first, true);
         phone.mark(title, phone.episodes(title).last, true);

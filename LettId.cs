@@ -143,6 +143,28 @@ namespace LettList
             {
                 if (session.accessExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30000 &&
                     !await RefreshLettId(session)) return;
+                var pendingName = library.LettIdPendingName;
+                using var profile = pendingName == null
+                    ? await HubRequest(HttpMethod.Get, "/api/me", token: session.accessToken)
+                    : await HubRequest(new HttpMethod("PATCH"), "/api/me", new { displayName = pendingName }, session.accessToken);
+                bool profileChanged = false;
+                if (profile.IsSuccessStatusCode)
+                {
+                    var user = await ReadHub<HubUser>(profile);
+                    if (session != lettId || !CanApplyBridge()) return;
+                    if (user?.id != session.user.id) throw new InvalidOperationException("Профиль LettID изменился.");
+                    profileChanged = user.displayName != session.user.displayName || user.username != session.user.username;
+                    if (profileChanged)
+                    {
+                        session.user = user;
+                        StoreLettId(session);
+                    }
+                    if (pendingName != null && pendingName == library.LettIdPendingName)
+                    {
+                        library.LettIdPendingName = null;
+                        dirty = true;
+                    }
+                }
                 bool refreshed = false;
                 for (int attempt = 0; attempt < 4; attempt++)
                 {
@@ -199,7 +221,7 @@ namespace LettList
                         dirty = true;
                     }
                     SavePending();
-                    if (changed && IsVisible) Render(false);
+                    if ((changed || (profileChanged && page == "settings")) && IsVisible) Render(false);
                     if (!BridgeSync.Same(visible, normalized)) ScheduleBridge();
                     if (report) Message("Синхронизировано через LettID.");
                     return;
@@ -221,8 +243,23 @@ namespace LettList
                 System.Windows.Media.Color.FromRgb(127, 209, 185));
             if (lettId != null)
             {
-                panel.Children.Add(Text(lettId.user.displayName, 20, bold: true));
+                var displayName = Field(panel, "Отображаемое имя",
+                    library.LettIdPendingName ?? lettId.user.displayName, 50);
                 panel.Children.Add(Text("@" + lettId.user.username, 14, "Dim"));
+                panel.Children.Add(Button("Сохранить имя", () =>
+                {
+                    var name = displayName.Text.Trim();
+                    if (string.IsNullOrEmpty(name) || System.Linq.Enumerable.Any(name, char.IsControl))
+                    {
+                        feedback.Text = "Введите отображаемое имя.";
+                        return;
+                    }
+                    library.LettIdPendingName = name;
+                    if (!Save()) return;
+                    window.Close();
+                    if (page == "settings") Render(false, animate: false);
+                    SyncLettId(true);
+                }));
                 panel.Children.Add(Button("Синхронизировать", () => { window.Close(); SyncLettId(true); }));
                 panel.Children.Add(Button("Выйти из LettID", async () =>
                 {

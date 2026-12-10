@@ -94,7 +94,7 @@ namespace LettList
         {
             SettingsSection("Профиль и синхронизация");
             var user = lettId?.user;
-            var name = user?.displayName;
+            var name = library.LettIdPendingName ?? user?.displayName;
             if (string.IsNullOrWhiteSpace(name)) name = user?.username;
             var label = user == null ? "Войти через LettID" : name;
             var identity = new StackPanel();

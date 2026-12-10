@@ -229,6 +229,7 @@ class MobileLibrary extends ChangeNotifier {
   late final LettHubSyncAdapter _hub;
   int _hubVersion = 0;
   String? _hubOwner;
+  String? _pendingHubName;
   bool _hubAuthInProgress = false;
   Records _records = {};
   Records _baseline = {};
@@ -240,7 +241,10 @@ class MobileLibrary extends ChangeNotifier {
   String _legacyProfileName = '';
   String _legacyProfileHandle = '';
   String get profileName =>
-      hubUser?.displayName ?? _records[_profileNameKey] ?? _legacyProfileName;
+      _pendingHubName ??
+      hubUser?.displayName ??
+      _records[_profileNameKey] ??
+      _legacyProfileName;
   String get profileHandle =>
       hubUser?.username ?? _records[_profileHandleKey] ?? _legacyProfileHandle;
   String _profileDeviceId = id();
@@ -251,6 +255,7 @@ class MobileLibrary extends ChangeNotifier {
   String? activeTransport;
   bool busy = false;
   bool get hubConnected => _hub.connected;
+  int hubSessionExpiry = 0;
   String get hubServerUrl => _hub.serverUrl;
   User? get hubUser => _hub.user;
   bool get connected =>
@@ -284,6 +289,7 @@ class MobileLibrary extends ChangeNotifier {
       _key = stored['key'] as String? ?? '';
       _hubVersion = (stored['hubVersion'] as num?)?.toInt() ?? 0;
       _hubOwner = stored['hubOwner'] as String?;
+      _pendingHubName = stored['pendingHubName'] as String?;
       themeId = stored['themeId'] as String? ?? 'silver';
       final profile = stored['profile'];
       if (profile is Map) {
@@ -307,6 +313,7 @@ class MobileLibrary extends ChangeNotifier {
 
   void _onHubSessionExpired() {
     _config++;
+    hubSessionExpiry++;
     _hub.user = null;
     _hubVersion = 0;
     lastSync = null;
@@ -408,26 +415,15 @@ class MobileLibrary extends ChangeNotifier {
     final nextHandle = handle == null ? null : _cleanHandle(handle);
     if (nextName != null && nextName != profileName) {
       _records[_profileNameKey] = nextName;
+      if (hubConnected && nextName.isNotEmpty) _pendingHubName = nextName;
     }
-    if (nextHandle != null && nextHandle != profileHandle) {
+    if (!hubConnected && nextHandle != null && nextHandle != profileHandle) {
       _records[_profileHandleKey] = nextHandle;
     }
     final saving = _save();
     _schedule();
     _notify();
-    if (hubConnected && nextName != null && nextName.isNotEmpty) {
-      unawaited(_pushHubDisplayName(nextName));
-    }
     await saving;
-  }
-
-  Future<void> _pushHubDisplayName(String name) async {
-    try {
-      await _hub.updateDisplayName(name);
-      _notify();
-    } on ApiException {
-      // Keep local profile edit; next sync or online check will refresh.
-    }
   }
 
   Future<List<({String id, String platform})>?> profileDevices() async {
@@ -906,21 +902,25 @@ class MobileLibrary extends ChangeNotifier {
     syncError = null;
     _notify();
     try {
-      if (_hub.user == null) {
-        final profile = await _hub.fetchProfile();
+      final profile = await _hub.fetchProfile();
+      if (_disposed || config != _config) return;
+      if (_hubOwner != null && _hubOwner != profile.id) {
+        await _hub.logout();
+        throw const FormatException(
+          'Эта библиотека привязана к другому LettID.',
+        );
+      }
+      if (_hubOwner == null) {
+        _hubOwner = profile.id;
+        _baseline = {};
+        _hubVersion = 0;
+        await _save();
+      }
+      if (_pendingHubName case final name?) {
+        await _hub.updateDisplayName(name);
         if (_disposed || config != _config) return;
-        if (_hubOwner != null && _hubOwner != profile.id) {
-          await _hub.logout();
-          throw const FormatException(
-            'Эта библиотека привязана к другому LettID.',
-          );
-        }
-        if (_hubOwner == null) {
-          _hubOwner = profile.id;
-          _baseline = {};
-          _hubVersion = 0;
-          await _save();
-        }
+        if (_pendingHubName == name) _pendingHubName = null;
+        await _save();
       }
       var sent = Map<String, String>.of(_records);
       final outcome = await _hub.syncRecords(
@@ -1303,6 +1303,7 @@ class MobileLibrary extends ChangeNotifier {
       'key': _key,
       'hubVersion': _hubVersion,
       'hubOwner': _hubOwner,
+      'pendingHubName': _pendingHubName,
       'themeId': themeId,
       'profile': {
         'name': profileName,

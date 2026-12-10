@@ -34,6 +34,16 @@ void main() {
       var sawNotModified = false;
 
       final mock = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/me') {
+          return _jsonResp({
+            'id': 'u1',
+            'username': 'alice',
+            'displayName': 'Алиса',
+            'avatarRev': 0,
+            'localSyncKey': 'sync1',
+            'createdAt': 1_700_000_000_000,
+          });
+        }
         if (req.method == 'POST' && req.url.path == '/api/auth/login') {
           final body = jsonDecode(req.body) as Map<String, dynamic>;
           expect(body['app'], 'lettlist');
@@ -207,6 +217,16 @@ void main() {
     final storage = MemorySessionStorage();
 
     final mock = MockClient((req) async {
+      if (req.method == 'GET' && req.url.path == '/api/me') {
+        return _jsonResp({
+          'id': 'u1',
+          'username': 'alice',
+          'displayName': 'Алиса',
+          'avatarRev': 0,
+          'localSyncKey': 'sync1',
+          'createdAt': 1_700_000_000_000,
+        });
+      }
       if (req.method == 'POST' && req.url.path == '/api/auth/login') {
         return _jsonResp({
           'accessToken': 'lh_at_ui',
@@ -292,7 +312,10 @@ void main() {
 
     await tester.tap(find.text('Выйти из LettHub'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(FilledButton, 'Войти через LettID'), findsOneWidget);
+    expect(
+      find.widgetWithText(FilledButton, 'Войти через LettID'),
+      findsOneWidget,
+    );
 
     await tester.pumpWidget(const SizedBox());
     lib.dispose();

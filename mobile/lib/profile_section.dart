@@ -289,6 +289,7 @@ class _ProfileSectionState extends State<ProfileSection> {
               const SizedBox(height: 8),
               TextFormField(
                 initialValue: handle,
+                readOnly: library.hubConnected,
                 maxLength: 32,
                 decoration: const InputDecoration(
                   labelText: 'Имя пользователя',

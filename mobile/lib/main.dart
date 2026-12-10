@@ -72,7 +72,8 @@ class LettListApp extends StatelessWidget {
           home: LibraryScreen(library: library),
           onGenerateRoute: (settings) {
             final offer = BridgeQrOffer.parse(settings.name ?? '');
-            if (offer == null || !isLocalBridgeAddress(offer.server.toString())) {
+            if (offer == null ||
+                !isLocalBridgeAddress(offer.server.toString())) {
               return null;
             }
             return MaterialPageRoute<void>(
@@ -104,6 +105,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   bool showCollections = false;
   final Set<String> expandedCollections = {};
   String? expandedContinueTitleId;
+  int _shownHubExpiry = 0;
   late final TextEditingController _searchController = TextEditingController();
   MobileLibrary get library => widget.library;
 
@@ -111,6 +113,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    library.addListener(_onHubSessionChanged);
     library.start();
   }
 
@@ -121,12 +124,25 @@ class _LibraryScreenState extends State<LibraryScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    library.removeListener(_onHubSessionChanged);
     _searchController.dispose();
     super.dispose();
   }
 
   void _openBridge() {
     unawaited(openLettHubPage(context, library));
+  }
+
+  void _onHubSessionChanged() {
+    if (_shownHubExpiry == library.hubSessionExpiry) return;
+    _shownHubExpiry = library.hubSessionExpiry;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          !library.hubConnected &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        _openBridge();
+      }
+    });
   }
 
   @override
