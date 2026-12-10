@@ -64,7 +64,7 @@ namespace LettList
 
         private void QueueCover(Title title, bool retry = false, bool feedback = false)
         {
-            if (title == null || title.Category == "Ссылки" || string.IsNullOrWhiteSpace(title.Name)) return;
+            if (title == null || !title.CanHaveCover || string.IsNullOrWhiteSpace(title.Name)) return;
             if (!feedback && !string.IsNullOrEmpty(title.Poster)) return;
             if (!retry && (title.PosterChecked > DateTime.UtcNow.AddDays(-7).Ticks ||
                 coverRetries.TryGetValue(title.Id, out var nextTry) && nextTry > DateTime.UtcNow)) return;

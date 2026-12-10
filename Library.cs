@@ -23,6 +23,8 @@ namespace LettList
         public bool WindowMaximized { get; set; }
         public bool TrackerEnabled { get; set; } = true;
         public string TrackerToken { get; set; }
+        public Dictionary<string, List<string>> CollectionOrder { get; set; } = new Dictionary<string, List<string>>();
+        public Dictionary<string, List<string>> TitleOrder { get; set; } = new Dictionary<string, List<string>>();
     }
 
     internal sealed class Title : INotifyPropertyChanged
@@ -61,15 +63,40 @@ namespace LettList
         public bool SequelNotified { get; set; }
         public List<Episode> Episodes { get; set; } = new List<Episode>();
         public List<string> Watched { get; set; } = new List<string>();
+        public List<WatchPart> WatchParts { get; set; } = new List<WatchPart>();
+        public long WatchPlanChecked { get; set; }
 
         [ScriptIgnore]
-        public Episode Next => Episodes.FirstOrDefault(e => !Watched.Contains(e.Key));
+        public IEnumerable<Episode> ReleasedEpisodes => Episodes.Where(e => Part(e.Season) is not WatchPart part || e.Number <= part.Released);
         [ScriptIgnore]
-        public int Seen => Episodes.Count(e => Watched.Contains(e.Key));
+        public IEnumerable<Episode> RequiredEpisodes => ReleasedEpisodes.Where(e => Part(e.Season)?.Required != false);
+        [ScriptIgnore]
+        public Episode Next => RequiredEpisodes.FirstOrDefault(e => !Watched.Contains(e.Key));
+        [ScriptIgnore]
+        public int Seen => RequiredEpisodes.Count(e => Watched.Contains(e.Key));
+        [ScriptIgnore]
+        public int ReleasedCount => RequiredEpisodes.Count();
+        [ScriptIgnore]
+        public bool WaitsForRelease => WatchParts?.Any(p => p.Required &&
+            (p.Total > p.Released || (p.Total == 0 && p.Airing))) == true;
+        [ScriptIgnore]
+        public int PlannedCount => ReleasedCount + (WatchParts?.Where(p => p.Required).Sum(p => Math.Max(0, p.Total - p.Released)) ?? 0);
+        [ScriptIgnore]
+        public string ReleaseSummary
+        {
+            get
+            {
+                if (!WaitsForRelease) return null;
+                return WatchParts.Any(p => p.Required && p.Airing && p.Total == 0)
+                    ? $"Вышло {ReleasedCount} · показ продолжается" : $"Вышло {ReleasedCount} из {PlannedCount}";
+            }
+        }
 
         [ScriptIgnore]
         public string Category => Kind == "Манга" || Kind == "Ранобэ" ? "Чтение"
-            : Kind == "Поиск" || Kind == "Ссылка" ? "Ссылки" : "Тайтлы";
+            : Kind == "Поиск" ? "Поиски" : Kind == "Ссылка" ? "Ссылки" : "Тайтлы";
+        [ScriptIgnore]
+        public bool CanHaveCover => Kind != "Поиск" && Kind != "Ссылка";
 
         [ScriptIgnore]
         public bool IsWatchTitle => Category == "Тайтлы";
@@ -77,14 +104,22 @@ namespace LettList
         [ScriptIgnore]
         public string Meta => string.IsNullOrEmpty(Year) ? Kind : Kind + " · " + Year;
         [ScriptIgnore]
-        public string Progress => Episodes.Count == 0 ? "Без списка серий" : $"{Seen} из {Episodes.Count}";
+        public string Progress => PlannedCount == 0 ? "Без списка серий" : $"{Seen} из {ReleasedCount}";
+
+        public WatchPart Part(int season) => WatchParts?.Find(part => part.Season == season);
+
+        public void UpdateWatchStatus(bool started = false)
+        {
+            if (Next == null && !WaitsForRelease && ReleasedCount > 0) Status = "done";
+            else if (started || Status == "done") Status = "watching";
+        }
 
         public void SetWatched(Episode episode, bool watched)
         {
             if (watched)
             {
                 if (!Watched.Contains(episode.Key)) Watched.Add(episode.Key);
-                Status = Next == null ? "done" : "watching";
+                UpdateWatchStatus(started: true);
             }
             else
             {
@@ -92,6 +127,23 @@ namespace LettList
                 Status = "watching";
             }
         }
+    }
+
+    internal sealed class WatchPart
+    {
+        public int Season { get; set; }
+        public string Name { get; set; }
+        public string Kind { get; set; } = "Сезон";
+        public string CatalogKey { get; set; }
+        public string CatalogUrl { get; set; }
+        public bool Required { get; set; } = true;
+        public bool Primary { get; set; }
+        public int Released { get; set; }
+        public int Total { get; set; }
+        public bool Airing { get; set; }
+        public int Minutes { get; set; }
+
+        public WatchPart Copy() => (WatchPart)MemberwiseClone();
     }
 
     internal sealed class Episode
@@ -102,8 +154,10 @@ namespace LettList
         public string Name { get; set; }
         public string Date { get; set; }
         public int Minutes { get; set; }
+        public string PartName { get; set; }
         [ScriptIgnore]
-        public string Short => Season == 0 ? "Фильм" : Season >= 1900 ? $"{Season} · Серия {Number}" : $"Сезон {Season} · Серия {Number}";
+        public string Short => !string.IsNullOrEmpty(PartName) ? $"{PartName} · Серия {Number}"
+            : Season == 0 ? "Фильм" : Season >= 1900 ? $"{Season} · Серия {Number}" : $"Сезон {Season} · Серия {Number}";
         [ScriptIgnore]
         public string Label => string.IsNullOrWhiteSpace(Name) ? Short : Short + " — " + Name;
 

@@ -19,13 +19,14 @@ namespace LettList
     {
         private void OpenTitle(Title title, Episode resume = null)
         {
-            var episode = resume ?? title.Next ?? title.Episodes.LastOrDefault();
+            var episode = resume ?? title.Next ?? title.ReleasedEpisodes.LastOrDefault();
             title.LastOpened = DateTime.UtcNow.Ticks;
             if (title.IsWatchTitle) Record(title, "opened", episode);
             Save();
             Navigate("detail", title, episode);
             QueueCover(title);
-            if (!title.Demo && !title.ManualEpisodes && title.CatalogId > 0 &&
+            if (title.IsWatchTitle && CoverCatalog.IsAnime(title)) RefreshWatchPlan(title);
+            if (!title.Demo && !title.ManualEpisodes && title.WatchParts?.Count == 0 && title.CatalogId > 0 &&
                 title.CatalogChecked < DateTime.UtcNow.AddHours(-12).Ticks) Refresh(title, true);
         }
 
@@ -46,12 +47,11 @@ namespace LettList
             menu.Click += (_, __) =>
             {
                 var entries = new List<(string, Action)> { ("Редактировать тайтл", () => EditTitle(title)) };
-                if (title.Category != "Ссылки")
+                if (title.CanHaveCover)
                     entries.Add(("Найти обложку", () => QueueCover(title, retry: true, feedback: true)));
                 if (title.IsWatchTitle)
                 {
                     entries.Add(("Дата продолжения", () => EditSequelDate(title)));
-                    entries.Add(("Настроить сезоны вручную", () => EditSeasons(title)));
                     entries.Add(("Найти в каталоге", () => AddTitle(title)));
                 }
                 if (title.CatalogId > 0) entries.Add(("Обновить список серий", () => Refresh(title)));
@@ -75,7 +75,8 @@ namespace LettList
                 {
                     var summary = new StackPanel();
                     summary.Children.Add(Text(address.Host, 18, bold: true));
-                    var open = Button("Открыть закладку", () => Launch(address), "link", "Accent", "DarkInk");
+                    var open = Button(title.Kind == "Поиск" ? "Открыть поиск" : "Открыть закладку",
+                        () => Launch(address), "link", "Accent", "DarkInk");
                     open.HorizontalAlignment = HorizontalAlignment.Left;
                     open.Margin = new Thickness(0, 12, 0, 0);
                     summary.Children.Add(open);
@@ -86,11 +87,19 @@ namespace LettList
 
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(17, 0, 0, 0) };
             info.Children.Add(Text("Прогресс просмотра", 23, bold: true));
-            var amount = Text(title.Episodes.Count > 0 ? $"{title.Seen} из {title.Episodes.Count} просмотрено" : "Список серий не задан",
-                14, "Dim", wrap: compact);
+            int seen = title.Seen, releasedCount = title.ReleasedCount;
+            var released = title.ReleasedEpisodes.ToList();
+            var amount = Text(title.PlannedCount > 0 ? $"{seen} из {releasedCount} просмотрено" :
+                title.WatchParts?.Count > 0 ? "Нет обязательных серий в доступе" : "Список серий не задан", 14, "Dim", wrap: true);
             amount.Margin = new Thickness(0, 5, 0, 0);
             info.Children.Add(amount);
-            var progress = Progress(title.Seen, title.Episodes.Count, compact ? 174 : 229);
+            if (title.ReleaseSummary is string releaseSummary)
+            {
+                var release = Text(releaseSummary, 14, "Dim", wrap: true);
+                release.Margin = new Thickness(0, 4, 0, 0);
+                info.Children.Add(release);
+            }
+            var progress = Progress(seen, releasedCount, compact ? 174 : 229);
             progress.HorizontalAlignment = HorizontalAlignment.Left;
             progress.Margin = new Thickness(0, 13, 0, 0);
             info.Children.Add(progress);
@@ -129,21 +138,29 @@ namespace LettList
                 padding: new Thickness(16), outlined: true));
 
             var nextHeading = Text("Эпизоды", 22, bold: true);
-            nextHeading.Margin = new Thickness(0, 20, 0, 10);
-            Page.Children.Add(nextHeading);
+            nextHeading.VerticalAlignment = VerticalAlignment.Center;
+            var section = Split(nextHeading, Button("План просмотра", () => EditWatchPlan(title)));
+            section.Margin = new Thickness(0, 18, 0, 8);
+            Page.Children.Add(section);
 
             var part = new StackPanel();
             episodeActions = new StackPanel();
             var feature = Text("", 16, bold: true, wrap: true);
-            if (title.Episodes.Count > 0)
+            if (released.Count > 0)
             {
-                var seasons = Choice("Сезон");
-                var values = title.Episodes.Select(e => e.Season).Distinct().ToList();
-                foreach (var s in values) seasons.Items.Add(s == 0 ? "Фильм" : s >= 1900 ? s.ToString() : "Сезон " + s);
+                var seasons = Choice("Сезон или часть");
+                var values = released.Select(e => e.Season).Distinct().ToList();
+                foreach (var s in values)
+                {
+                    var watchPart = title.Part(s);
+                    seasons.Items.Add(watchPart == null ? (s == 0 ? "Фильм" : s >= 1900 ? s.ToString() : "Сезон " + s)
+                        : (watchPart.Name ?? watchPart.Kind) +
+                            (watchPart.Required ? "" : " · необязательно"));
+                }
                 episodes = Choice("Серия");
                 episodes.Margin = new Thickness(8, 0, 0, 0);
                 AutomationName(episodes, "Серия");
-                var dropdowns = Split(seasons, episodes, new GridLength(compact ? 104 : 143), new GridLength(1, GridUnitType.Star));
+                var dropdowns = Split(seasons, episodes, new GridLength(2, GridUnitType.Star), new GridLength(3, GridUnitType.Star));
                 part.Children.Add(dropdowns);
                 feature.Margin = new Thickness(0, 14, 0, 0);
                 part.Children.Add(feature);
@@ -165,7 +182,7 @@ namespace LettList
 
                 void ChooseSeason(int season, bool renderActions)
                 {
-                    var set = title.Episodes.Where(e => e.Season == season).ToList();
+                    var set = released.Where(e => e.Season == season).ToList();
                     int preferred = set.FindIndex(e => e.Key == current?.Key);
                     if (preferred < 0) preferred = set.FindIndex(e => !title.Watched.Contains(e.Key));
                     int targetIndex = Math.Max(0, preferred);
@@ -176,7 +193,7 @@ namespace LettList
                     {
                         episodes.ItemsSource = set.Select(ep =>
                         {
-                            var label = ep.Season == 0 ? "Фильм" : $"Серия {ep.Number}";
+                            var label = ep.Season == 0 || title.Part(ep.Season)?.Kind == "Фильм" ? "Фильм" : $"Серия {ep.Number}";
                             var name = string.IsNullOrWhiteSpace(ep.Name) ? "" : " — " + ep.Name;
                             return label + name + (watched.Contains(ep.Key) ? "  ✓" : "");
                         }).ToArray();
@@ -200,13 +217,11 @@ namespace LettList
             }
             else
             {
-                var blank = Text("Найдите тайтл в каталоге или задайте количество серий вручную.", 14, "Dim", wrap: true);
+                var blank = Text(title.WaitsForRelease ? "Серии ещё не вышли." :
+                    "Добавьте серии в плане просмотра или найдите тайтл в каталоге.", 14, "Dim", wrap: true);
                 part.Children.Add(blank);
                 var setup = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
                 setup.Children.Add(Button("Найти в каталоге", () => AddTitle(title), "search"));
-                var manual = Button("Настроить серии", () => EditSeasons(title));
-                manual.Margin = new Thickness(8, 0, 0, 0);
-                setup.Children.Add(manual);
                 part.Children.Add(setup);
                 current = null;
             }
@@ -262,7 +277,9 @@ namespace LettList
                     current = wasWatched ? episode : title.Next ?? episode;
                     Save();
                     Render(false);
-                    Message(wasWatched ? "Отметка снята." : title.Next == null ? "Тайтл просмотрен." : "Серия отмечена. Выбрана следующая.");
+                    Message(wasWatched ? "Отметка снята." : title.Next != null ? "Серия отмечена. Выбрана следующая."
+                        : title.WaitsForRelease ? "Вышедшие обязательные серии отмечены. Следующие ещё не вышли."
+                        : title.Status == "done" ? "Тайтл просмотрен." : "Серия отмечена.");
                 }, "check", wasWatched ? "Raised" : "Accent", wasWatched ? "Ink" : "DarkInk");
                 actions.Children.Add(watched);
             }
@@ -311,14 +328,15 @@ namespace LettList
 
                 title.CatalogChecked = DateTime.UtcNow.Ticks;
                 var oldNext = title.Next;
-                bool wasComplete = title.Episodes.Count > 0 && oldNext == null;
-                bool changed = title.ManualEpisodes || !title.Episodes.Select(Fields).SequenceEqual(result.Select(Fields));
+                bool wasComplete = title.Status == "done";
+                bool changed = title.ManualEpisodes || !title.Episodes.Where(e => title.Part(e.Season) == null)
+                    .Select(Fields).SequenceEqual(result.Where(e => title.Part(e.Season) == null).Select(Fields));
                 if (changed) RebindEpisodes(title, result, title.ManualEpisodes);
                 if (wasComplete && title.Status == "done" && title.Next != null) title.Status = "watching";
                 if (page == "detail" && selected == title && changed)
                 {
-                    current = current?.Key == oldNext?.Key ? title.Next : title.Episodes.Find(e => e.Key == current?.Key);
-                    current = current ?? title.Next ?? title.Episodes.LastOrDefault();
+                    current = current?.Key == oldNext?.Key ? title.Next : title.ReleasedEpisodes.FirstOrDefault(e => e.Key == current?.Key);
+                    current = current ?? title.Next ?? title.ReleasedEpisodes.LastOrDefault();
                     Render(false);
                 }
                 Save();
@@ -502,47 +520,6 @@ namespace LettList
             dialog.ShowDialog();
         }
 
-        private void EditSeasons(Title title)
-        {
-            var dialog = Dialog("Сезоны и серии", 505, 337, out var panel);
-            panel.Children.Add(Text("Укажите количество серий через запятую. Например, 12, 24, 10.", 14, "Dim", wrap: true));
-            var original = string.Join(", ", title.Episodes.GroupBy(e => e.Season).Select(g => g.Max(e => e.Number)));
-            var sizes = Field(panel, "Серий по сезонам", original, 750);
-            var film = new CheckBox { Content = "Один фильм", Foreground = Brush("Ink"), IsChecked = title.Episodes.Any(e => e.Season == 0) };
-            film.Margin = new Thickness(0, 4, 0, 8);
-            film.Checked += (_, __) => sizes.IsEnabled = false;
-            film.Unchecked += (_, __) => sizes.IsEnabled = true;
-            sizes.IsEnabled = film.IsChecked != true;
-            panel.Children.Add(film);
-            var error = FormError(panel);
-            var confirm = Button("Сохранить", () =>
-            {
-                var all = new List<Episode>();
-                if (film.IsChecked == true) all.Add(Episode.Manual(0, 1));
-                else
-                {
-                    var parts = sizes.Text.Split(',');
-                    for (int i = 0; i < parts.Length; i++)
-                    {
-                        if (!int.TryParse(parts[i].Trim(), out var count) || count < 1 || count > 1000 || all.Count + count > 5000)
-                        {
-                            error.Text = "Укажите от 1 до 1000 серий в сезоне. Всего можно добавить до 5000.";
-                            return;
-                        }
-                        for (int number = 1; number <= count; number++) all.Add(Episode.Manual(i + 1, number));
-                    }
-                }
-                RebindEpisodes(title, all, matchPosition: true, manual: true);
-                current = title.Next ?? all.LastOrDefault();
-                Save();
-                dialog.Close();
-                Render(false);
-            }, "check", "Accent", "DarkInk");
-            confirm.IsDefault = true;
-            DialogActions(panel, dialog, confirm);
-            dialog.ShowDialog();
-        }
-
         private void AddTitle(Title existing = null)
         {
             var dialog = Dialog(existing == null ? "Добавить тайтл" : "Привязать к каталогу", 647, 670, out var panel);
@@ -678,7 +655,7 @@ namespace LettList
                     if (existing == null) OpenTitle(found);
                     else
                     {
-                        current = existing.Next ?? existing.Episodes.LastOrDefault();
+                        current = existing.Next ?? existing.ReleasedEpisodes.LastOrDefault();
                         Render(false);
                     }
                 }
@@ -696,6 +673,9 @@ namespace LettList
 
         private void RebindEpisodes(Title title, List<Episode> incoming, bool matchPosition, bool manual = false)
         {
+            if (title.WatchParts?.Count > 0)
+                incoming = incoming.Where(e => title.Part(e.Season) == null)
+                    .Concat(title.Episodes.Where(e => title.Part(e.Season) != null)).ToList();
             if (matchPosition)
             {
                 var previous = title.Episodes.Where(e => title.Watched.Contains(e.Key)).ToLookup(e => (e.Season, e.Number));

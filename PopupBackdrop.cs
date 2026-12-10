@@ -19,7 +19,8 @@ namespace LettList
 
         internal FrameworkElement BackdropSource { get; set; }
 
-        public double TintOpacity { get; set; } = .79;
+        private const double SamplePadding = 18;
+        public double TintOpacity { get; set; } = .87;
 
         public double Radius
         {
@@ -33,7 +34,8 @@ namespace LettList
             blurred = new Rectangle
             {
                 Fill = sample,
-                Effect = new BlurEffect { Radius = 10, RenderingBias = RenderingBias.Performance }
+                Margin = new Thickness(-SamplePadding),
+                Effect = new BlurEffect { Radius = SamplePadding, RenderingBias = RenderingBias.Performance }
             };
             Children.Add(blurred);
             tint.SetResourceReference(Border.BackgroundProperty, "Surface");
@@ -51,6 +53,7 @@ namespace LettList
 
         private void Refresh()
         {
+            if (!IsLoaded || !IsVisible) return;
             var bounds = new Rect(RenderSize);
             Clip = new RectangleGeometry(bounds, Radius, Radius);
             var root = BackdropSource ?? Application.Current.MainWindow?.Content as FrameworkElement;
@@ -67,6 +70,7 @@ namespace LettList
             Rect region;
             try
             {
+                bounds.Inflate(SamplePadding, SamplePadding);
                 var topLeft = root.PointFromScreen(PointToScreen(bounds.TopLeft));
                 var bottomRight = root.PointFromScreen(PointToScreen(bounds.BottomRight));
                 region = new Rect(topLeft, bottomRight);

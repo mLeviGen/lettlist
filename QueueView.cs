@@ -47,7 +47,7 @@ namespace LettList
             var section = new StackPanel { Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
             var sectionTitle = Text(SectionHeading(), 21, bold: true);
             section.Children.Add(sectionTitle);
-            var openHint = Text(OpenTitleHint, 12, "Dim", wrap: true);
+            var openHint = Text(OpenTitleHint + " · Перетаскивайте, чтобы менять порядок", 12, "Dim", wrap: true);
             openHint.Margin = new Thickness(0, 2, 0, 0);
             section.Children.Add(openHint);
 
@@ -72,7 +72,7 @@ namespace LettList
             line.Margin = new Thickness(0, 0, 0, 8);
             Page.Children.Add(line);
             var rows = new StackPanel();
-            var titles = library.Titles.Select(t => (Title: t, t.Category, t.Name, t.SourceUrl, t.Collection, t.Status, t.LastOpened)).ToArray();
+            var titles = library.Titles.Select(t => (Title: t, t.Id, t.Category, t.Name, t.SourceUrl, t.Collection, t.Status, t.LastOpened)).ToArray();
             int revision = 0;
             Page.Children.Add(QueueFilters(onFilterChanged: async categoryChanged =>
             {
@@ -92,7 +92,8 @@ namespace LettList
             await RefreshResultsAsync(typing: false, fade: false);
 
             string SectionHeading() =>
-                category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение" : "Сохранённые ссылки";
+                category == "Тайтлы" ? "Мои тайтлы" : category == "Чтение" ? "Чтение"
+                : category == "Поиски" ? "Поисковые ссылки" : "Сохранённые ссылки";
 
             async Task RefreshResultsAsync(bool typing, bool fade)
             {
@@ -102,6 +103,8 @@ namespace LettList
                 var group = collection;
                 var grouped = showCollections;
                 var term = search.Text.Trim();
+                var titlePositions = Rank(library.TitleOrder, area);
+                var folderPositions = Rank(library.CollectionOrder, area);
                 hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
                 try
                 {
@@ -115,13 +118,15 @@ namespace LettList
                                 (t.Name.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0 ||
                                     (t.SourceUrl?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0 ||
                                     (grouped && (t.Collection?.IndexOf(term, StringComparison.CurrentCultureIgnoreCase) ?? -1) >= 0)))
-                            .OrderBy(t => StatusOrder(t.Status))
+                            .OrderBy(t => Position(titlePositions, t.Id))
+                            .ThenBy(t => StatusOrder(t.Status))
                             .ThenByDescending(t => t.Status == "watching" ? t.LastOpened : 0)
                             .ToArray();
                         token.ThrowIfCancellationRequested();
                         var folders = grouped
                             ? matches.GroupBy(t => string.IsNullOrWhiteSpace(t.Collection) ? "" : t.Collection)
-                                .OrderBy(g => g.Key.Length == 0)
+                                .OrderBy(g => Position(folderPositions, g.Key))
+                                .ThenBy(g => g.Key.Length == 0)
                                 .ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
                                 .Select(g => (g.Key, Titles: g.Select(t => t.Title).ToArray())).ToArray()
                             : null;
@@ -191,7 +196,7 @@ namespace LettList
                 types.Width = compact ? 115 : 137;
                 types.Height = 34;
                 types.Margin = new Thickness(0, 0, 8, 8);
-                types.ItemsSource = new[] { "Тайтлы", "Чтение", "Ссылки" };
+                types.ItemsSource = new[] { "Тайтлы", "Чтение", "Поиски", "Ссылки" };
                 types.SelectedItem = category;
                 ApplySelection(types, () =>
                 {
@@ -235,8 +240,7 @@ namespace LettList
                     StyleViewMode(allButton, !showCollections);
                     StyleViewMode(collectionsButton, showCollections);
 
-                    var groups = library.Titles.Where(t => t.Category == category && !string.IsNullOrWhiteSpace(t.Collection))
-                        .Select(t => t.Collection).Distinct().OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                    var groups = OrderedCollections(category).Where(name => name.Length > 0).ToList();
                     if (collection != null && !groups.Contains(collection)) collection = null;
                     collectionsPicker.ItemsSource = new[] { "Все подборки" }.Concat(groups).ToArray();
                     collectionsPicker.SelectedIndex = groups.IndexOf(collection) + 1;
@@ -343,6 +347,7 @@ namespace LettList
                     ("Удалить подборку и записи", () => RemoveCollection(name)))
                 : CreateMenu(
                     ("Назначить подборку", () => EditCollection("")));
+            EnableQueueDrag(expander, null, name);
             return expander;
         }
 
@@ -398,6 +403,15 @@ namespace LettList
                 }
                 foreach (var cat in categories)
                 {
+                    if (library.CollectionOrder?.TryGetValue(cat, out var order) == true)
+                    {
+                        int index = order.IndexOf(existingName);
+                        if (index >= 0)
+                        {
+                            order[index] = next;
+                            library.CollectionOrder[cat] = order.Distinct().ToList();
+                        }
+                    }
                     if (expandedCollections.Remove((cat, existingName)))
                         expandedCollections.Add((cat, next));
                 }
@@ -520,7 +534,7 @@ namespace LettList
                 summary.Visibility = Visibility.Visible;
                 AutomationProperties.SetItemStatus(details, "Раскрыто");
             }
-            var border = Card(card, radius: 22, padding: new Thickness(7), outlined: false);
+            var border = Card(card, radius: 22, padding: new Thickness(7), outlined: true);
             border.RenderTransformOrigin = new Point(.5, .5);
             border.RenderTransform = scale;
             border.MaxWidth = 560;
@@ -745,13 +759,14 @@ namespace LettList
             var indicator = Row();
             if (!insideFolder)
             {
-                if (!compact && title.Episodes.Count > 0)
+                int released = title.ReleasedCount;
+                if (!compact && released > 0)
                 {
                     int seen = title.Seen;
-                    var meter = Progress(seen, title.Episodes.Count, 58);
+                    var meter = Progress(seen, released, 58);
                     meter.Margin = new Thickness(0, 0, 8, 0);
                     indicator.Children.Add(meter);
-                    var number = Text($"{seen} / {title.Episodes.Count}", 12, "Dim");
+                    var number = Text($"{seen} / {released}", 12, "Dim");
                     number.Width = 70;
                     indicator.Children.Add(number);
                 }
@@ -779,13 +794,14 @@ namespace LettList
             menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
             AddMenuItem("Редактировать", () => EditTitle(title));
             AddMenuItem("Открыть карточку", () => OpenTitle(title));
-            if (title.Category != "Ссылки")
+            if (title.CanHaveCover)
                 AddMenuItem("Найти обложку", () => QueueCover(title, retry: true, feedback: true));
             menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
             AddMenuItem("Удалить из очереди", () => RemoveTitle(title));
             menu.Opened += (_, __) => summary.Header = TitleSummary(title, title.Next);
             menu.Closed += (_, __) => summary.Header = null;
             row.ContextMenu = menu;
+            EnableQueueDrag(row, title, null);
             return row;
 
             void AddMenuItem(string label, Action action)
@@ -816,6 +832,7 @@ namespace LettList
                 var progress = Text(StatusName(title) + " · " + title.Progress, 12, "Dim", wrap: true);
                 progress.Margin = new Thickness(0, 4, 0, 0);
                 labels.Children.Add(progress);
+                if (title.ReleaseSummary is string summary) labels.Children.Add(Text(summary, 12, "Dim", wrap: true));
                 if (next != null) labels.Children.Add(Text(next.Label, 12, "Ink", wrap: true));
             }
             return Split(cover, labels, GridLength.Auto, new GridLength(1, GridUnitType.Star));
@@ -830,6 +847,8 @@ namespace LettList
             var last = library.History.Where(h => h.Action == "watched" && titles.TryGetValue(h.TitleId, out var t) &&
                 t.Watched.Contains(h.EpisodeKey)).OrderByDescending(h => h.At).FirstOrDefault();
             var title = last == null ? watched.OrderByDescending(t => t.LastOpened).First() : titles[last.TitleId];
+            if (title.WatchParts?.Count > 0)
+                return (title, title.Next ?? title.RequiredEpisodes.LastOrDefault(e => title.Watched.Contains(e.Key)));
             var lastIndex = last == null ? -1 : title.Episodes.FindIndex(e => e.Key == last.EpisodeKey);
             if (lastIndex < 0) lastIndex = title.Episodes.FindLastIndex(e => title.Watched.Contains(e.Key));
             var resume = title.Episodes.Skip(lastIndex + 1).FirstOrDefault(e => !title.Watched.Contains(e.Key)) ??

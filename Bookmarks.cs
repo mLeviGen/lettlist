@@ -40,6 +40,7 @@ namespace LettList
             if (string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
                 return ReadText(File.ReadLines(path));
             var folder = new List<string>();
+            var dividers = new Stack<string>();
             var result = new List<Bookmark>();
             string pendingFolder = null;
             string divider = null;
@@ -52,25 +53,30 @@ namespace LettList
                         pendingFolder = label;
                         break;
                     case "DL":
-                        divider = null;
                         if (!tag.Groups["end"].Success)
                         {
+                            dividers.Push(divider);
+                            divider = null;
                             folder.Add(pendingFolder);
                             pendingFolder = null;
                         }
-                        else if (folder.Count > 0) folder.RemoveAt(folder.Count - 1);
+                        else if (folder.Count > 0)
+                        {
+                            folder.RemoveAt(folder.Count - 1);
+                            divider = dividers.Pop();
+                        }
                         break;
                     case "A":
                         var href = Href.Match(tag.Groups["attrs"].Value);
                         if (!href.Success) break;
                         var raw = WebUtility.HtmlDecode(href.Groups.Cast<Group>().Skip(1).First(g => g.Success).Value);
-                        var url = Links.Parse(raw);
-                        if (url == null) break;
-                        if (url.AbsoluteUri == "http://./")
+                        if (IsDivider(raw))
                         {
                             divider = DividerName(label);
                             break;
                         }
+                        var url = Links.Parse(raw);
+                        if (url == null) break;
                         result.Add(new Bookmark
                         {
                             Name = string.IsNullOrWhiteSpace(label) ? url.Host : label,
@@ -107,13 +113,10 @@ namespace LettList
                 {
                     foreach (Match match in markdown)
                     {
-                        var link = Links.Parse(match.Groups["url"].Value);
-                        if (link == null) continue;
+                        var address = match.Groups["url"].Value;
                         var label = match.Groups["label"].Value.Trim();
-                        if (link.AbsoluteUri == "http://./")
-                            ApplyDivider(label);
-                        else
-                            AddItem(link, label, GuessKind(link));
+                        if (IsDivider(address)) ApplyDivider(label);
+                        else if (Links.Parse(address) is Uri link) AddItem(link, label, GuessKind(link));
                     }
                     continue;
                 }
@@ -126,15 +129,16 @@ namespace LettList
                 }
 
                 var columns = line.Split('\t');
-                var uri = Links.Parse(columns.Last());
-                if (uri == null) continue;
-                if (uri.AbsoluteUri == "http://./")
+                if (IsDivider(columns.Last()))
                 {
                     ApplyDivider(columns.Length >= 2 ? columns[0].Trim() : "");
                     continue;
                 }
+                var uri = Links.Parse(columns.Last());
+                if (uri == null) continue;
 
-                var kind = columns.Length == 3 && Kinds.Contains(columns[1].Trim()) ? columns[1].Trim() : GuessKind(uri);
+                var kind = GuessKind(uri);
+                if (kind != "Поиск" && columns.Length == 3 && Kinds.Contains(columns[1].Trim())) kind = columns[1].Trim();
                 var name = columns.Length >= 2 ? columns[0].Trim() : "";
                 AddItem(uri, name, kind);
             }
@@ -172,11 +176,14 @@ namespace LettList
             }
         }
 
+        private static bool IsDivider(string address) =>
+            string.Equals(address.Trim(), "http://./", StringComparison.OrdinalIgnoreCase);
+
         private static string GuessKind(Uri uri)
         {
             var host = uri.Host.ToLowerInvariant();
+            if (SearchTerm(uri) != null) return "Поиск";
             if (uri.AbsolutePath == "/") return "Ссылка";
-            if (host.StartsWith("www.google.") && uri.AbsolutePath == "/search") return "Поиск";
             if (host.StartsWith("ranobelib.")) return "Ранобэ";
             if (host.StartsWith("mangalib.") || host.Contains(".mintmanga.")) return "Манга";
             if (host.Contains("yummyani") || host.Contains("anilibria") || host.Contains("anitube") ||
@@ -188,7 +195,7 @@ namespace LettList
         private static string InferName(Uri uri, string kind)
         {
             if (kind == "Ссылка") return uri.Host;
-            if (kind == "Поиск") return HttpUtility.ParseQueryString(uri.Query)["q"] ?? uri.Host;
+            if (kind == "Поиск") return SearchTerm(uri) ?? uri.Host;
             var segments = uri.AbsolutePath.Trim('/').Split('/');
             string slug = Uri.UnescapeDataString(segments.Last());
             if (kind == "Манга" || kind == "Ранобэ")
@@ -200,6 +207,22 @@ namespace LettList
             slug = Regex.Replace(slug, @"^(?:z?\d+-+)|(?:-\d{4}-\d{2}-\d{2})$|(?:-[a-z]{1,2}\d)$", "", RegexOptions.IgnoreCase);
             slug = Regex.Replace(slug, @"[-_]+", " ").Trim();
             return slug.Length == 0 ? uri.Host : char.ToUpperInvariant(slug[0]) + slug.Substring(1);
+        }
+
+        internal static string SearchTerm(Uri uri)
+        {
+            if (uri == null) return null;
+            var host = uri.Host.ToLowerInvariant();
+            if (host.StartsWith("www.", StringComparison.Ordinal)) host = host.Substring(4);
+            var path = uri.AbsolutePath.TrimEnd('/');
+            string key = null;
+            if (path == "/search" && (host.StartsWith("google.", StringComparison.Ordinal) || host == "bing.com")) key = "q";
+            if (path == "/search" && host.StartsWith("yandex.", StringComparison.Ordinal)) key = "text";
+            if (path.Length == 0 && host == "duckduckgo.com") key = "q";
+            if (path == "/results" && host == "youtube.com") key = "search_query";
+            if (key == null) return null;
+            var value = HttpUtility.ParseQueryString(uri.Query)[key]?.Trim();
+            return string.IsNullOrEmpty(value) ? null : value;
         }
     }
 
@@ -220,6 +243,7 @@ namespace LettList
 
         public static Uri ForEpisode(Title title, Episode episode)
         {
+            if (episode?.Season < 0) return null;
             var link = title.Link;
             if (episode != null)
                 link = link?.Replace("{season}", episode.Season.ToString(System.Globalization.CultureInfo.InvariantCulture))

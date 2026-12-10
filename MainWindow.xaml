@@ -89,10 +89,10 @@
                                          ViewboxUnits="Absolute" Stretch="Fill"/>
                         </Rectangle.Fill>
                         <Rectangle.Effect>
-                            <BlurEffect Radius="10" RenderingBias="Performance"/>
+                            <BlurEffect Radius="15" RenderingBias="Performance"/>
                         </Rectangle.Effect>
                     </Rectangle>
-                    <Border Background="{DynamicResource Ground}" Opacity=".82" IsHitTestVisible="False"/>
+                    <Border Background="{DynamicResource Ground}" Opacity=".86" IsHitTestVisible="False"/>
                     <Grid x:Name="PageHeader" Margin="0,55,24,11"/>
                 </Grid>
             </Grid>
@@ -106,7 +106,7 @@
                     <TranslateTransform x:Name="FeedbackOffset"/>
                 </TransformGroup>
             </Grid.RenderTransform>
-            <local:PopupBackdrop x:Name="FeedbackBackdrop" Radius="18" TintOpacity=".82"/>
+            <local:PopupBackdrop x:Name="FeedbackBackdrop" Radius="18" TintOpacity=".88"/>
             <Border CornerRadius="18" Background="Transparent" Padding="18,10">
                 <TextBlock x:Name="FeedbackText" TextWrapping="Wrap" MaxWidth="520" FontWeight="SemiBold"/>
             </Border>

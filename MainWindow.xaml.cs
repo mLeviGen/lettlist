@@ -95,6 +95,8 @@ namespace LettList
             StickyHeader.SizeChanged += (_, __) => UpdateHeaderBackdrop();
             PageScroll.ScrollChanged += (_, __) => HeaderBlur.Visibility =
                 PageScroll.VerticalOffset > 0 ? Visibility.Visible : Visibility.Hidden;
+            PageScroll.AllowDrop = true;
+            PageScroll.AddHandler(DragDrop.PreviewDragOverEvent, new DragEventHandler(ScrollQueueDuringDrag), true);
             StickyHeader.PreviewMouseWheel += (_, e) =>
             {
                 if (e.Handled || PageScroll.ScrollableHeight == 0) return;
@@ -302,7 +304,7 @@ namespace LettList
             CloseWindowMenu();
             page = target;
             selected = title;
-            current = episode ?? title?.Next ?? title?.Episodes.LastOrDefault();
+            current = episode ?? title?.Next ?? title?.ReleasedEpisodes.LastOrDefault();
             Render(animate: animate);
         }
 
@@ -902,7 +904,7 @@ namespace LettList
             }
             else if (page == "detail" && selected == title)
             {
-                current = title.Next ?? title.Episodes.LastOrDefault();
+                current = title.Next ?? title.ReleasedEpisodes.LastOrDefault();
                 Render(false);
             }
         }
