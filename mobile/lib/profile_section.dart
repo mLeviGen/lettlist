@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:letthub_sdk/letthub_sdk.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -76,7 +75,6 @@ class ProfileSection extends StatefulWidget {
 }
 
 class _ProfileSectionState extends State<ProfileSection> {
-  final _picker = ImagePicker();
   bool _avatarBusy = false;
   bool _syncing = false;
   bool _openingPair = false;
@@ -93,14 +91,7 @@ class _ProfileSectionState extends State<ProfileSection> {
     if (widget.onPickAvatar != null) {
       return widget.onPickAvatar!();
     }
-    final picked = await _picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 256,
-      maxHeight: 256,
-      imageQuality: 85,
-    );
-    if (picked == null) return null;
-    return Uint8List.fromList(await picked.readAsBytes());
+    return device.invokeMethod<Uint8List>('pickAvatar');
   }
 
   Future<void> _changeAvatar() async {
@@ -120,6 +111,14 @@ class _ProfileSectionState extends State<ProfileSection> {
         showTopToast(
           context,
           'Выбор фото недоступен на этом устройстве.',
+          error: true,
+        );
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        showTopToast(
+          context,
+          e.message ?? 'Не удалось выбрать фото.',
           error: true,
         );
       }
