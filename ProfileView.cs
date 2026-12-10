@@ -245,6 +245,8 @@ namespace LettList
             actionsPanel.Children.Add(ProfileDivider());
             actionsPanel.Children.Add(ProfileRow("Устройства", "devices", countAndChevron, ShowLettIdDevicesDialog));
             actionsPanel.Children.Add(ProfileDivider());
+            actionsPanel.Children.Add(ProfileRow("Управлять аккаунтом", "link", Ui.Icon("chevron", 20, "Dim"), () => Launch(Hub)));
+            actionsPanel.Children.Add(ProfileDivider());
             actionsPanel.Children.Add(ProfileRow("Выйти", "logout", new Border(), ConfirmAndLogoutLettId, ink: "Error"));
 
             var actionsCard = Card(actionsPanel, radius: 22, padding: new Thickness(6), outlined: true);

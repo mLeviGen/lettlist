@@ -1,21 +1,33 @@
-# Watch Queue Tracker (Firefox Extension)
+# LettList Tracker (Firefox Desktop и Android)
 
-Lightweight local Firefox WebExtension that tracks HTML5 `<video>` playback across top-level pages and cross-origin player iframes, detects season/episode numbers, and reports progress to the local desktop watch queue tracker at `http://127.0.0.1:4536`.
+Расширение для Firefox на ПК и Android: отслеживает HTML5 `<video>`, определяет номер сезона/серии и автоматически засчитывает время просмотра и отметку серий (на 85% или по завершении) в библиотеку LettList.
 
-## Install in Firefox
+## Режимы работы
 
-1. Open `about:debugging#/runtime/this-firefox` in Firefox.
-2. Click **Load Temporary Add-on...**.
-3. Select `extension/manifest.json` from this repository.
+1. **LettID (облако — рекомендуется для телефона и ПК):**
+   - Работает напрямую через `https://hub.lettcups.top` без локального сервера.
+   - Прогресс просмотра, минуты и отметки серий сразу синхронизируются между Firefox Android, приложением LettList на телефоне и LettList на ПК.
+   - Подключение: в окне расширения выберите **LettID (облако)** → введите **6-значный код** (создаётся в LettList → Настройки → Подключение → Подключить устройство) или **логин и пароль**.
+2. **Локально (ПК):**
+   - Классический режим через `http://127.0.0.1:4536`.
+   - В десктопном LettList откройте **☰ → Трекер браузера**, скопируйте токен и вставьте его в окно расширения.
 
-## Connect to the Desktop App
+## Установка на Firefox Desktop (для проверки)
 
-1. Open the desktop app and go to **☰ → Трекер браузера**.
-2. Copy the local access token shown in the app.
-3. Click the **Watch Queue Tracker** icon in the Firefox toolbar.
-4. Paste the token into the **Токен доступа** field and click **Сохранить и проверить**.
-5. Once the status badge shows **Подключено**, playback tracking is active.
+1. Откройте `about:debugging#/runtime/this-firefox`.
+2. Нажмите **Загрузить временное дополнение…**.
+3. Выберите `extension/manifest.json`.
 
-## Privacy
+## Установка на Firefox Android
 
-All playback heartbeats are sent exclusively to `http://127.0.0.1:4536` on your local machine. No external servers are contacted.
+Обычный Firefox для Android позволяет устанавливать только дополнения, подписанные Mozilla (включая **Self-distributed / unlisted** — без публикации в публичном каталоге):
+
+1. Упакуйте содержимое папки `extension/` в ZIP-архив (чтобы `manifest.json` лежал в корне архива).
+2. Загрузите архив на https://addons.mozilla.org/developers/addon/submit/distribution, выбрав **On your own** (Self-distributed), и скачайте подписанный `.xpi`.
+3. В Firefox на Android откройте **Настройки → О Firefox** и нажмите **5 раз на логотип Firefox**, чтобы включить меню разработчика.
+4. Вернитесь в **Настройки → Установить дополнение из файла** (Install extension from file) и выберите скачанный `.xpi`.
+5. Откройте меню **Расширения → LettList Tracker** и войдите по 6-значному коду или паролю LettID.
+
+## Приватность
+
+В режиме **LettID** расширение обращается только к `https://hub.lettcups.top`; в локальном режиме — только к `http://127.0.0.1:4536`. Сайты из стандартного списка исключений (`youtube.com`, `youtu.be`, `youtube-nocookie.com`) не отслеживаются.

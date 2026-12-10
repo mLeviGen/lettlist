@@ -659,6 +659,19 @@ class MobileLibrary extends ChangeNotifier {
     }
   }
 
+  Future<void> removeHubDevice(String deviceId) async {
+    if (!hubConnected) return;
+    await _hub.revokeDevice(deviceId);
+    if (_disposed) return;
+    if (_hubDevices != null) {
+      _hubDevices = [
+        for (final d in _hubDevices!)
+          if (d.id != deviceId) d,
+      ];
+    }
+    _notify();
+  }
+
   Future<List<({String id, String platform})>?> profileDevices() async {
     final config = _config;
     if (hubConnected) {

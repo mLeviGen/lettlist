@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -20,6 +21,7 @@ namespace LettList
         private static readonly Version Installed = Version.Parse(typeof(App).Assembly.GetName().Version.ToString(3));
         private Button maximizeButton;
         private bool captionHookAttached;
+        private bool showAllThemes;
 
         private void InitializeCaption()
         {
@@ -313,8 +315,7 @@ namespace LettList
         {
             RenderProfile();
             SettingsSection("Тема", 28);
-            var cards = new UniformGrid { Columns = compact ? 2 : 3, Margin = new Thickness(-4, 0, -4, 0) };
-            foreach (var preset in ThemePreset.All)
+            Button ThemeCard(ThemePreset preset)
             {
                 var active = (library.ThemeId ?? "silver") == preset.Id;
                 var surface = new StackPanel();
@@ -355,9 +356,36 @@ namespace LettList
                 option.Margin = new Thickness(4, 0, 4, 8);
                 option.BorderBrush = Brush(active ? "Accent" : "Edge");
                 option.Content = surface;
-                cards.Children.Add(option);
+                return option;
             }
-            Page.Children.Add(cards);
+
+            const int previewCount = 4;
+            var previewThemes = ThemePreset.All.Take(previewCount).ToArray();
+            var previewGrid = new UniformGrid { Columns = compact ? 2 : Math.Min(4, previewThemes.Length), Margin = new Thickness(-4, 0, -4, 0) };
+            foreach (var preset in previewThemes)
+                previewGrid.Children.Add(ThemeCard(preset));
+            Page.Children.Add(previewGrid);
+
+            var extraThemes = ThemePreset.All.Skip(previewCount).ToArray();
+            if (extraThemes.Length > 0)
+            {
+                var toggleThemes = Button(showAllThemes ? "Свернуть" : "Все темы", () =>
+                {
+                    showAllThemes = !showAllThemes;
+                    Render(false, animate: false);
+                }, showAllThemes ? "up" : "down", background: "Surface");
+                toggleThemes.HorizontalAlignment = HorizontalAlignment.Center;
+                toggleThemes.Margin = new Thickness(0, 6, 0, 10);
+                Page.Children.Add(toggleThemes);
+
+                if (showAllThemes)
+                {
+                    var extraGrid = new UniformGrid { Columns = compact ? 2 : 3, Margin = new Thickness(-4, 0, -4, 0) };
+                    foreach (var preset in extraThemes)
+                        extraGrid.Children.Add(ThemeCard(preset));
+                    Page.Children.Add(extraGrid);
+                }
+            }
 
             SettingsSection("Левое меню", 20);
             var position = Row(RailPosition("Сверху", false), RailPosition("По центру", true));

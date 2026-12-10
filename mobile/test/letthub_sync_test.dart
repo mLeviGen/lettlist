@@ -290,6 +290,40 @@ void main() {
       final dir = Directory.systemTemp.createTempSync('lettlist-hub-ui-');
       final storage = MemorySessionStorage();
 
+      var devices = [
+        {
+          'id': 'd1',
+          'name': 'Мой Pixel',
+          'platform': 'android',
+          'lanUrls': <String>[],
+          'firstSeen': 1_700_000_000_000,
+          'lastSeen': 1_700_000_000_000,
+          'current': true,
+          'apps': ['lettlist'],
+        },
+        {
+          'id': 'd2',
+          'name': 'Рабочий ПК',
+          'platform': 'windows',
+          'lanUrls': <String>[],
+          'firstSeen': 1_700_000_000_000,
+          'lastSeen': 1_700_000_100_000,
+          'current': false,
+          'apps': ['lettlist'],
+        },
+        {
+          'id': 'd3',
+          'name': 'Старый планшет',
+          'platform': 'android',
+          'lanUrls': <String>[],
+          'firstSeen': 1_600_000_000_000,
+          'lastSeen': 1_600_000_000_000,
+          'current': false,
+          'apps': ['lettlist'],
+        },
+      ];
+      final deletedDevices = <String>[];
+
       final mock = MockClient((req) async {
         if (req.method == 'GET' && req.url.path == '/api/me') {
           return _jsonResp({
@@ -333,28 +367,17 @@ void main() {
           return _jsonResp({'version': 1});
         }
         if (req.method == 'GET' && req.url.path == '/api/devices') {
-          return _jsonResp([
-            {
-              'id': 'd1',
-              'name': 'Мой Pixel',
-              'platform': 'android',
-              'lanUrls': [],
-              'firstSeen': 1_700_000_000_000,
-              'lastSeen': 1_700_000_000_000,
-              'current': true,
-              'apps': ['lettlist'],
-            },
-            {
-              'id': 'd2',
-              'name': 'Рабочий ПК',
-              'platform': 'windows',
-              'lanUrls': [],
-              'firstSeen': 1_700_000_000_000,
-              'lastSeen': 1_700_000_100_000,
-              'current': false,
-              'apps': ['lettlist'],
-            },
-          ]);
+          return _jsonResp(devices);
+        }
+        if (req.method == 'DELETE' &&
+            req.url.path.startsWith('/api/devices/')) {
+          final id = req.url.path.substring('/api/devices/'.length);
+          if (id == 'd3') {
+            return _jsonResp({'error': 'forbidden'}, 403);
+          }
+          deletedDevices.add(id);
+          devices = devices.where((d) => d['id'] != id).toList();
+          return http.Response('', 204);
         }
         if (req.method == 'POST' && req.url.path == '/api/pair/code') {
           return _jsonResp({
@@ -403,7 +426,8 @@ void main() {
       expect(find.text('Алиса'), findsOneWidget);
       expect(find.text('@alice'), findsOneWidget);
       expect(find.text('Онлайн'), findsOneWidget);
-      expect(find.text('2'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      expect(find.text('Управлять аккаунтом'), findsOneWidget);
 
       // Inspect Connection + Pair QR offer.
       await tester.tap(find.text('Подключение'));
@@ -418,14 +442,28 @@ void main() {
       await tester.tap(find.byTooltip('Закрыть').last);
       await tester.pumpAndSettle();
 
-      // Inspect Devices modal.
+      // Inspect Devices modal, delete a device, and verify 403 handling on clean-inactive.
       await tester.tap(find.text('Устройства'));
       await tester.pumpAndSettle();
       expect(find.text('Это устройство'), findsOneWidget);
       expect(find.text('Рабочий ПК'), findsOneWidget);
-      expect(find.text('Управление сеансами в LettHub'), findsOneWidget);
+      expect(find.text('Старый планшет'), findsOneWidget);
+      expect(find.text('Убрать неактивные'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Убрать').first);
+      await tester.pumpAndSettle();
+      expect(deletedDevices, ['d2']);
+      expect(find.text('Рабочий ПК'), findsNothing);
+
+      // Single remaining inactive device still triggers delete icon -> 403 shows clear toast.
+      await tester.tap(find.byTooltip('Убрать').first);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
+      expect(find.text('2'), findsOneWidget);
 
       // Logout with confirmation.
       await tester.tap(find.text('Выйти'));
@@ -589,6 +627,7 @@ void main() {
         ),
         initialServerUrl: 'https://hub.lettcups.top',
       );
+
       final mock = MockClient((req) async {
         if (req.method == 'GET' && req.url.path == '/api/me') {
           return _jsonResp({

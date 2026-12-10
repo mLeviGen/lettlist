@@ -351,6 +351,61 @@ class _ProfileSectionState extends State<ProfileSection> {
     }
   }
 
+  bool _devicesBusy = false;
+
+  Future<void> _deleteDevice(BuildContext sheetCtx, String deviceId) async {
+    if (_devicesBusy) return;
+    _devicesBusy = true;
+    try {
+      await widget.library.removeHubDevice(deviceId);
+    } on ApiException catch (e) {
+      if (sheetCtx.mounted) {
+        final msg = e.statusCode == 403
+            ? 'Для удаления устройств откройте «Управлять аккаунтом».'
+            : e.localizedMessage;
+        showTopToast(sheetCtx, msg, error: true);
+      }
+    } finally {
+      _devicesBusy = false;
+    }
+  }
+
+  Future<void> _cleanInactiveDevices(
+    BuildContext sheetCtx,
+    List<Device> others,
+  ) async {
+    if (_devicesBusy) return;
+    _devicesBusy = true;
+    try {
+      final cutoff = DateTime.now()
+          .subtract(const Duration(minutes: 30))
+          .millisecondsSinceEpoch;
+      var removed = 0;
+      String? forbiddenMsg;
+      for (final d in others.where((d) => d.lastSeen < cutoff)) {
+        try {
+          await widget.library.removeHubDevice(d.id);
+          removed++;
+        } on ApiException catch (e) {
+          if (e.statusCode == 403) {
+            forbiddenMsg =
+                'Для удаления устройств откройте «Управлять аккаунтом».';
+            break;
+          }
+        }
+      }
+      if (sheetCtx.mounted) {
+        showTopToast(
+          sheetCtx,
+          forbiddenMsg ?? 'Убрано устройств: $removed',
+          error: forbiddenMsg != null,
+        );
+      }
+    } finally {
+      _devicesBusy = false;
+    }
+  }
+
   Future<void> _manageDevices() {
     unawaited(widget.library.fetchHubDevices());
     return _showSheet(
@@ -382,7 +437,7 @@ class _ProfileSectionState extends State<ProfileSection> {
               ),
               child: ListView(
                 shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
+                padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
                 children: [
                   const Padding(
                     padding: EdgeInsets.fromLTRB(12, 0, 12, 4),
@@ -394,6 +449,19 @@ class _ProfileSectionState extends State<ProfileSection> {
                       ),
                     ),
                   ),
+                  if (others.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                      child: FilledButton.tonalIcon(
+                        icon: const Icon(
+                          Icons.cleaning_services_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('Убрать неактивные'),
+                        onPressed: () =>
+                            unawaited(_cleanInactiveDevices(ctx, others)),
+                      ),
+                    ),
                   ListTile(
                     leading: Icon(Icons.smartphone_rounded, color: lt.accent),
                     title: Text(
@@ -422,15 +490,12 @@ class _ProfileSectionState extends State<ProfileSection> {
                       ),
                       title: Text(d.name.isNotEmpty ? d.name : d.platform),
                       subtitle: Text('Был в сети: ${seen(d.lastSeen)}'),
+                      trailing: IconButton(
+                        tooltip: 'Убрать',
+                        icon: Icon(Icons.delete_outline_rounded, color: lt.dim),
+                        onPressed: () => unawaited(_deleteDevice(ctx, d.id)),
+                      ),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                    child: OutlinedButton.icon(
-                      onPressed: _openLettHubWeb,
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: const Text('Управление сеансами в LettHub'),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -747,6 +812,17 @@ class _ProfileSectionState extends State<ProfileSection> {
                     ],
                   ),
                   onTap: _manageDevices,
+                ),
+                Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                ListTile(
+                  leading: Icon(Icons.open_in_new_rounded, color: lt.dim),
+                  title: const Text('Управлять аккаунтом'),
+                  trailing: Icon(
+                    Icons.chevron_right_rounded,
+                    color: lt.dim,
+                    size: 22,
+                  ),
+                  onTap: _openLettHubWeb,
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(

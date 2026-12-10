@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Watch Queue Tracker",
-  "version": "0.1.0",
-  "description": "Tracks watched video minutes and episode progress locally for the desktop watch queue app.",
+  "name": "LettList Tracker",
+  "version": "0.2.0",
+  "description": "Автоматически учитывает просмотр видео и синхронизирует прогресс с LettList через LettHub или локальный трекер.",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -11,21 +11,25 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "watch-queue-tracker@local",
+      "id": "lettlist-tracker@lettcups.top",
       "strict_min_version": "109.0"
+    },
+    "gecko_android": {
+      "strict_min_version": "120.0"
     }
   },
   "permissions": [
     "storage",
     "tabs",
+    "https://hub.lettcups.top/*",
     "http://127.0.0.1:4536/*"
   ],
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["letthub_tracker.js", "background.js"]
   },
   "browser_action": {
     "default_popup": "popup.html",
-    "default_title": "Watch Queue Tracker",
+    "default_title": "LettList Tracker",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

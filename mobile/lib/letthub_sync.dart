@@ -104,6 +104,33 @@ typedef LettHubSyncOutcome = ({
 });
 
 class LettHubSyncAdapter {
+  static DeviceMetadata _detectDeviceMetadata() {
+    var plat = 'dart';
+    try {
+      plat = Platform.operatingSystem;
+    } on Object {
+      plat = 'dart';
+    }
+    var host = '';
+    try {
+      host = Platform.localHostname.trim();
+    } on Object {
+      host = '';
+    }
+    final lower = host.toLowerCase();
+    if (host.isEmpty ||
+        lower == 'localhost' ||
+        lower == '127.0.0.1' ||
+        lower == '::1') {
+      final fallback = Platform.isAndroid
+          ? 'Android'
+          : (Platform.isIOS ? 'iPhone' : plat);
+      return DeviceMetadata(name: 'LettList ($fallback)', platform: plat);
+    }
+    if (host.length > 48) host = host.substring(0, 48);
+    return DeviceMetadata(name: 'LettList ($host)', platform: plat);
+  }
+
   LettHubSyncAdapter({
     required SessionStorage storage,
     http.Client? httpClient,
@@ -112,7 +139,7 @@ class LettHubSyncAdapter {
          appId: 'lettlist',
          storage: storage,
          httpClient: httpClient,
-         deviceMetadata: DeviceMetadata.detect(appLabel: 'LettList'),
+         deviceMetadata: _detectDeviceMetadata(),
          onSessionExpired: onSessionExpired,
        );
 
@@ -208,6 +235,8 @@ class LettHubSyncAdapter {
   Future<void> deleteAvatar() => _client.deleteAvatar();
 
   Future<List<Device>> listDevices() => _client.listDevices();
+
+  Future<void> revokeDevice(String deviceId) => _client.revokeDevice(deviceId);
 
   Future<Device> updateCurrentDevice({String? name}) =>
       _client.updateCurrentDevice(name: name);

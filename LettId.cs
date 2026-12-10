@@ -386,6 +386,40 @@ namespace LettList
             catch (Exception ex) when (HubFailure(ex)) { }
         }
 
+        private async Task<(bool Ok, string Error)> DeleteLettIdDeviceAsync(string deviceId)
+        {
+            var session = lettId;
+            if (session == null || string.IsNullOrEmpty(deviceId)) return (false, null);
+            try
+            {
+                if (!await EnsureValidLettIdToken(session) || lettId != session) return (false, null);
+                var path = "/api/devices/" + Uri.EscapeDataString(deviceId);
+                using var response = await HubRequest(HttpMethod.Delete, path, token: session.accessToken);
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    if (!await RefreshLettId(session) || lettId != session) return (false, "Сессия истекла.");
+                    using var retry = await HubRequest(HttpMethod.Delete, path, token: session.accessToken);
+                    return await HandleDeleteDeviceResponse(retry, session, deviceId);
+                }
+                return await HandleDeleteDeviceResponse(response, session, deviceId);
+            }
+            catch (Exception ex) when (HubFailure(ex))
+            {
+                return (false, "Не удалось удалить устройство.");
+            }
+        }
+
+        private async Task<(bool Ok, string Error)> HandleDeleteDeviceResponse(HttpResponseMessage response, HubSession session, string deviceId)
+        {
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+                return (false, "Для удаления устройств нужен доступ account — удалите в «Управлять аккаунтом».");
+            if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+                return (false, await ReadHubErrorAsync(response));
+            if (lettId == session && hubDevices != null)
+                hubDevices = hubDevices.Where(d => d.id != deviceId).ToArray();
+            return (true, null);
+        }
+
         private async void SyncLettId(bool report = false) => await SyncLettIdAsync(report);
 
         private async Task SyncLettIdAsync(bool report = false)
@@ -1257,12 +1291,18 @@ namespace LettList
         private void ShowLettIdDevicesDialog()
         {
             if (lettId == null) return;
-            var modal = Dialog("Устройства", 440, 480, out var panel);
+            var modal = Dialog("Устройства", 460, 520, out var panel);
             var closed = false;
             modal.Closed += (_, __) => closed = true;
 
-            var listPanel = new StackPanel();
+            var feedback = FormError(panel);
+            feedback.Margin = new Thickness(0, 0, 0, 6);
+            feedback.Visibility = Visibility.Collapsed;
+
+            var listPanel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
             panel.Children.Add(listPanel);
+
+            var busy = false;
 
             string FormatSeen(long ms)
             {
@@ -1271,7 +1311,15 @@ namespace LettList
                 return dt.ToString("dd.MM.yyyy HH:mm", CultureInfo.InvariantCulture);
             }
 
-            FrameworkElement DeviceTile(string iconName, string iconColor, string title, string subtitle)
+            void ShowInfo(string message, bool isError = false)
+            {
+                if (closed) return;
+                feedback.Text = message ?? "";
+                feedback.Foreground = Brush(isError ? "Error" : "Ink");
+                feedback.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            FrameworkElement DeviceTile(string iconName, string iconColor, string title, string subtitle, Button trailing = null)
             {
                 var leading = Ui.Icon(iconName, 22, iconColor);
                 leading.Margin = new Thickness(0, 0, 12, 0);
@@ -1280,9 +1328,13 @@ namespace LettList
                 var sub = Text(subtitle, 12.5, "Dim");
                 sub.Margin = new Thickness(0, 2, 0, 0);
                 stack.Children.Add(sub);
-                var row = Row(leading, stack);
-                row.Margin = new Thickness(4, 7, 4, 7);
-                return row;
+                var left = Row(leading, stack);
+                UIElement row = trailing == null ? (UIElement)left : Split(left, trailing);
+                return new Border
+                {
+                    Margin = new Thickness(4, 6, 4, 6),
+                    Child = row
+                };
             }
 
             void Populate()
@@ -1293,6 +1345,41 @@ namespace LettList
                 var currentDev = all.FirstOrDefault(d => d.current || d.id == CurrentProfile.DeviceId);
                 var others = all.Where(d => !d.current && d.id != CurrentProfile.DeviceId).ToArray();
 
+                if (others.Length > 1)
+                {
+                    Button cleanBtn = null;
+                    cleanBtn = Button("Убрать неактивные", async () =>
+                    {
+                        if (busy) return;
+                        busy = true;
+                        cleanBtn.IsEnabled = false;
+                        ShowInfo("");
+                        var cutoff = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 30L * 60 * 1000;
+                        int removed = 0;
+                        string err = null;
+                        foreach (var stale in others.Where(d => d.lastSeen < cutoff).ToArray())
+                        {
+                            var (ok, delErr) = await DeleteLettIdDeviceAsync(stale.id);
+                            if (ok) removed++;
+                            else if (delErr != null)
+                            {
+                                err = delErr;
+                                break;
+                            }
+                        }
+                        busy = false;
+                        if (closed) return;
+                        Populate();
+                        if (page == "settings" && IsVisible) Render(false, animate: false);
+                        if (err != null) ShowInfo(err, isError: true);
+                        else ShowInfo($"Убрано устройств: {removed}");
+                    }, "clean", "Accent", "DarkInk");
+                    cleanBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+                    cleanBtn.Margin = new Thickness(0, 2, 0, 10);
+                    cleanBtn.IsEnabled = !busy;
+                    listPanel.Children.Add(cleanBtn);
+                }
+
                 listPanel.Children.Add(DeviceTile("computer", "Accent",
                     !string.IsNullOrWhiteSpace(currentDev?.name) ? currentDev.name : CurrentDeviceName,
                     "Это устройство"));
@@ -1302,26 +1389,37 @@ namespace LettList
                     var empty = Text("Других устройств нет", 13, "Dim");
                     empty.Margin = new Thickness(4, 10, 4, 6);
                     listPanel.Children.Add(empty);
+                    return;
                 }
-                else
+
+                foreach (var d in others)
                 {
-                    foreach (var d in others)
+                    var plat = (d.platform ?? "").ToLowerInvariant();
+                    var icon = plat.Contains("android") || plat.Contains("ios") ? "phone" : "computer";
+                    var title = !string.IsNullOrWhiteSpace(d.name) ? d.name : (d.platform ?? "Устройство");
+                    var deviceId = d.id;
+                    Button delBtn = null;
+                    delBtn = Button("Убрать", async () =>
                     {
-                        var plat = (d.platform ?? "").ToLowerInvariant();
-                        var icon = plat.Contains("android") || plat.Contains("ios") ? "phone" : "computer";
-                        var title = !string.IsNullOrWhiteSpace(d.name) ? d.name : (d.platform ?? "Устройство");
-                        listPanel.Children.Add(DeviceTile(icon, "Dim", title, "Был в сети: " + FormatSeen(d.lastSeen)));
-                    }
+                        if (busy) return;
+                        busy = true;
+                        delBtn.IsEnabled = false;
+                        ShowInfo("");
+                        var (ok, delErr) = await DeleteLettIdDeviceAsync(deviceId);
+                        busy = false;
+                        if (closed) return;
+                        if (!ok && delErr != null) ShowInfo(delErr, isError: true);
+                        Populate();
+                        if (page == "settings" && IsVisible) Render(false, animate: false);
+                    }, "delete", null, "Dim", iconOnly: true);
+                    delBtn.BorderThickness = new Thickness(0);
+                    delBtn.VerticalAlignment = VerticalAlignment.Center;
+                    delBtn.IsEnabled = !busy;
+                    listPanel.Children.Add(DeviceTile(icon, "Dim", title, "Был в сети: " + FormatSeen(d.lastSeen), delBtn));
                 }
             }
 
             Populate();
-
-            var manageWeb = Button("Управление сеансами в LettHub",
-                () => Launch(Hub), "link");
-            manageWeb.Margin = new Thickness(0, 12, 0, 0);
-            manageWeb.HorizontalContentAlignment = HorizontalAlignment.Center;
-            panel.Children.Add(manageWeb);
 
             modal.Loaded += async (_, __) =>
             {

@@ -2,25 +2,35 @@
   "use strict";
 
   var api = typeof browser !== "undefined" ? browser : chrome;
+  var tracker = typeof LettHubTracker !== "undefined" ? LettHubTracker : null;
 
-  var DEFAULT_SETTINGS = {
+  var DEFAULT_ENDPOINT = "http://127.0.0.1:4536";
+  var REQUEST_TIMEOUT_MS = 8000;
+  var LIBRARY_CACHE_TTL_MS = 60 * 1000;
+  var defaultMode = /Android/i.test((typeof navigator !== "undefined" && navigator.userAgent) || "")
+    ? "letthub"
+    : "local";
+
+  var DEFAULT_STORAGE = {
+    mode: defaultMode,
     enabled: true,
-    endpoint: "http://127.0.0.1:4536",
-    token: ""
+    endpoint: DEFAULT_ENDPOINT,
+    token: "",
+    hubServerUrl: tracker ? tracker.DEFAULT_SERVER_URL : "https://hub.lettcups.top",
+    hubSession: null,
+    hubDeviceId: "",
+    pendingRecords: {}
   };
 
-  var REQUEST_TIMEOUT_MS = 4000;
-
-  var settings = {
-    enabled: DEFAULT_SETTINGS.enabled,
-    endpoint: DEFAULT_SETTINGS.endpoint,
-    token: DEFAULT_SETTINGS.token
-  };
+  var settings = Object.assign({}, DEFAULT_STORAGE);
   var settingsReadyPromise = null;
-
   var tabHints = new Map();
+  var hubDocCache = { version: 0, records: null, fetchedAt: 0 };
+  var trackerRuntime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  var syncChain = Promise.resolve();
 
   var lastState = {
+    mode: defaultMode,
     status: "disconnected",
     connected: false,
     lastMatchedTitle: "",
@@ -34,24 +44,15 @@
   };
 
   function normalizeEndpoint(raw) {
-    if (!raw || typeof raw !== "string") {
-      return DEFAULT_SETTINGS.endpoint;
-    }
+    if (!raw || typeof raw !== "string") return DEFAULT_ENDPOINT;
     var trimmed = raw.trim().replace(/\/+$/, "");
-    if (!trimmed) {
-      return DEFAULT_SETTINGS.endpoint;
-    }
-    return trimmed;
+    return trimmed || DEFAULT_ENDPOINT;
   }
 
   function toPositiveInt(raw, maxVal) {
-    if (raw === null || raw === undefined || raw === "") {
-      return null;
-    }
+    if (raw === null || raw === undefined || raw === "") return null;
     var n = parseInt(String(raw), 10);
-    if (!Number.isFinite(n) || n < 1 || n > maxVal) {
-      return null;
-    }
+    if (!Number.isFinite(n) || n < 1 || n > maxVal) return null;
     return n;
   }
 
@@ -74,10 +75,7 @@
 
   function parseEpisodeFromUrl(urlStr) {
     var result = { season: null, episode: null };
-    if (!urlStr || typeof urlStr !== "string") {
-      return result;
-    }
-
+    if (!urlStr || typeof urlStr !== "string") return result;
     var text = safeDecode(urlStr);
 
     var m = text.match(/(?:^|[#&;/?\-])s:(\d{1,2})[-_&/]+e:(\d{1,4})(?:$|[#&;/?\-])/i);
@@ -85,7 +83,6 @@
       result.season = toPositiveInt(m[1], 99);
       result.episode = toPositiveInt(m[2], 9999);
     }
-
     if (!result.season || !result.episode) {
       m = text.match(/(?:^|[^a-z0-9])s(\d{1,2})[._-]?e(\d{1,4})(?:$|[^a-z0-9])/i);
       if (m) {
@@ -93,7 +90,6 @@
         if (!result.episode) result.episode = toPositiveInt(m[2], 9999);
       }
     }
-
     if (!result.season) {
       m =
         text.match(/(?:[?&#;]|^)season[=:](\d{1,2})(?:[&#;\-/]|$)/i) ||
@@ -101,78 +97,92 @@
         text.match(/(?:\/|-)season[-_/](\d{1,2})(?:[/?#.-]|$)/i) ||
         text.match(/(?:\/|-)sezon[-_/](\d{1,2})(?:[/?#.-]|$)/i) ||
         text.match(/(?:\/|-)(\d{1,2})-sezon(?:[/?#.-]|$)/i);
-      if (m) {
-        result.season = toPositiveInt(m[1], 99);
-      }
+      if (m) result.season = toPositiveInt(m[1], 99);
     }
-
     if (!result.episode) {
       m =
         text.match(/(?:[?&#;]|^)(?:episode|ep|seria|seriya)[=:](\d{1,4})(?:[&#;\-/]|$)/i) ||
         text.match(/(?:[#&;\-])e:(\d{1,4})(?:[#&;\-/]|$)/i) ||
         text.match(/(?:\/|-)(?:episode|seriya|seria|ep)[-_/](\d{1,4})(?:[/?#.-]|$)/i) ||
         text.match(/(?:\/|-)(\d{1,4})-(?:seriya|seria|episode)(?:[/?#.-]|$)/i);
-      if (m) {
-        result.episode = toPositiveInt(m[1], 9999);
-      }
+      if (m) result.episode = toPositiveInt(m[1], 9999);
     }
-
     return result;
   }
 
   function parseEpisodeFromText(rawText) {
     var result = { season: null, episode: null };
-    if (!rawText || typeof rawText !== "string") {
-      return result;
-    }
-
+    if (!rawText || typeof rawText !== "string") return result;
     var text = rawText.replace(/\s+/g, " ").trim();
-    if (!text) {
-      return result;
-    }
+    if (!text) return result;
 
     var m = text.match(/(?:^|[^a-z0-9])s(\d{1,2})\s*e(\d{1,4})(?:$|[^a-z0-9])/i);
     if (m) {
       result.season = toPositiveInt(m[1], 99);
       result.episode = toPositiveInt(m[2], 9999);
     }
-
     if (!result.season) {
       m =
         text.match(/(\d{1,2})\s*(?:сезон|сез\.?)/i) ||
         text.match(/(?:сезон|сез\.?)\s*[#№:-]?\s*(\d{1,2})/i) ||
         text.match(/season\s*[#№:-]?\s*(\d{1,2})/i) ||
         text.match(/(\d{1,2})\s*season\b/i);
-      if (m) {
-        result.season = toPositiveInt(m[1], 99);
-      }
+      if (m) result.season = toPositiveInt(m[1], 99);
     }
-
     if (!result.episode) {
       m =
         text.match(/(\d{1,4})\s*(?:сери[яию]?|сер\.?)/i) ||
         text.match(/(?:сери[яию]|сер\.?)\s*[#№:-]?\s*(\d{1,4})/i) ||
         text.match(/(?:episode|ep\.?)\s*[#№:-]?\s*(\d{1,4})/i) ||
         text.match(/(\d{1,4})\s*(?:episode|ep\.?)\b/i);
-      if (m) {
-        result.episode = toPositiveInt(m[1], 9999);
-      }
+      if (m) result.episode = toPositiveInt(m[1], 9999);
     }
-
     return result;
   }
 
+  function persistSettings() {
+    var pending = Object.assign({}, trackerRuntime.pendingRecords || {});
+    settings.pendingRecords = pending;
+    return api.storage.local
+      .set({
+        mode: settings.mode,
+        enabled: settings.enabled,
+        endpoint: settings.endpoint,
+        token: settings.token,
+        hubServerUrl: settings.hubServerUrl,
+        hubSession: settings.hubSession,
+        hubDeviceId: settings.hubDeviceId,
+        pendingRecords: pending
+      })
+      .then(function () {
+        return settings;
+      });
+  }
+
   function loadSettings() {
-    if (settingsReadyPromise) {
-      return settingsReadyPromise;
-    }
+    if (settingsReadyPromise) return settingsReadyPromise;
     settingsReadyPromise = api.storage.local
-      .get(DEFAULT_SETTINGS)
+      .get(DEFAULT_STORAGE)
       .then(function (stored) {
         if (stored && typeof stored === "object") {
-          settings.enabled = typeof stored.enabled === "boolean" ? stored.enabled : DEFAULT_SETTINGS.enabled;
+          settings.mode = stored.mode === "letthub" || stored.mode === "local" ? stored.mode : defaultMode;
+          settings.enabled = typeof stored.enabled === "boolean" ? stored.enabled : true;
           settings.endpoint = normalizeEndpoint(stored.endpoint);
           settings.token = typeof stored.token === "string" ? stored.token.trim() : "";
+          settings.hubServerUrl =
+            (tracker && tracker.normalizeServerUrl(stored.hubServerUrl)) ||
+            (tracker ? tracker.DEFAULT_SERVER_URL : "https://hub.lettcups.top");
+          settings.hubSession = stored.hubSession && stored.hubSession.accessToken ? stored.hubSession : null;
+          settings.hubDeviceId = typeof stored.hubDeviceId === "string" ? stored.hubDeviceId : "";
+          settings.pendingRecords =
+            stored.pendingRecords && typeof stored.pendingRecords === "object"
+              ? Object.assign({}, stored.pendingRecords)
+              : {};
+          trackerRuntime.pendingRecords = Object.assign({}, settings.pendingRecords);
+        }
+        if (!settings.hubDeviceId && tracker) {
+          settings.hubDeviceId = tracker.detectExtensionDevice("").id;
+          return persistSettings();
         }
         return settings;
       })
@@ -185,30 +195,41 @@
   function saveSettings(patch) {
     return loadSettings().then(function () {
       if (patch && typeof patch === "object") {
-        if (typeof patch.enabled === "boolean") {
-          settings.enabled = patch.enabled;
-        }
-        if (typeof patch.endpoint === "string") {
-          settings.endpoint = normalizeEndpoint(patch.endpoint);
-        }
-        if (typeof patch.token === "string") {
-          settings.token = patch.token.trim();
+        if (patch.mode === "letthub" || patch.mode === "local") settings.mode = patch.mode;
+        if (typeof patch.enabled === "boolean") settings.enabled = patch.enabled;
+        if (typeof patch.endpoint === "string") settings.endpoint = normalizeEndpoint(patch.endpoint);
+        if (typeof patch.token === "string") settings.token = patch.token.trim();
+        if (typeof patch.hubServerUrl === "string" && tracker) {
+          var norm = tracker.normalizeServerUrl(patch.hubServerUrl);
+          if (norm) settings.hubServerUrl = norm;
         }
       }
-      return api.storage.local
-        .set({
-          enabled: settings.enabled,
-          endpoint: settings.endpoint,
-          token: settings.token
-        })
-        .then(function () {
-          return settings;
-        });
+      return persistSettings();
     });
+  }
+
+  function getPublicSettings() {
+    var user = settings.hubSession && settings.hubSession.user ? settings.hubSession.user : null;
+    return {
+      mode: settings.mode,
+      enabled: settings.enabled,
+      endpoint: settings.endpoint,
+      token: settings.token,
+      hubServerUrl: settings.hubServerUrl,
+      hubConnected: Boolean(settings.hubSession && settings.hubSession.accessToken),
+      hubUser: user
+        ? {
+            id: user.id || "",
+            username: user.username || "",
+            displayName: user.displayName || user.username || ""
+          }
+        : null
+    };
   }
 
   function getPublicState() {
     return {
+      mode: settings.mode,
       status: lastState.status,
       connected: lastState.connected,
       lastMatchedTitle: lastState.lastMatchedTitle,
@@ -231,7 +252,6 @@
     var timer = setTimeout(function () {
       controller.abort();
     }, ms);
-
     var opts = Object.assign({}, options, { signal: controller.signal });
     return fetch(url, opts).finally(function () {
       clearTimeout(timer);
@@ -254,18 +274,140 @@
       });
   }
 
-  function sendHeartbeatRequest(payload) {
-    var url = normalizeEndpoint(settings.endpoint) + "/v1/tracker/heartbeat";
-    var headers = {
-      "Content-Type": "application/json",
-      "X-LettList-Token": settings.token || ""
-    };
+  function queueSync(fn) {
+    syncChain = syncChain.then(fn, fn);
+    return syncChain;
+  }
 
+  function runHubSync(forceFetch) {
+    return queueSync(function () {
+      return loadSettings().then(function () {
+        if (!tracker || !settings.hubSession || !settings.hubSession.accessToken) {
+          lastState.status = "disconnected";
+          lastState.connected = false;
+          return { ok: false, status: "disconnected" };
+        }
+        var pendingCopy = Object.assign({}, trackerRuntime.pendingRecords || {});
+        var hasPending = Object.keys(pendingCopy).length > 0;
+        var cacheFresh =
+          !forceFetch &&
+          !hasPending &&
+          hubDocCache.records &&
+          Date.now() - hubDocCache.fetchedAt < LIBRARY_CACHE_TTL_MS;
+        if (cacheFresh) {
+          return { ok: true, status: "connected", records: hubDocCache.records };
+        }
+        return tracker
+          .syncLibrary({
+            serverUrl: settings.hubServerUrl,
+            session: settings.hubSession,
+            pendingRecords: pendingCopy,
+            cachedVersion: hubDocCache.version,
+            cachedRecords: hubDocCache.records,
+            onSessionUpdated: function (nextSession) {
+              settings.hubSession = nextSession;
+              persistSettings();
+            },
+            fetchImpl: function (url, opts) {
+              return fetchWithTimeout(url, opts, REQUEST_TIMEOUT_MS);
+            }
+          })
+          .then(function (res) {
+            hubDocCache.version = res.version;
+            hubDocCache.records = res.records;
+            hubDocCache.fetchedAt = Date.now();
+            if (res.flushed) {
+              var flushedKeys = Object.keys(pendingCopy);
+              for (var i = 0; i < flushedKeys.length; i++) {
+                var fk = flushedKeys[i];
+                if (trackerRuntime.pendingRecords[fk] === pendingCopy[fk]) {
+                  delete trackerRuntime.pendingRecords[fk];
+                }
+              }
+              persistSettings();
+            }
+            lastState.status = "connected";
+            lastState.connected = true;
+            lastState.lastError = null;
+            return { ok: true, status: "connected", records: res.records };
+          })
+          .catch(function (err) {
+            if (err && err.status === 401) {
+              settings.hubSession = null;
+              hubDocCache = { version: 0, records: null, fetchedAt: 0 };
+              persistSettings();
+              lastState.status = "unauthorized";
+              lastState.connected = false;
+              lastState.lastError = err.message || "Сессия истекла. Войдите снова.";
+              return { ok: false, status: "unauthorized" };
+            }
+            lastState.status = "disconnected";
+            lastState.connected = false;
+            lastState.lastError = (err && err.message) || "Нет связи с LettHub.";
+            return { ok: false, status: "disconnected" };
+          });
+      });
+    });
+  }
+
+  function handleHubHeartbeat(payload) {
+    return runHubSync(false).then(function (syncRes) {
+      var records =
+        (syncRes && syncRes.records) ||
+        hubDocCache.records ||
+        null;
+      if (!records || !tracker) {
+        return { ok: false, status: lastState.status };
+      }
+      var outcome = tracker.applyTrackerEvent(
+        trackerRuntime,
+        records,
+        payload,
+        Date.now(),
+        tracker.DEFAULT_EXCLUDED_SITES
+      );
+      lastState.lastHeartbeatAt = Date.now();
+      if (outcome.ignored) {
+        return { ok: true, status: "connected", data: { ignored: true } };
+      }
+      var delta = Number(payload.deltaSeconds);
+      if (outcome.matched && Number.isFinite(delta) && delta > 0) {
+        lastState.sessionSeconds += delta;
+        lastState.sessionMinutes = Math.round((lastState.sessionSeconds / 60) * 10) / 10;
+      }
+      if (outcome.matched) {
+        lastState.lastMatchedTitle = outcome.matched;
+        lastState.lastMatched = true;
+      } else if (payload.pageTitle) {
+        lastState.lastMatchedTitle = String(payload.pageTitle);
+        lastState.lastMatched = false;
+      }
+      var resolvedSeason = outcome.season || payload.season || null;
+      var resolvedEpisode = outcome.episode || payload.episode || null;
+      if (resolvedSeason !== null || resolvedEpisode !== null || outcome.matched || payload.pageTitle) {
+        lastState.lastSeason = resolvedSeason;
+        lastState.lastEpisode = resolvedEpisode;
+      }
+
+      if (outcome.shouldFlush) {
+        return persistSettings().then(function () {
+          return runHubSync(true);
+        });
+      }
+      return { ok: true, status: "connected", data: outcome };
+    });
+  }
+
+  function sendLocalHeartbeat(payload) {
+    var url = normalizeEndpoint(settings.endpoint) + "/v1/tracker/heartbeat";
     return fetchWithTimeout(
       url,
       {
         method: "POST",
-        headers: headers,
+        headers: {
+          "Content-Type": "application/json",
+          "X-LettList-Token": settings.token || ""
+        },
         body: JSON.stringify(payload)
       },
       REQUEST_TIMEOUT_MS
@@ -277,14 +419,12 @@
           lastState.lastError = "Неверный токен";
           return { ok: false, status: "unauthorized" };
         }
-
         if (!res.ok) {
           lastState.status = "error";
           lastState.connected = false;
           lastState.lastError = "Ошибка сервера (" + res.status + ")";
           return { ok: false, status: "error" };
         }
-
         return parseJsonSafe(res).then(function (data) {
           lastState.status = "connected";
           lastState.connected = true;
@@ -293,13 +433,11 @@
           if (data && data.ignored === true) {
             return { ok: true, status: "connected", data: data };
           }
-
           var delta = Number(payload.deltaSeconds);
           if (Number.isFinite(delta) && delta > 0) {
             lastState.sessionSeconds += delta;
             lastState.sessionMinutes = Math.round((lastState.sessionSeconds / 60) * 10) / 10;
           }
-
           var serverTitle =
             data && typeof data === "object"
               ? data.matchedTitle || data.title || data.itemTitle || data.name || ""
@@ -308,7 +446,6 @@
             data && typeof data === "object" ? toPositiveInt(data.season, 99) : null;
           var serverEpisode =
             data && typeof data === "object" ? toPositiveInt(data.episode, 9999) : null;
-
           if (serverTitle) {
             lastState.lastMatchedTitle = String(serverTitle);
             lastState.lastMatched = true;
@@ -316,14 +453,12 @@
             lastState.lastMatchedTitle = String(payload.pageTitle);
             lastState.lastMatched = Boolean(data && data.matched);
           }
-
           var resolvedSeason = serverSeason || payload.season || null;
           var resolvedEpisode = serverEpisode || payload.episode || null;
           if (resolvedSeason !== null || resolvedEpisode !== null || serverTitle || payload.pageTitle) {
             lastState.lastSeason = resolvedSeason;
             lastState.lastEpisode = resolvedEpisode;
           }
-
           return { ok: true, status: "connected", data: data };
         });
       })
@@ -337,16 +472,15 @@
 
   function pingServer() {
     return loadSettings().then(function () {
+      if (settings.mode === "letthub") {
+        return runHubSync(true);
+      }
       var baseUrl = normalizeEndpoint(settings.endpoint);
-      var headers = {
-        "X-LettList-Token": settings.token || ""
-      };
-
       return fetchWithTimeout(
         baseUrl + "/v1/tracker/ping",
         {
           method: "GET",
-          headers: headers
+          headers: { "X-LettList-Token": settings.token || "" }
         },
         REQUEST_TIMEOUT_MS
       )
@@ -363,20 +497,6 @@
             lastState.lastError = null;
             return { ok: true, status: "connected" };
           }
-          if (res.status === 404 || res.status === 405) {
-            return sendHeartbeatRequest({
-              pageUrl: "",
-              frameUrl: "",
-              pageTitle: "",
-              season: null,
-              episode: null,
-              deltaSeconds: 0,
-              currentTime: 0,
-              duration: 0,
-              ended: false,
-              event: "ping"
-            });
-          }
           lastState.status = "error";
           lastState.connected = false;
           lastState.lastError = "Ошибка сервера (" + res.status + ")";
@@ -392,9 +512,7 @@
   }
 
   function updateTabHint(tabId, tabUrl, season, episode, source) {
-    if (typeof tabId !== "number" || tabId < 0) {
-      return;
-    }
+    if (typeof tabId !== "number" || tabId < 0) return;
     var prev = tabHints.get(tabId) || {
       season: null,
       episode: null,
@@ -402,25 +520,16 @@
       source: "",
       updatedAt: 0
     };
-
     var basePath = getBasePath(tabUrl) || prev.basePath;
     if (prev.basePath && basePath && prev.basePath !== basePath) {
-      prev = {
-        season: null,
-        episode: null,
-        basePath: basePath,
-        source: "",
-        updatedAt: 0
-      };
+      prev = { season: null, episode: null, basePath: basePath, source: "", updatedAt: 0 };
     }
-
     var nextSeason = toPositiveInt(season, 99);
     var nextEpisode = toPositiveInt(episode, 9999);
     var resolvedEpisode = nextEpisode;
     if (!resolvedEpisode) {
       resolvedEpisode = nextSeason && prev.season && nextSeason !== prev.season ? null : prev.episode;
     }
-
     tabHints.set(tabId, {
       season: nextSeason || prev.season,
       episode: resolvedEpisode,
@@ -447,28 +556,15 @@
 
       var fromTopUrl = parseEpisodeFromUrl(pageUrl);
       var fromTopTitle = parseEpisodeFromText(pageTitle);
-
       var frameSeason = toPositiveInt(msg.season, 99);
       var frameEpisode = toPositiveInt(msg.episode, 9999);
 
-      var season =
-        frameSeason ||
-        (hint && hint.season) ||
-        fromTopUrl.season ||
-        fromTopTitle.season ||
-        null;
-
-      var episode =
-        frameEpisode ||
-        (hint && hint.episode) ||
-        fromTopUrl.episode ||
-        fromTopTitle.episode ||
-        null;
+      var season = frameSeason || (hint && hint.season) || fromTopUrl.season || fromTopTitle.season || null;
+      var episode = frameEpisode || (hint && hint.episode) || fromTopUrl.episode || fromTopTitle.episode || null;
 
       if (tabId >= 0 && (season || episode)) {
         updateTabHint(tabId, pageUrl, season, episode, "heartbeat");
       }
-
       if (!settings.enabled) {
         return { ok: false, skipped: true };
       }
@@ -490,7 +586,10 @@
         event: typeof msg.event === "string" && msg.event ? msg.event : "heartbeat"
       };
 
-      return sendHeartbeatRequest(payload);
+      if (settings.mode === "letthub") {
+        return handleHubHeartbeat(payload);
+      }
+      return sendLocalHeartbeat(payload);
     });
   }
 
@@ -502,9 +601,7 @@
 
   if (api.tabs && api.tabs.onUpdated) {
     api.tabs.onUpdated.addListener(function (tabId, changeInfo, tab) {
-      if (!changeInfo || !changeInfo.url) {
-        return;
-      }
+      if (!changeInfo || !changeInfo.url) return;
       var existing = tabHints.get(tabId);
       var newBase = getBasePath(changeInfo.url);
       if (existing && existing.basePath && newBase && existing.basePath !== newBase) {
@@ -523,9 +620,7 @@
   }
 
   api.runtime.onMessage.addListener(function (msg, sender) {
-    if (!msg || typeof msg !== "object" || !msg.type) {
-      return undefined;
-    }
+    if (!msg || typeof msg !== "object" || !msg.type) return undefined;
 
     if (msg.type === "episode_hint") {
       var tab = sender && sender.tab ? sender.tab : null;
@@ -541,20 +636,100 @@
 
     if (msg.type === "get_state") {
       return loadSettings().then(function () {
+        return { settings: getPublicSettings(), state: getPublicState() };
+      });
+    }
+
+    if (msg.type === "ping" || msg.type === "hub_sync") {
+      return pingServer().then(function (result) {
         return {
-          settings: Object.assign({}, settings),
+          ok: Boolean(result && result.ok),
+          settings: getPublicSettings(),
           state: getPublicState()
         };
       });
     }
 
-    if (msg.type === "ping") {
-      return pingServer().then(function (result) {
-        return {
-          ok: result.ok,
-          settings: Object.assign({}, settings),
-          state: getPublicState()
-        };
+    if (msg.type === "set_mode") {
+      return saveSettings({ mode: msg.mode === "letthub" ? "letthub" : "local" }).then(function () {
+        return pingServer().then(function (result) {
+          return {
+            ok: Boolean(result && result.ok),
+            settings: getPublicSettings(),
+            state: getPublicState()
+          };
+        });
+      });
+    }
+
+    if (msg.type === "hub_login" || msg.type === "hub_pair") {
+      return loadSettings().then(function () {
+        if (!tracker) {
+          return { ok: false, error: "Модуль LettHub не загружен." };
+        }
+        var dev = tracker.detectExtensionDevice(settings.hubDeviceId);
+        var authPromise =
+          msg.type === "hub_pair"
+            ? tracker.redeemPairCode(
+                settings.hubServerUrl,
+                { input: msg.input, device: dev },
+                function (u, o) {
+                  return fetchWithTimeout(u, o, REQUEST_TIMEOUT_MS);
+                }
+              )
+            : tracker.loginWithPassword(
+                settings.hubServerUrl,
+                { username: msg.username, password: msg.password, device: dev },
+                function (u, o) {
+                  return fetchWithTimeout(u, o, REQUEST_TIMEOUT_MS);
+                }
+              );
+
+        return authPromise
+          .then(function (session) {
+            settings.mode = "letthub";
+            settings.hubServerUrl = session._resolvedServerUrl || settings.hubServerUrl;
+            delete session._resolvedServerUrl;
+            settings.hubSession = session;
+            hubDocCache = { version: 0, records: null, fetchedAt: 0 };
+            return persistSettings().then(function () {
+              return runHubSync(true).then(function (syncRes) {
+                return {
+                  ok: Boolean(syncRes && syncRes.ok),
+                  settings: getPublicSettings(),
+                  state: getPublicState()
+                };
+              });
+            });
+          })
+          .catch(function (err) {
+            return {
+              ok: false,
+              error: (err && err.message) || "Не удалось войти в LettID.",
+              settings: getPublicSettings(),
+              state: getPublicState()
+            };
+          });
+      });
+    }
+
+    if (msg.type === "hub_logout") {
+      return loadSettings().then(function () {
+        var prev = settings.hubSession;
+        settings.hubSession = null;
+        hubDocCache = { version: 0, records: null, fetchedAt: 0 };
+        trackerRuntime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+        lastState.status = "disconnected";
+        lastState.connected = false;
+        lastState.lastError = null;
+        return persistSettings().then(function () {
+          if (tracker && prev) {
+            tracker.logoutSession(settings.hubServerUrl, prev, function (u, o) {
+              return fetchWithTimeout(u, o, REQUEST_TIMEOUT_MS);
+            });
+          }
+          return { ok: true, settings: getPublicSettings(), state: getPublicState() };
+        });
       });
     }
 
@@ -563,17 +738,13 @@
         if (msg.verify) {
           return pingServer().then(function (result) {
             return {
-              ok: result.ok,
-              settings: Object.assign({}, settings),
+              ok: Boolean(result && result.ok),
+              settings: getPublicSettings(),
               state: getPublicState()
             };
           });
         }
-        return {
-          ok: true,
-          settings: Object.assign({}, settings),
-          state: getPublicState()
-        };
+        return { ok: true, settings: getPublicSettings(), state: getPublicState() };
       });
     }
 

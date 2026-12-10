@@ -3,21 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Watch Queue Tracker</title>
+  <title>LettList Tracker</title>
   <style>
     :root {
       --ground: #141416;
       --surface: #1C1C1F;
       --raised: #252528;
-      --hover: #36363B;
       --edge: #303034;
       --ink: #F3F3F5;
       --dim: #A8A8B1;
       --quiet: #85858F;
-      --accent: #E4E4EB;
-      --dark-ink: #17171A;
+      --accent: #7FD1B9;
+      --dark-ink: #102822;
       --error: #F1AAA8;
-      --ok: #7CD992;
+      --ok: #66BB6A;
     }
 
     * {
@@ -27,7 +26,9 @@
     }
 
     html, body {
-      width: 328px;
+      min-width: 300px;
+      width: 100%;
+      max-width: 360px;
       background: var(--ground);
       color: var(--ink);
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -60,7 +61,6 @@
     .brand-title {
       font-size: 14px;
       font-weight: 600;
-      letter-spacing: -0.01em;
       color: var(--ink);
     }
 
@@ -93,9 +93,9 @@
     }
 
     .badge.is-connected {
-      color: var(--ink);
-      border-color: rgba(124, 217, 146, 0.35);
-      background: rgba(124, 217, 146, 0.08);
+      color: var(--ok);
+      border-color: rgba(102, 187, 106, 0.35);
+      background: rgba(102, 187, 106, 0.12);
     }
 
     .badge.is-connected .badge-dot {
@@ -105,11 +105,38 @@
     .badge.is-unauthorized {
       color: var(--error);
       border-color: rgba(241, 170, 168, 0.38);
-      background: rgba(241, 170, 168, 0.08);
+      background: rgba(241, 170, 168, 0.10);
     }
 
     .badge.is-unauthorized .badge-dot {
       background: var(--error);
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: 14px;
+      padding: 4px;
+    }
+
+    .seg-btn {
+      height: 30px;
+      border: none;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--dim);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .seg-btn.is-active {
+      background: var(--accent);
+      color: var(--dark-ink);
     }
 
     .card {
@@ -120,6 +147,10 @@
       display: flex;
       flex-direction: column;
       gap: 10px;
+    }
+
+    .is-hidden {
+      display: none !important;
     }
 
     .toggle-row {
@@ -193,23 +224,6 @@
       background: var(--dark-ink);
     }
 
-    .switch input:focus-visible + .slider {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-
-    .stats-grid {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .stat-block {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-
     .stat-label {
       font-size: 11px;
       color: var(--quiet);
@@ -220,6 +234,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      margin-top: 2px;
     }
 
     .last-title {
@@ -251,10 +266,6 @@
       flex-shrink: 0;
     }
 
-    .ep-pill.is-hidden {
-      display: none;
-    }
-
     .divider {
       height: 1px;
       background: var(--edge);
@@ -272,7 +283,24 @@
       font-size: 14px;
       font-weight: 600;
       color: var(--ink);
-      font-variant-numeric: tabular-nums;
+    }
+
+    .user-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .user-name {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .user-handle {
+      font-size: 12px;
+      color: var(--dim);
     }
 
     .field-label {
@@ -289,18 +317,13 @@
       border: 1px solid var(--edge);
       border-radius: 12px;
       overflow: hidden;
-      transition: border-color 0.14s ease;
-    }
-
-    .input-wrap:focus-within {
-      border-color: var(--quiet);
     }
 
     .token-input {
       flex: 1;
       min-width: 0;
       height: 36px;
-      padding: 0 10px 0 12px;
+      padding: 0 12px;
       background: transparent;
       border: none;
       outline: none;
@@ -322,11 +345,12 @@
       font-family: inherit;
       font-size: 11px;
       cursor: pointer;
-      transition: color 0.14s ease;
     }
 
-    .eye-btn:hover {
-      color: var(--ink);
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
 
     .primary-btn {
@@ -340,21 +364,29 @@
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: opacity 0.14s ease, transform 0.08s ease;
-    }
-
-    .primary-btn:hover {
-      opacity: 0.92;
-    }
-
-    .primary-btn:active {
-      transform: scale(0.98);
     }
 
     .primary-btn:disabled {
       opacity: 0.55;
       cursor: default;
-      transform: none;
+    }
+
+    .ghost-btn {
+      width: 100%;
+      height: 36px;
+      border: 1px solid var(--edge);
+      border-radius: 12px;
+      background: var(--raised);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .ghost-btn.is-danger {
+      color: var(--error);
+      border-color: rgba(241, 170, 168, 0.35);
     }
 
     .feedback {
@@ -376,14 +408,19 @@
   <div class="root">
     <header class="header">
       <div class="brand">
-        <span class="brand-title">Watch Queue Tracker</span>
-        <span class="brand-sub">127.0.0.1:4536</span>
+        <span class="brand-title">LettList Tracker</span>
+        <span id="modeSubtitle" class="brand-sub">hub.lettcups.top</span>
       </div>
       <div id="statusBadge" class="badge">
         <span class="badge-dot"></span>
         <span id="statusText">Нет связи</span>
       </div>
     </header>
+
+    <div class="segmented" role="tablist">
+      <button id="modeHubBtn" class="seg-btn" type="button">LettID (облако)</button>
+      <button id="modeLocalBtn" class="seg-btn" type="button">Локально (ПК)</button>
+    </div>
 
     <section class="card">
       <label class="toggle-row" for="enabledToggle">
@@ -398,8 +435,8 @@
       </label>
     </section>
 
-    <section class="card stats-grid">
-      <div class="stat-block">
+    <section class="card">
+      <div>
         <span class="stat-label">Последний просмотр</span>
         <div class="title-line">
           <span id="lastTitle" class="last-title is-empty">Пока ничего не обнаружено</span>
@@ -413,18 +450,53 @@
       </div>
     </section>
 
-    <section class="card">
-      <div>
-        <label class="field-label" for="tokenInput">Токен доступа</label>
+    <section id="hubLoggedOutCard" class="card is-hidden">
+      <div class="segmented">
+        <button id="authPairTab" class="seg-btn is-active" type="button">По коду</button>
+        <button id="authPassTab" class="seg-btn" type="button">Логин и пароль</button>
+      </div>
+
+      <div id="pairFields">
+        <label class="field-label" for="pairInput">6-значный код или ссылка lettudio://pair</label>
         <div class="input-wrap">
-          <input
-            id="tokenInput"
-            class="token-input"
-            type="password"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="Вставьте токен из приложения"
-          />
+          <input id="pairInput" class="token-input" type="text" autocomplete="off" spellcheck="false" placeholder="Например: 482917" />
+        </div>
+      </div>
+
+      <div id="passFields" class="is-hidden">
+        <label class="field-label" for="userInput">Имя пользователя</label>
+        <div class="input-wrap" style="margin-bottom: 8px;">
+          <input id="userInput" class="token-input" type="text" autocomplete="username" spellcheck="false" placeholder="username" />
+        </div>
+        <label class="field-label" for="passInput">Пароль</label>
+        <div class="input-wrap">
+          <input id="passInput" class="token-input" type="password" autocomplete="current-password" placeholder="Пароль" />
+        </div>
+      </div>
+
+      <button id="hubAuthBtn" class="primary-btn" type="button">Подключить через LettID</button>
+      <div id="hubFeedbackText" class="feedback"></div>
+    </section>
+
+    <section id="hubConnectedCard" class="card is-hidden">
+      <div class="user-row">
+        <div>
+          <div id="hubDisplayName" class="user-name"></div>
+          <div id="hubUsername" class="user-handle"></div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="hubSyncBtn" class="primary-btn" type="button">Синхронизировать</button>
+        <button id="hubLogoutBtn" class="ghost-btn is-danger" type="button">Выйти</button>
+      </div>
+      <div id="hubConnectedFeedback" class="feedback"></div>
+    </section>
+
+    <section id="localCard" class="card is-hidden">
+      <div>
+        <label class="field-label" for="tokenInput">Токен доступа (ПК)</label>
+        <div class="input-wrap">
+          <input id="tokenInput" class="token-input" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте токен из приложения" />
           <button id="toggleVisibilityBtn" class="eye-btn" type="button">Показать</button>
         </div>
       </div>
