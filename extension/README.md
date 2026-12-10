@@ -10,7 +10,7 @@ Lightweight local Firefox WebExtension that tracks HTML5 `<video>` playback acro
 
 ## Connect to the Desktop App
 
-1. Open the desktop app and go to **⋯ → Трекер браузера**.
+1. Open the desktop app and go to **☰ → Трекер браузера**.
 2. Copy the local access token shown in the app.
 3. Click the **Watch Queue Tracker** icon in the Firefox toolbar.
 4. Paste the token into the **Токен доступа** field and click **Сохранить и проверить**.

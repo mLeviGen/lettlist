@@ -376,7 +376,7 @@ class ThemesPage extends StatelessWidget {
             const SizedBox(height: 24),
             Center(
               child: Text(
-                'LettList · v0.6.2',
+                'LettList · v0.6.3',
                 style: TextStyle(
                   color: lt.quiet,
                   fontSize: 12,

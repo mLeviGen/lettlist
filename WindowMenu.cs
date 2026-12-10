@@ -243,6 +243,9 @@ namespace LettList
             (string Label, Action Run)[] items =
             {
                 ("Настройки", () => Navigate("settings")),
+                ("Мост LettList", BridgeDialog),
+                ("Подключить телефон по QR", ShowBridgeQr),
+                ("Трекер браузера", TrackerDialog),
                 (null, null),
                 ("Свернуть", () => SystemCommands.MinimizeWindow(this)),
                 (isMax ? "Восстановить" : "Развернуть", ToggleMaximized),
@@ -282,7 +285,7 @@ namespace LettList
             var below = anchor.TranslatePoint(new Point(0, anchor.ActualHeight), WindowMenuLayer);
             var menu = new Grid
             {
-                Width = 202, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                MinWidth = 202, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(below.X, below.Y + 10, 0, 0), Background = Brushes.Transparent
             };
             menu.Children.Add(new PopupBackdrop { BackdropSource = Workspace });

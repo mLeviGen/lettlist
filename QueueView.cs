@@ -31,14 +31,14 @@ namespace LettList
             var planned = library.Titles.Count(t => t.IsWatchTitle && t.Status == "planned");
             var hasDemo = library.Titles.Any(t => t.Demo);
             var more = Button("Список и примеры", () => { }, "more", null, iconOnly: true);
-            more.Click += (_, __) => Menu(more,
+            var menu = new List<(string Label, Action Run)>
+            {
                 ("Найти недостающие обложки", FindMissingCovers),
-                ("Мост LettList", BridgeDialog),
-                ("Подключить телефон по QR", ShowBridgeQr),
-                ("Трекер браузера", TrackerDialog),
                 ("Синхронизировать сейчас", () => SyncBridge(true)),
-                ("Открыть папку данных", OpenData),
-                (hasDemo ? "Убрать демонстрационные тайтлы" : "Загрузить демонстрационные тайтлы", ToggleDemo));
+                ("Открыть папку данных", OpenData)
+            };
+            if (hasDemo) menu.Add(("Убрать демонстрационные тайтлы", RemoveDemoTitles));
+            more.Click += (_, __) => Menu(more, menu.ToArray());
             Header("Очередь просмотра", $"{watching} смотрю  ·  {planned} в планах" + (hasDemo ? "  ·  Есть примеры" : ""),
                 Button("Импорт закладок", ImportBookmarks, "import", background: null, iconOnly: compact),
                 Button("Добавить тайтл", () => AddTitle(), "plus", "Accent", "DarkInk", compact), more);

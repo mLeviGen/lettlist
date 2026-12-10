@@ -20,7 +20,7 @@ Data is stored locally in `%LOCALAPPDATA%\LettList\library.json`. Use `--data <p
 
 ## Connect Android by QR
 
-After connecting Windows to the bridge, open the watch queue menu and select **Подключить телефон по QR**. On Android, open **Мост LettList → Сканировать QR-код**, scan the code, and confirm the server address.
+After connecting Windows to the bridge, open the window menu (☰) and select **Подключить телефон по QR**. On Android, open **Мост LettList → Сканировать QR-код**, scan the code, and confirm the server address.
 
 QR pairing requires the Python bridge from this release (`python bridge/bridge.py`). The phone connects to the address shown under the code. Use HTTPS for access outside your local network.
 

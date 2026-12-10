@@ -571,23 +571,11 @@ namespace LettList
             ContinueDock.BeginAnimation(OpacityProperty, fade);
         }
 
-        private void ToggleDemo()
+        private void RemoveDemoTitles()
         {
-            if (library.Titles.Any(t => t.Demo))
-            {
-                library.Titles.RemoveAll(t => t.Demo);
-                library.History.RemoveAll(e => e.Demo);
-                Message("Демонстрационные тайтлы убраны.");
-            }
-            else
-            {
-                var samples = Samples.Create();
-                var demo = samples.Titles.Where(t => library.Titles.All(saved => saved.CatalogId != t.CatalogId)).ToList();
-                var ids = new HashSet<string>(demo.Select(t => t.Id));
-                library.Titles.AddRange(demo);
-                library.History.AddRange(samples.History.Where(e => ids.Contains(e.TitleId)));
-                Message("Демонстрационные тайтлы добавлены.");
-            }
+            library.Titles.RemoveAll(t => t.Demo);
+            library.History.RemoveAll(e => e.Demo);
+            Message("Демонстрационные тайтлы убраны.");
             Save();
             if (!library.Titles.Any(t => t.Category == category))
             {
