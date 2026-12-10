@@ -794,12 +794,12 @@ namespace LettList
                 Padding = new Thickness(8), MaxWidth = 340
             };
             var menu = new ContextMenu { Items = { summary } };
-            menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
+            menu.Items.Add(MenuSeparator());
             AddMenuItem("Редактировать", () => EditTitle(title));
             AddMenuItem("Открыть карточку", () => OpenTitle(title));
             if (title.CanHaveCover)
                 AddMenuItem("Найти обложку", () => QueueCover(title, retry: true, feedback: true));
-            menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
+            menu.Items.Add(MenuSeparator());
             AddMenuItem("Удалить из очереди", () => RemoveTitle(title));
             menu.Opened += (_, __) => summary.Header = TitleSummary(title, title.Next);
             menu.Closed += (_, __) => summary.Header = null;

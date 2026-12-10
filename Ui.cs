@@ -170,6 +170,11 @@ namespace LettList
             return panel;
         }
 
+        public static Separator MenuSeparator() => new Separator
+        {
+            Style = (Style)Application.Current.FindResource("ContextMenuSeparator")
+        };
+
         public static Border Card(UIElement content, int radius = 20, string color = "Surface",
             Thickness? padding = null, bool outlined = false) => new Border
         {

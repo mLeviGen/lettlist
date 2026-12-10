@@ -629,6 +629,16 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="ContextMenuSeparator" TargetType="Separator">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                    <Border Height="1" Margin="12,4" Background="{DynamicResource Edge}"
+                            SnapsToDevicePixels="True"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style TargetType="ContextMenu">
         <Setter Property="Template">
             <Setter.Value>

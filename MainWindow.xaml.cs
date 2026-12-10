@@ -509,7 +509,7 @@ namespace LettList
             {
                 if (label == null)
                 {
-                    menu.Items.Add(new Separator { Background = Brush("Edge"), Margin = new Thickness(7, 4, 7, 4) });
+                    menu.Items.Add(MenuSeparator());
                     continue;
                 }
                 var item = new MenuItem { Header = label };
