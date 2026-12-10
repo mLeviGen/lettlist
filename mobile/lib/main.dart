@@ -2563,7 +2563,9 @@ class _BridgePageState extends State<BridgePage> {
 
   Future<void> _scanQr() async {
     final offer = await Navigator.of(context).push(
-      MaterialPageRoute<BridgeQrOffer>(builder: (_) => const BridgeQrScanner()),
+      MaterialPageRoute<BridgeQrOffer>(
+        builder: (_) => const PairQrScanner(parse: BridgeQrOffer.parse),
+      ),
     );
     if (mounted && offer != null) await _confirmQr(offer);
   }

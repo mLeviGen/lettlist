@@ -55,7 +55,8 @@ namespace LettList
 
                 var link = "lettlist://pair?server=" + Uri.EscapeDataString(server.AbsoluteUri.TrimEnd('/')) +
                     "&token=" + Uri.EscapeDataString(offer.token);
-                DisplayBridgeQr(link, server.Authority, TimeSpan.FromSeconds(offer.expiresIn));
+                DisplayPairQr(link, server.Authority, TimeSpan.FromSeconds(offer.expiresIn),
+                    "На телефоне откройте «Мост LettList» → «Сканировать QR-код».");
             }
             catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException ||
                 ex is InvalidOperationException || ex is ArgumentException)
@@ -78,21 +79,20 @@ namespace LettList
                 bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ? uri : null;
         }
 
-        private void DisplayBridgeQr(string link, string server, TimeSpan lifetime)
+        private void DisplayPairQr(string link, string labelText, TimeSpan lifetime, string instructions)
         {
             var elapsed = Stopwatch.StartNew();
             var dialog = Dialog("Подключить телефон по QR", 430, 500, out var panel);
-            panel.Children.Add(Text("На телефоне откройте «Мост LettList» → «Сканировать QR-код».",
-                14, "Dim", wrap: true));
+            panel.Children.Add(Text(instructions, 14, "Dim", wrap: true));
             var qr = new Image
             {
                 Source = BridgeQrImage(link), Width = 224, Height = 224,
                 HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 12, 0, 8)
             };
             RenderOptions.SetBitmapScalingMode(qr, BitmapScalingMode.NearestNeighbor);
-            AutomationName(qr, "Одноразовый QR-код моста");
+            AutomationName(qr, "Одноразовый QR-код подключения");
             panel.Children.Add(qr);
-            var label = Text(server, 14, "Ink", wrap: true);
+            var label = Text(labelText, 14, "Ink", wrap: true);
             label.TextAlignment = TextAlignment.Center;
             panel.Children.Add(label);
             var countdown = Text("", 13, "Dim");

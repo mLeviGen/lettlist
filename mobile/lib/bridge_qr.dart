@@ -113,14 +113,16 @@ final class BridgeQrOffer {
   }
 }
 
-class BridgeQrScanner extends StatefulWidget {
-  const BridgeQrScanner({super.key});
+class PairQrScanner<T> extends StatefulWidget {
+  const PairQrScanner({required this.parse, super.key});
+
+  final T? Function(String) parse;
 
   @override
-  State<BridgeQrScanner> createState() => _BridgeQrScannerState();
+  State<PairQrScanner<T>> createState() => _PairQrScannerState<T>();
 }
 
-class _BridgeQrScannerState extends State<BridgeQrScanner> {
+class _PairQrScannerState<T> extends State<PairQrScanner<T>> {
   final _scanner = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
   );
@@ -136,7 +138,7 @@ class _BridgeQrScannerState extends State<BridgeQrScanner> {
   void _detect(BarcodeCapture capture) {
     if (_returned || !mounted) return;
     for (final barcode in capture.barcodes) {
-      final offer = BridgeQrOffer.parse(barcode.rawValue ?? '');
+      final offer = widget.parse(barcode.rawValue ?? '');
       if (offer == null) continue;
       _returned = true;
       Navigator.of(context).pop(offer);

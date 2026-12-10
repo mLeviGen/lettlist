@@ -47,6 +47,13 @@ namespace LettList
             public BridgeSnapshot doc { get; set; }
         }
 
+        private sealed class HubPairCode
+        {
+            public string code { get; set; }
+            public string secret { get; set; }
+            public long expiresAt { get; set; }
+        }
+
         private void StoreLettId(HubSession session)
         {
             Directory.CreateDirectory(store.Folder);
@@ -235,6 +242,25 @@ namespace LettList
             finally { bridgeBusy = false; }
         }
 
+        private async Task<HubPairCode> CreateLettIdPairCode()
+        {
+            var session = lettId;
+            if (session == null || bridgeBusy) return null;
+            bridgeBusy = true;
+            try
+            {
+                if (session.accessExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30000 &&
+                    !await RefreshLettId(session)) return null;
+                using var response = await HubRequest(HttpMethod.Post, "/api/pair/code", new { }, session.accessToken);
+                var offer = await ReadHub<HubPairCode>(response);
+                if (offer == null || !System.Text.RegularExpressions.Regex.IsMatch(offer.code ?? "", "^[0-9]{6}$") ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(offer.secret ?? "", "^[A-Za-z0-9_-]{22}$"))
+                    throw new InvalidOperationException("LettHub вернул некорректный код.");
+                return lettId == session ? offer : null;
+            }
+            finally { bridgeBusy = false; }
+        }
+
         private void ShowLettId()
         {
             var window = Dialog("LettID", 470, 450, out var panel);
@@ -261,6 +287,40 @@ namespace LettList
                     SyncLettId(true);
                 }));
                 panel.Children.Add(Button("Синхронизировать", () => { window.Close(); SyncLettId(true); }));
+                panel.Children.Add(Button("Подключить телефон по QR", async () =>
+                {
+                    if (bridgeBusy)
+                    {
+                        feedback.Text = "Дождитесь окончания синхронизации.";
+                        return;
+                    }
+                    try
+                    {
+                        var offer = await CreateLettIdPairCode();
+                        if (!window.IsVisible || offer == null) return;
+                        var lifetime = offer.expiresAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        if (lifetime <= 0 || lifetime > 600000)
+                        {
+                            feedback.Text = "Код истёк. Создайте новый.";
+                            return;
+                        }
+                        var payload = HubJson.Serialize(new
+                        {
+                            v = 2, vps = Hub.GetLeftPart(UriPartial.Authority),
+                            offer.code, k = offer.secret, app = "lettlist"
+                        });
+                        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(payload))
+                            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                        window.Close();
+                        DisplayPairQr("lettudio://pair?d=" + encoded, "Код LettID · " + offer.code,
+                            TimeSpan.FromMilliseconds(lifetime),
+                            "На телефоне откройте «Ещё» → «Войти через LettID» → «Код / QR».");
+                    }
+                    catch (Exception ex) when (HubFailure(ex))
+                    {
+                        if (window.IsVisible) feedback.Text = "Не удалось создать QR-код LettID.";
+                    }
+                }));
                 panel.Children.Add(Button("Выйти из LettID", async () =>
                 {
                     if (bridgeBusy) return;

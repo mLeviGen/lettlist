@@ -1,6 +1,7 @@
 import 'package:letthub_sdk/letthub_sdk.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bridge_qr.dart';
 import 'library.dart';
 import 'themes.dart';
 
@@ -144,6 +145,22 @@ class _LettHubPageState extends State<LettHubPage> {
         serverUrl: serverOverride ?? server,
       ),
     );
+  }
+
+  Future<void> _scanPair() async {
+    final link = await Navigator.of(context).push(
+      MaterialPageRoute<String>(
+        builder: (_) => PairQrScanner<String>(
+          parse: (raw) {
+            final pair = PairQrPayload.parse(raw);
+            return pair?.vps == ServerUrlValidator.defaultUrl ? raw : null;
+          },
+        ),
+      ),
+    );
+    if (!mounted || link == null) return;
+    _pairInput.text = link;
+    await _submitPair();
   }
 
   Future<void> _logout() async {
@@ -417,6 +434,10 @@ class _LettHubPageState extends State<LettHubPage> {
           FilledButton(
             onPressed: _submitting ? null : _submitPair,
             child: Text(_submitting ? 'Подключение…' : 'Подключить'),
+          ),
+          TextButton(
+            onPressed: _submitting ? null : _scanPair,
+            child: const Text('Сканировать QR-код'),
           ),
         ],
       ],

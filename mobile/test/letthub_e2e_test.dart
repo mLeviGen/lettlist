@@ -70,9 +70,10 @@ void main() {
 
       await _waitForReady(Uri.parse('$baseUrl/ready'));
 
+      final pcStorage = MemorySessionStorage(initialServerUrl: baseUrl);
       final pc = MobileLibrary(
         File('${dir.path}/pc.json'),
-        hubStorage: MemorySessionStorage(initialServerUrl: baseUrl),
+        hubStorage: pcStorage,
       );
       final phone = MobileLibrary(
         File('${dir.path}/phone.json'),
@@ -96,9 +97,13 @@ void main() {
           displayName: 'E2E User',
           serverUrl: baseUrl,
         );
-        await phone.loginLettHub(
-          username: 'lettlist_e2e',
-          password: 'StrongPassword#2026',
+        final pairing = LettHubClient(appId: 'lettlist', storage: pcStorage);
+        addTearDown(pairing.close);
+        await pairing.init();
+        final offer = await pairing.createPairCode();
+        await phone.pairLettHub(
+          code: offer.code,
+          secret: offer.secret,
           serverUrl: baseUrl,
         );
 
