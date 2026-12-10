@@ -535,6 +535,8 @@ namespace LettList
                 AutomationProperties.SetItemStatus(details, "Раскрыто");
             }
             var border = Card(card, radius: 22, padding: new Thickness(7), outlined: true);
+            border.SetResourceReference(Border.BorderBrushProperty, "Quiet");
+            border.SnapsToDevicePixels = true;
             border.RenderTransformOrigin = new Point(.5, .5);
             border.RenderTransform = scale;
             border.MaxWidth = 560;
