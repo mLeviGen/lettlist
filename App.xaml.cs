@@ -84,14 +84,18 @@ namespace LettList
                 ContextMenuStrip = new Forms.ContextMenuStrip()
             };
             tray.ContextMenuStrip.Items.Add("Открыть LettList", null, (_, __) => Reveal());
-            tray.ContextMenuStrip.Items.Add("Выход", null, (_, __) =>
-            {
-                if (!window.SavePending()) return;
-                exiting = true;
-                Shutdown();
-            });
+            tray.ContextMenuStrip.Items.Add("Выход", null, (_, __) => ExitLettList(window));
             tray.DoubleClick += (_, __) => Reveal();
             tray.BalloonTipClicked += (_, __) => Reveal();
+        }
+
+        internal bool ExitLettList(MainWindow window, Action beforeExit = null)
+        {
+            if (!window.SavePending()) return false;
+            beforeExit?.Invoke();
+            exiting = true;
+            Shutdown();
+            return true;
         }
 
         internal void Notify(string title, string message) =>

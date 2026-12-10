@@ -1,12 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Linq;
-using System.Net.Http;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -22,19 +17,9 @@ namespace LettList
     public partial class MainWindow
     {
         private static readonly Uri Releases = new Uri("https://github.com/mLeviGen/lettlist/releases");
-        private static readonly HttpClient UpdateClient = CreateUpdateClient();
         private static readonly Version Installed = Version.Parse(typeof(App).Assembly.GetName().Version.ToString(3));
-        private bool checkingVersion;
         private Button maximizeButton;
         private bool captionHookAttached;
-
-        private static HttpClient CreateUpdateClient()
-        {
-            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("LettList/1.0");
-            client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-            return client;
-        }
 
         private void InitializeCaption()
         {
@@ -313,69 +298,6 @@ namespace LettList
             repo.Margin = new Thickness(0, 14, 0, 0);
             panel.Children.Add(repo);
             window.ShowDialog();
-        }
-
-        private async void CheckVersion()
-        {
-            if (checkingVersion) return;
-            checkingVersion = true;
-            Message("Проверяю версии на GitHub…");
-            try
-            {
-                var newest = await LatestVersion();
-                if (newest.CompareTo(Installed) <= 0)
-                {
-                    Message($"Установлена последняя версия · v{Installed}");
-                    return;
-                }
-                var answer = MessageBox.Show(this, $"Доступна версия v{newest}. Открыть список версий на GitHub?",
-                    "Обновление LettList", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                if (answer == MessageBoxResult.Yes) Launch(Releases);
-            }
-            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException ||
-                ex is InvalidOperationException || ex is TimeoutException || ex is ArgumentException)
-            {
-                var answer = MessageBox.Show(this,
-                    "Не удалось проверить обновления. Открыть страницу релизов в браузере?",
-                    "Версии LettList", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                if (answer == MessageBoxResult.Yes) Launch(Releases);
-            }
-            finally
-            {
-                checkingVersion = false;
-            }
-        }
-
-        private static async Task<Version> LatestVersion()
-        {
-            var json = new JavaScriptSerializer();
-            using (var releaseResponse = await UpdateClient.GetAsync("https://api.github.com/repos/mLeviGen/lettlist/releases/latest"))
-            {
-                if (releaseResponse.IsSuccessStatusCode)
-                {
-                    var body = json.Deserialize<Dictionary<string, object>>(await releaseResponse.Content.ReadAsStringAsync());
-                    if (body != null && body.TryGetValue("tag_name", out var raw) &&
-                        TryParseReleaseVersion(raw as string, out var releaseVersion))
-                        return releaseVersion;
-                }
-            }
-
-            using var tagsResponse = await UpdateClient.GetAsync("https://api.github.com/repos/mLeviGen/lettlist/tags?per_page=30");
-            if (!tagsResponse.IsSuccessStatusCode) throw new InvalidOperationException();
-            var tags = json.Deserialize<List<Dictionary<string, object>>>(await tagsResponse.Content.ReadAsStringAsync());
-            return tags?.Select(item => item != null && item.TryGetValue("name", out var name) &&
-                    TryParseReleaseVersion(name as string, out var version) ? version : null)
-                .Where(version => version != null)
-                .OrderByDescending(version => version)
-                .FirstOrDefault() ?? throw new InvalidOperationException();
-
-            static bool TryParseReleaseVersion(string tag, out Version version)
-            {
-                version = null;
-                return !string.IsNullOrWhiteSpace(tag) &&
-                    Version.TryParse(tag.Trim().TrimStart('v', 'V'), out version) &&
-                    version.Build >= 0 && version.Revision < 0;
-            }
         }
 
         private void SettingsSection(string label, double top = 0)
