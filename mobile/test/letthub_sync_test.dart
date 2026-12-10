@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -7,7 +8,10 @@ import 'package:http/testing.dart';
 import 'package:letthub_sdk/letthub_sdk.dart';
 import 'package:lettlist/library.dart';
 import 'package:lettlist/main.dart';
+import 'package:lettlist/profile_section.dart';
+import 'package:lettlist/themes.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 http.Response _jsonResp(
   Object? body, [
@@ -20,6 +24,76 @@ http.Response _jsonResp(
 );
 
 void main() {
+  final samplePng = Uint8List.fromList([
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A,
+    0x00,
+    0x00,
+    0x00,
+    0x0D,
+    0x49,
+    0x48,
+    0x44,
+    0x52,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x08,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x1F,
+    0x15,
+    0xC4,
+    0x89,
+    0x00,
+    0x00,
+    0x00,
+    0x0A,
+    0x49,
+    0x44,
+    0x41,
+    0x54,
+    0x78,
+    0x9C,
+    0x63,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x05,
+    0x00,
+    0x01,
+    0x0D,
+    0x0A,
+    0x2D,
+    0xB4,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x49,
+    0x45,
+    0x4E,
+    0x44,
+    0xAE,
+    0x42,
+    0x60,
+    0x82,
+  ]);
+
   group('MobileLibrary LettHub unit & security', () {
     test('login uses app=lettlist, stores tokens out of library.json, syncs with gzip/ETag/409', () async {
       final dir = Directory.systemTemp.createTempSync('lettlist-hub-unit-');
@@ -210,115 +284,565 @@ void main() {
     );
   });
 
-  testWidgets('LettHub account UI allows sign in and logout from Profile', (
-    tester,
-  ) async {
-    final dir = Directory.systemTemp.createTempSync('lettlist-hub-ui-');
-    final storage = MemorySessionStorage();
+  testWidgets(
+    'LettHub account UI supports login, devices, pair code, and logout',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('lettlist-hub-ui-');
+      final storage = MemorySessionStorage();
 
-    final mock = MockClient((req) async {
-      if (req.method == 'GET' && req.url.path == '/api/me') {
-        return _jsonResp({
-          'id': 'u1',
-          'username': 'alice',
-          'displayName': 'Алиса',
-          'avatarRev': 0,
-          'localSyncKey': 'sync1',
-          'createdAt': 1_700_000_000_000,
-        });
-      }
-      if (req.method == 'POST' && req.url.path == '/api/auth/login') {
-        return _jsonResp({
-          'accessToken': 'lh_at_ui',
-          'accessExpiresAt': DateTime.now().millisecondsSinceEpoch + 900_000,
-          'refreshToken': 'lh_rt_ui',
-          'refreshExpiresAt': DateTime.now().millisecondsSinceEpoch + 3600_000,
-          'user': {
+      final mock = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/me') {
+          return _jsonResp({
             'id': 'u1',
             'username': 'alice',
             'displayName': 'Алиса',
             'avatarRev': 0,
             'localSyncKey': 'sync1',
             'createdAt': 1_700_000_000_000,
-          },
-          'device': {
-            'id': 'd1',
-            'name': 'LettList',
-            'platform': 'android',
-            'lastSeen': 1_700_000_000_000,
-          },
-        });
-      }
-      if (req.method == 'GET' &&
-          req.url.path == '/api/data/lettlist/docs/library') {
+          });
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+          return _jsonResp({
+            'accessToken': 'lh_at_ui',
+            'accessExpiresAt': DateTime.now().millisecondsSinceEpoch + 900_000,
+            'refreshToken': 'lh_rt_ui',
+            'refreshExpiresAt':
+                DateTime.now().millisecondsSinceEpoch + 3600_000,
+            'user': {
+              'id': 'u1',
+              'username': 'alice',
+              'displayName': 'Алиса',
+              'avatarRev': 0,
+              'localSyncKey': 'sync1',
+              'createdAt': 1_700_000_000_000,
+            },
+            'device': {
+              'id': 'd1',
+              'name': 'LettList',
+              'platform': 'android',
+              'lastSeen': 1_700_000_000_000,
+            },
+          });
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({'error': 'not_found'}, 404);
+        }
+        if (req.method == 'PUT' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({'version': 1});
+        }
+        if (req.method == 'GET' && req.url.path == '/api/devices') {
+          return _jsonResp([
+            {
+              'id': 'd1',
+              'name': 'Мой Pixel',
+              'platform': 'android',
+              'lanUrls': [],
+              'firstSeen': 1_700_000_000_000,
+              'lastSeen': 1_700_000_000_000,
+              'current': true,
+              'apps': ['lettlist'],
+            },
+            {
+              'id': 'd2',
+              'name': 'Рабочий ПК',
+              'platform': 'windows',
+              'lanUrls': [],
+              'firstSeen': 1_700_000_000_000,
+              'lastSeen': 1_700_000_100_000,
+              'current': false,
+              'apps': ['lettlist'],
+            },
+          ]);
+        }
+        if (req.method == 'POST' && req.url.path == '/api/pair/code') {
+          return _jsonResp({
+            'code': '482917',
+            'secret': 'AbCdEfGhIjKlMnOpQrStUv',
+            'expiresAt': DateTime.now().millisecondsSinceEpoch + 300_000,
+          });
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/logout') {
+          return http.Response('', 204);
+        }
         return _jsonResp({'error': 'not_found'}, 404);
-      }
-      if (req.method == 'PUT' &&
-          req.url.path == '/api/data/lettlist/docs/library') {
-        return _jsonResp({'version': 1});
-      }
-      if (req.method == 'GET' && req.url.path == '/api/devices') {
-        return _jsonResp([
-          {
+      });
+
+      final lib = MobileLibrary(
+        File('${dir.path}/library.json'),
+        hubStorage: storage,
+        hubHttpClient: mock,
+        persist: false,
+      );
+      await tester.runAsync(lib.load);
+
+      await tester.pumpWidget(LettListApp(library: lib));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ещё'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Профиль'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Войти'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Логин и пароль'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.widgetWithText(TextField, 'Логин'), 'alice');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Пароль'),
+        'StrongPassword123',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Войти').last);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Алиса'), findsOneWidget);
+      expect(find.text('@alice'), findsOneWidget);
+      expect(find.text('Онлайн'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+
+      // Inspect Connection + Pair QR offer.
+      await tester.tap(find.text('Подключение'));
+      await tester.pumpAndSettle();
+      expect(find.text('https://hub.lettcups.top'), findsOneWidget);
+      await tester.tap(find.text('Подключить устройство'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(find.text('482 917'), findsOneWidget);
+      await tester.tap(find.byTooltip('Закрыть').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Закрыть').last);
+      await tester.pumpAndSettle();
+
+      // Inspect Devices modal.
+      await tester.tap(find.text('Устройства'));
+      await tester.pumpAndSettle();
+      expect(find.text('Это устройство'), findsOneWidget);
+      expect(find.text('Рабочий ПК'), findsOneWidget);
+      expect(find.text('Управление сеансами в LettHub'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      // Logout with confirmation.
+      await tester.tap(find.text('Выйти'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Выйти').last);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      lib.dispose();
+      dir.deleteSync(recursive: true);
+    },
+  );
+
+  test(
+    'fetches, caches on disk, validates, and clears LettID profile avatar',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('lettlist-avatar-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/library.json');
+      final storage = MemorySessionStorage();
+
+      var serverAvatarRev = 1;
+      var serverAvatarBytes = samplePng;
+      var avatarCalls = 0;
+      String? lastIfNoneMatch;
+
+      MockClient buildMock() => MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+          return _jsonResp({
+            'accessToken': 'lh_at_av',
+            'accessExpiresAt': DateTime.now().millisecondsSinceEpoch + 900_000,
+            'refreshToken': 'lh_rt_av',
+            'refreshExpiresAt':
+                DateTime.now().millisecondsSinceEpoch + 3600_000,
+            'user': {
+              'id': 'u1',
+              'username': 'alice',
+              'displayName': 'Алиса',
+              'avatarRev': serverAvatarRev,
+              'localSyncKey': 'sync1',
+              'createdAt': 1_700_000_000_000,
+            },
+            'device': {
+              'id': 'd1',
+              'name': 'LettList',
+              'platform': 'android',
+              'lastSeen': 1_700_000_000_000,
+            },
+          });
+        }
+        if (req.method == 'GET' && req.url.path == '/api/me') {
+          return _jsonResp({
+            'id': 'u1',
+            'username': 'alice',
+            'displayName': 'Алиса',
+            'avatarRev': serverAvatarRev,
+            'localSyncKey': 'sync1',
+            'createdAt': 1_700_000_000_000,
+          });
+        }
+        if (req.method == 'GET' && req.url.path == '/api/me/avatar') {
+          avatarCalls++;
+          lastIfNoneMatch = req.headers['If-None-Match'];
+          if (serverAvatarRev <= 0) {
+            return _jsonResp({'error': 'not_found'}, 404);
+          }
+          if (lastIfNoneMatch == '"$serverAvatarRev"') {
+            return http.Response('', 304);
+          }
+          return http.Response.bytes(
+            serverAvatarBytes,
+            200,
+            headers: {
+              'content-type': 'image/png',
+              'etag': '"$serverAvatarRev"',
+            },
+          );
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({
+            'version': 1,
+            'updatedAt': 1,
+            'doc': {'records': {}},
+          });
+        }
+        if (req.method == 'PUT' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({'version': 2});
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/logout') {
+          return http.Response('', 204);
+        }
+        return _jsonResp({'error': 'not_found'}, 404);
+      });
+
+      final lib = MobileLibrary(
+        file,
+        hubStorage: storage,
+        hubHttpClient: buildMock(),
+      );
+      await lib.load();
+      await lib.loginLettHub(
+        username: 'alice',
+        password: 'StrongPassword123',
+        serverUrl: 'https://hub.lettcups.top',
+      );
+      expect(avatarCalls, 1);
+      expect(lib.profileAvatarRev, 1);
+      expect(lib.profileAvatarBytes, samplePng);
+      final cacheFile = File('${dir.path}/cache/avatar.bin');
+      expect(cacheFile.existsSync(), isTrue);
+
+      // Sync again at same rev should skip /api/me/avatar.
+      await lib.sync();
+      expect(avatarCalls, 1);
+
+      // Reload restores cached avatar offline without fetching.
+      await lib.flush();
+      lib.dispose();
+      final reloaded = MobileLibrary(
+        file,
+        hubStorage: storage,
+        hubHttpClient: buildMock(),
+      );
+      await reloaded.load();
+      expect(reloaded.profileAvatarRev, 1);
+      expect(reloaded.profileAvatarBytes, samplePng);
+
+      // Reject non-image spoofed payload and keep previous valid avatar.
+      serverAvatarRev = 2;
+      serverAvatarBytes = Uint8List.fromList(utf8.encode('<svg/>'));
+      await reloaded.sync();
+      expect(lastIfNoneMatch, '"1"');
+      expect(reloaded.profileAvatarRev, 1);
+      expect(reloaded.profileAvatarBytes, samplePng);
+
+      // Rev 0 removes avatar from memory and disk cache.
+      serverAvatarRev = 0;
+      await reloaded.sync();
+      expect(reloaded.profileAvatarBytes, isNull);
+      expect(reloaded.profileAvatarRev, 0);
+      expect(cacheFile.existsSync(), isFalse);
+      reloaded.dispose();
+    },
+  );
+
+  testWidgets(
+    'LettID profile avatar renders on More, Profile, and LettHub screens',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('lettlist-avatar-ui-');
+      final storage = MemorySessionStorage(
+        initialTokens: Tokens(
+          accessToken: 'lh_at_av_ui',
+          accessExpiresAt: DateTime.now().millisecondsSinceEpoch + 900_000,
+          refreshToken: 'lh_rt_av_ui',
+          refreshExpiresAt: DateTime.now().millisecondsSinceEpoch + 3600_000,
+        ),
+        initialServerUrl: 'https://hub.lettcups.top',
+      );
+      final mock = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/me') {
+          return _jsonResp({
+            'id': 'u1',
+            'username': 'alice',
+            'displayName': 'Алиса',
+            'avatarRev': 1,
+            'localSyncKey': 'sync1',
+            'createdAt': 1_700_000_000_000,
+          });
+        }
+        if (req.method == 'GET' && req.url.path == '/api/me/avatar') {
+          return http.Response.bytes(
+            samplePng,
+            200,
+            headers: const {'content-type': 'image/png', 'etag': '"1"'},
+          );
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({
+            'version': 1,
+            'updatedAt': 1,
+            'doc': {'records': {}},
+          });
+        }
+        if (req.method == 'PUT' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({'version': 2});
+        }
+        if (req.method == 'GET' && req.url.path == '/api/devices') {
+          return _jsonResp(const []);
+        }
+        return _jsonResp({'error': 'not_found'}, 404);
+      });
+
+      final lib = MobileLibrary(
+        File('${dir.path}/library.json'),
+        hubStorage: storage,
+        hubHttpClient: mock,
+        persist: false,
+      );
+      await tester.runAsync(lib.load);
+
+      await tester.pumpWidget(LettListApp(library: lib));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Ещё'));
+      await tester.pumpAndSettle();
+      final moreAvatars = tester
+          .widgetList<CircleAvatar>(find.byType(CircleAvatar))
+          .where((a) => a.backgroundImage is MemoryImage);
+      expect(moreAvatars.length, 1);
+
+      await tester.tap(find.text('Профиль'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Сервер'));
+      await tester.pumpAndSettle();
+      final hubAvatars = tester
+          .widgetList<CircleAvatar>(find.byType(CircleAvatar))
+          .where((a) => a.backgroundImage is MemoryImage);
+      expect(hubAvatars.length, 1);
+
+      await tester.pumpWidget(const SizedBox());
+      lib.dispose();
+      dir.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets(
+    'ProfileSection uploads/deletes avatar and updates displayName & deviceName',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync('lettlist-profile-ops-');
+      final storage = MemorySessionStorage(
+        initialTokens: Tokens(
+          accessToken: 'lh_at_ops',
+          accessExpiresAt: DateTime.now().millisecondsSinceEpoch + 900_000,
+          refreshToken: 'lh_rt_ops',
+          refreshExpiresAt: DateTime.now().millisecondsSinceEpoch + 3600_000,
+        ),
+        initialServerUrl: 'https://hub.lettcups.top',
+      );
+
+      var avatarRev = 0;
+      var displayName = 'Алиса';
+      var deviceName = 'Pixel';
+      var putAvatarCalled = false;
+      var deleteAvatarCalled = false;
+      var patchMeCalled = false;
+      var putDeviceCalled = false;
+
+      final mock = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/me') {
+          return _jsonResp({
+            'id': 'u1',
+            'username': 'alice',
+            'displayName': displayName,
+            'avatarRev': avatarRev,
+            'localSyncKey': 'sync1',
+            'createdAt': 1_700_000_000_000,
+          });
+        }
+        if (req.method == 'PATCH' && req.url.path == '/api/me') {
+          patchMeCalled = true;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          displayName = body['displayName'] as String;
+          return _jsonResp({
+            'id': 'u1',
+            'username': 'alice',
+            'displayName': displayName,
+            'avatarRev': avatarRev,
+            'localSyncKey': 'sync1',
+            'createdAt': 1_700_000_000_000,
+          });
+        }
+        if (req.method == 'PUT' && req.url.path == '/api/me/avatar') {
+          putAvatarCalled = true;
+          expect(
+            req.headers['Content-Type'] ?? req.headers['content-type'],
+            'image/png',
+          );
+          avatarRev = 3;
+          return _jsonResp({'avatarRev': 3});
+        }
+        if (req.method == 'DELETE' && req.url.path == '/api/me/avatar') {
+          deleteAvatarCalled = true;
+          avatarRev = 0;
+          return http.Response('', 204);
+        }
+        if (req.method == 'GET' && req.url.path == '/api/me/avatar') {
+          if (avatarRev == 0) return _jsonResp({'error': 'not_found'}, 404);
+          return http.Response.bytes(
+            samplePng,
+            200,
+            headers: {'content-type': 'image/png', 'etag': '"$avatarRev"'},
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/devices') {
+          return _jsonResp([
+            {
+              'id': 'd1',
+              'name': deviceName,
+              'platform': 'android',
+              'lanUrls': [],
+              'firstSeen': 1_700_000_000_000,
+              'lastSeen': 1_700_000_000_000,
+              'current': true,
+              'apps': ['lettlist'],
+            },
+          ]);
+        }
+        if (req.method == 'PUT' && req.url.path == '/api/devices/current') {
+          putDeviceCalled = true;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          deviceName = body['name'] as String;
+          return _jsonResp({
             'id': 'd1',
-            'name': 'LettList',
+            'name': deviceName,
             'platform': 'android',
             'lanUrls': [],
             'firstSeen': 1_700_000_000_000,
             'lastSeen': 1_700_000_000_000,
             'current': true,
             'apps': ['lettlist'],
-          },
-        ]);
-      }
-      if (req.method == 'POST' && req.url.path == '/api/auth/logout') {
-        return http.Response('', 204);
-      }
-      return _jsonResp({'error': 'not_found'}, 404);
-    });
+          });
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({
+            'version': 1,
+            'updatedAt': 1,
+            'doc': {'records': {}},
+          });
+        }
+        if (req.method == 'PUT' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({'version': 2});
+        }
+        return _jsonResp({'error': 'not_found'}, 404);
+      });
 
-    final lib = MobileLibrary(
-      File('${dir.path}/library.json'),
-      hubStorage: storage,
-      hubHttpClient: mock,
-      persist: false,
-    );
-    await tester.runAsync(lib.load);
+      final lib = MobileLibrary(
+        File('${dir.path}/library.json'),
+        hubStorage: storage,
+        hubHttpClient: mock,
+        persist: false,
+      );
+      await tester.runAsync(lib.load);
+      await lib.sync();
 
-    await tester.pumpWidget(LettListApp(library: lib));
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLettThemeData(themeById('silver')),
+          home: ProfilePage(
+            library: lib,
+            onOpenBridge: () {},
+            onPickAvatar: () async => samplePng,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Ещё'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Профиль'));
-    await tester.pumpAndSettle();
+      // Open edit menu -> upload avatar.
+      await tester.tap(find.byTooltip('Изменить'));
+      await tester.pumpAndSettle();
+      expect(find.text('Удалить аватар'), findsNothing);
+      await tester.tap(find.text('Изменить аватар'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Аккаунт LettID'));
-    await tester.pumpAndSettle();
+      expect(putAvatarCalled, isTrue);
+      expect(lib.profileAvatarRev, 3);
+      expect(find.byType(Image), findsOneWidget);
 
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Имя пользователя'),
-      'alice',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Пароль'),
-      'StrongPassword123',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Войти через LettID'));
-    await tester.pumpAndSettle();
+      // Edit menu now offers Delete avatar -> remove it.
+      await tester.tap(find.byTooltip('Изменить'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Удалить аватар'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(deleteAvatarCalled, isTrue);
+      expect(lib.profileAvatarBytes, isNull);
 
-    expect(find.text('@alice'), findsOneWidget);
-    expect(find.text('Онлайн'), findsOneWidget);
+      // Edit profile & device names.
+      await tester.tap(find.byTooltip('Изменить'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Изменить имя'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Отображаемое имя'),
+        'Алиса Новая',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Имя этого устройства'),
+        'Pixel 9',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Сохранить'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Выйти из LettHub'));
-    await tester.pumpAndSettle();
-    expect(
-      find.widgetWithText(FilledButton, 'Войти через LettID'),
-      findsOneWidget,
-    );
+      expect(patchMeCalled, isTrue);
+      expect(putDeviceCalled, isTrue);
+      expect(find.text('Алиса Новая'), findsOneWidget);
 
-    await tester.pumpWidget(const SizedBox());
-    lib.dispose();
-    dir.deleteSync(recursive: true);
-  });
+      await tester.pumpWidget(const SizedBox());
+      lib.dispose();
+      dir.deleteSync(recursive: true);
+    },
+  );
 }

@@ -92,7 +92,9 @@ void main() {
     },
   );
 
-  testWidgets('profile can be edited from the More tab', (tester) async {
+  testWidgets('profile opens sign-in options from the More tab', (
+    tester,
+  ) async {
     final folder = Directory.systemTemp.createTempSync('lettlist-profile-');
     final library = _ProfileScreenLibrary(File('${folder.path}/library.json'));
     await tester.pumpWidget(LettListApp(library: library));
@@ -102,16 +104,14 @@ void main() {
     await tester.tap(find.text('Профиль'));
     await tester.pumpAndSettle();
     expect(find.text('ПРОФИЛЬ И СИНХРОНИЗАЦИЯ'), findsOneWidget);
-    expect(find.text('Не подключено'), findsOneWidget);
+    expect(find.text('Профиль'), findsNWidgets(2));
+    expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Редактировать профиль'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Войти'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField).at(0), 'Мария Иванова');
-    await tester.enterText(find.byType(TextFormField).at(1), '@maria');
-    await tester.tap(find.text('Сохранить'));
-    await tester.pumpAndSettle();
-    expect(find.text('Мария Иванова'), findsOneWidget);
-    expect(find.text('@maria'), findsOneWidget);
+    expect(find.text('Сканировать QR'), findsOneWidget);
+    expect(find.text('Ввести 6-значный код'), findsOneWidget);
+    expect(find.text('Логин и пароль'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     library.dispose();

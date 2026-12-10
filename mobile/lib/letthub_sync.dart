@@ -200,7 +200,19 @@ class LettHubSyncAdapter {
     return updated;
   }
 
+  Future<AvatarFetchResult> fetchAvatar({int? ifNoneMatchRev}) =>
+      _client.getAvatar(ifNoneMatchRev: ifNoneMatchRev);
+
+  Future<int> uploadAvatar(Uint8List bytes) => _client.putAvatar(bytes);
+
+  Future<void> deleteAvatar() => _client.deleteAvatar();
+
   Future<List<Device>> listDevices() => _client.listDevices();
+
+  Future<Device> updateCurrentDevice({String? name}) =>
+      _client.updateCurrentDevice(name: name);
+
+  Future<PairCode> createPairCode() => _client.createPairCode();
 
   Future<LettHubSyncOutcome> syncRecords({
     required int? cachedVersion,

@@ -39,6 +39,7 @@ namespace LettList
         public bool NameShared { get; set; }
         public bool HandleShared { get; set; }
         public string DeviceId { get; set; }
+        public string DeviceName { get; set; } = "";
     }
 
     internal sealed class Title : INotifyPropertyChanged

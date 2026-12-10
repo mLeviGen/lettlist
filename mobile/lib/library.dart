@@ -228,9 +228,12 @@ class MobileLibrary extends ChangeNotifier {
     ..connectionTimeout = const Duration(seconds: 6);
   late final LettHubSyncAdapter _hub;
   int _hubVersion = 0;
+  int _hubAvatarRev = 0;
+  Uint8List? _hubAvatarBytes;
   String? _hubOwner;
   String? _pendingHubName;
   bool _hubAuthInProgress = false;
+  File get _hubAvatarFile => File('${file.parent.path}/cache/avatar.bin');
   Records _records = {};
   Records _baseline = {};
   String address = '';
@@ -248,8 +251,13 @@ class MobileLibrary extends ChangeNotifier {
   String get profileHandle =>
       hubUser?.username ?? _records[_profileHandleKey] ?? _legacyProfileHandle;
   String _profileDeviceId = id();
+  String _profileDeviceName = '';
   bool _profileIdPending = true;
   String get profileDeviceId => _profileDeviceId;
+  String get profileDeviceName =>
+      _profileDeviceName.isNotEmpty ? _profileDeviceName : 'Android';
+  List<Device>? _hubDevices;
+  List<Device>? get hubDevices => hubConnected ? _hubDevices : null;
   String? syncError;
   String? storageError;
   String? activeTransport;
@@ -258,6 +266,8 @@ class MobileLibrary extends ChangeNotifier {
   int hubSessionExpiry = 0;
   String get hubServerUrl => _hub.serverUrl;
   User? get hubUser => _hub.user;
+  Uint8List? get profileAvatarBytes => hubConnected ? _hubAvatarBytes : null;
+  int get profileAvatarRev => _hubAvatarRev;
   bool get connected =>
       hubConnected || _candidateEndpoints('/v1/library').isNotEmpty;
   bool get online => connected && lastSync != null && syncError == null;
@@ -288,6 +298,7 @@ class MobileLibrary extends ChangeNotifier {
       remoteAddress = stored['remoteAddress'] as String? ?? '';
       _key = stored['key'] as String? ?? '';
       _hubVersion = (stored['hubVersion'] as num?)?.toInt() ?? 0;
+      _hubAvatarRev = (stored['hubAvatarRev'] as num?)?.toInt() ?? 0;
       _hubOwner = stored['hubOwner'] as String?;
       _pendingHubName = stored['pendingHubName'] as String?;
       themeId = stored['themeId'] as String? ?? 'silver';
@@ -297,6 +308,8 @@ class MobileLibrary extends ChangeNotifier {
         final handle = profile['handle'];
         if (name is String) _legacyProfileName = name.trim();
         if (handle is String) _legacyProfileHandle = _cleanHandle(handle);
+        final deviceName = profile['deviceName'];
+        if (deviceName is String) _profileDeviceName = deviceName.trim();
         final device = profile['deviceId'];
         if (device is String && RegExp(r'^[a-f0-9]{32}$').hasMatch(device)) {
           _profileDeviceId = device;
@@ -309,6 +322,103 @@ class MobileLibrary extends ChangeNotifier {
     } on PlatformException {
       syncError = 'Защищённое хранилище LettID недоступно.';
     }
+    if (hubConnected && persist && _hubAvatarRev > 0) {
+      await _loadCachedAvatar();
+    } else if (!hubConnected) {
+      _hubAvatarBytes = null;
+      _hubAvatarRev = 0;
+    }
+  }
+
+  Future<void> _loadCachedAvatar() async {
+    try {
+      final avatarFile = _hubAvatarFile;
+      if (!await avatarFile.exists()) {
+        _hubAvatarRev = 0;
+        return;
+      }
+      final bytes = await avatarFile.readAsBytes();
+      if (AvatarValidator.detectMime(bytes) != null) {
+        _hubAvatarBytes = bytes;
+      } else {
+        _hubAvatarBytes = null;
+        _hubAvatarRev = 0;
+        await _deleteCachedAvatar();
+      }
+    } on FileSystemException {
+      _hubAvatarBytes = null;
+      _hubAvatarRev = 0;
+    }
+  }
+
+  Future<void> _writeCachedAvatar(Uint8List bytes) async {
+    if (!persist) return;
+    try {
+      final avatarFile = _hubAvatarFile;
+      await avatarFile.parent.create(recursive: true);
+      final temp = File('${avatarFile.path}.tmp');
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(avatarFile.path);
+    } on FileSystemException {
+      // Cache failure is non-fatal; avatar remains in memory for this session.
+    }
+  }
+
+  Future<void> _deleteCachedAvatar() async {
+    if (!persist) return;
+    try {
+      final avatarFile = _hubAvatarFile;
+      if (await avatarFile.exists()) {
+        await avatarFile.delete();
+      }
+    } on FileSystemException {
+      // Ignore best-effort cache cleanup failure.
+    }
+  }
+
+  Future<bool> _refreshHubAvatar(int avatarRev, int config) async {
+    if (avatarRev <= 0) {
+      if (_hubAvatarBytes == null && _hubAvatarRev == 0) return false;
+      _hubAvatarBytes = null;
+      _hubAvatarRev = 0;
+      await _deleteCachedAvatar();
+      return true;
+    }
+    if (_hubAvatarBytes != null && _hubAvatarRev == avatarRev) {
+      return false;
+    }
+    try {
+      final res = await _hub.fetchAvatar(
+        ifNoneMatchRev: (_hubAvatarBytes != null && _hubAvatarRev > 0)
+            ? _hubAvatarRev
+            : null,
+      );
+      if (_disposed || config != _config) return false;
+      if (res.notFound) {
+        final had = _hubAvatarBytes != null || _hubAvatarRev != 0;
+        _hubAvatarBytes = null;
+        _hubAvatarRev = 0;
+        await _deleteCachedAvatar();
+        return had;
+      }
+      if (res.notModified) {
+        if (_hubAvatarRev != avatarRev) {
+          _hubAvatarRev = avatarRev;
+          return true;
+        }
+        return false;
+      }
+      final bytes = res.bytes;
+      if (bytes != null && AvatarValidator.detectMime(bytes) != null) {
+        _hubAvatarBytes = bytes;
+        _hubAvatarRev = res.rev ?? avatarRev;
+        await _writeCachedAvatar(bytes);
+        return true;
+      }
+    } on ApiException {
+      // Avatar fetch errors should never block library sync.
+    }
+    return false;
   }
 
   void _onHubSessionExpired() {
@@ -316,6 +426,10 @@ class MobileLibrary extends ChangeNotifier {
     hubSessionExpiry++;
     _hub.user = null;
     _hubVersion = 0;
+    _hubAvatarBytes = null;
+    _hubAvatarRev = 0;
+    _hubDevices = null;
+    unawaited(_deleteCachedAvatar());
     lastSync = null;
     activeTransport = null;
     syncError = 'Сессия LettHub истекла. Войдите снова.';
@@ -397,6 +511,10 @@ class MobileLibrary extends ChangeNotifier {
     } on ApiException {
       // Clear local credentials even if server is temporarily unreachable.
     }
+    _hubAvatarBytes = null;
+    _hubAvatarRev = 0;
+    _hubDevices = null;
+    await _deleteCachedAvatar();
     lastSync = null;
     activeTransport = null;
     syncError = null;
@@ -426,18 +544,127 @@ class MobileLibrary extends ChangeNotifier {
     await saving;
   }
 
+  Future<void> uploadProfileAvatar(Uint8List bytes) async {
+    if (!hubConnected) {
+      throw const FormatException('Сначала войди в аккаунт LettID.');
+    }
+    if (AvatarValidator.detectMime(bytes) == null) {
+      throw const FormatException('Нужен файл PNG или JPEG до 256 КиБ.');
+    }
+    final rev = await _hub.uploadAvatar(bytes);
+    if (_disposed) return;
+    _hubAvatarBytes = bytes;
+    _hubAvatarRev = rev;
+    if (_hub.user case final currentUser?) {
+      _hub.user = User(
+        id: currentUser.id,
+        username: currentUser.username,
+        displayName: currentUser.displayName,
+        avatarRev: rev,
+        localSyncKey: currentUser.localSyncKey,
+        createdAt: currentUser.createdAt,
+        email: currentUser.email,
+        emailVerifiedAt: currentUser.emailVerifiedAt,
+      );
+    }
+    await _writeCachedAvatar(bytes);
+    await _save();
+    _notify();
+  }
+
+  Future<void> removeProfileAvatar() async {
+    if (!hubConnected) {
+      throw const FormatException('Сначала войди в аккаунт LettID.');
+    }
+    await _hub.deleteAvatar();
+    if (_disposed) return;
+    _hubAvatarBytes = null;
+    _hubAvatarRev = 0;
+    if (_hub.user case final currentUser?) {
+      _hub.user = User(
+        id: currentUser.id,
+        username: currentUser.username,
+        displayName: currentUser.displayName,
+        avatarRev: 0,
+        localSyncKey: currentUser.localSyncKey,
+        createdAt: currentUser.createdAt,
+        email: currentUser.email,
+        emailVerifiedAt: currentUser.emailVerifiedAt,
+      );
+    }
+    await _deleteCachedAvatar();
+    await _save();
+    _notify();
+  }
+
+  Future<void> updateProfileAndDevice({
+    required String displayName,
+    required String deviceName,
+  }) async {
+    final nextName = displayName.trim();
+    final nextDevice = deviceName.trim();
+    if (nextName.isNotEmpty && nextName != profileName) {
+      if (hubConnected) {
+        await _hub.updateDisplayName(nextName);
+        if (_disposed) return;
+        _pendingHubName = null;
+      }
+      _records[_profileNameKey] = nextName;
+    }
+    if (nextDevice.isNotEmpty && nextDevice != _profileDeviceName) {
+      _profileDeviceName = nextDevice;
+      if (hubConnected) {
+        await _hub.updateCurrentDevice(name: nextDevice);
+        if (_disposed) return;
+        await fetchHubDevices();
+      }
+    }
+    await _save();
+    _schedule();
+    _notify();
+  }
+
+  Future<({String code, String secret, int expiresAt, String pairLink})>
+  createLettHubPairOffer() async {
+    final offer = await _hub.createPairCode();
+    final pairLink = PairQrPayload(
+      version: 2,
+      vps: hubServerUrl,
+      code: offer.code,
+      secret: offer.secret,
+      user: hubUser?.username,
+      app: 'lettlist',
+    ).toUri();
+    return (
+      code: offer.code,
+      secret: offer.secret,
+      expiresAt: offer.expiresAt,
+      pairLink: pairLink,
+    );
+  }
+
+  Future<List<Device>?> fetchHubDevices() async {
+    if (!hubConnected) return null;
+    final config = _config;
+    try {
+      final devs = await _hub.listDevices();
+      if (_disposed || config != _config) return null;
+      _hubDevices = devs;
+      _notify();
+      return devs;
+    } on ApiException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<List<({String id, String platform})>?> profileDevices() async {
     final config = _config;
     if (hubConnected) {
-      try {
-        final devs = await _hub.listDevices();
-        if (_disposed || config != _config) return null;
-        return [for (final d in devs) (id: d.id, platform: d.platform)];
-      } on ApiException {
-        return null;
-      } on FormatException {
-        return null;
-      }
+      final devs = await fetchHubDevices();
+      if (devs == null) return null;
+      return [for (final d in devs) (id: d.id, platform: d.platform)];
     }
     for (final (_, uri) in _candidateEndpoints('/v1/devices')) {
       try {
@@ -473,7 +700,9 @@ class MobileLibrary extends ChangeNotifier {
     _poll ??= Timer.periodic(const Duration(seconds: 45), (_) {
       if (_active) unawaited(sync());
     });
-    unawaited(sync());
+    scheduleMicrotask(() {
+      if (!_disposed) unawaited(sync());
+    });
     unawaited(_alerts());
   }
 
@@ -535,10 +764,18 @@ class MobileLibrary extends ChangeNotifier {
     _config++;
     _etag = null;
     _hubVersion = 0;
+    _hubAvatarBytes = null;
+    _hubAvatarRev = 0;
+    _hubDevices = null;
+    await _deleteCachedAvatar();
     address = '';
     remoteAddress = '';
     _key = '';
     _baseline = {};
+    _hubAvatarBytes = null;
+    _hubAvatarRev = 0;
+    _hubDevices = null;
+    await _deleteCachedAvatar();
     lastSync = null;
     activeTransport = null;
     syncError = null;
@@ -922,6 +1159,13 @@ class MobileLibrary extends ChangeNotifier {
         if (_pendingHubName == name) _pendingHubName = null;
         await _save();
       }
+      final avatarChanged = await _refreshHubAvatar(profile.avatarRev, config);
+      if (_disposed || config != _config) return;
+      if (avatarChanged) {
+        await _save();
+        _notify();
+      }
+      unawaited(fetchHubDevices());
       var sent = Map<String, String>.of(_records);
       final outcome = await _hub.syncRecords(
         cachedVersion: _hubVersion,
@@ -1302,6 +1546,7 @@ class MobileLibrary extends ChangeNotifier {
       'remoteAddress': remoteAddress,
       'key': _key,
       'hubVersion': _hubVersion,
+      'hubAvatarRev': _hubAvatarRev,
       'hubOwner': _hubOwner,
       'pendingHubName': _pendingHubName,
       'themeId': themeId,
@@ -1309,6 +1554,7 @@ class MobileLibrary extends ChangeNotifier {
         'name': profileName,
         'handle': profileHandle,
         'deviceId': _profileDeviceId,
+        'deviceName': _profileDeviceName,
       },
     });
     _writes = _writes.then((_) async {

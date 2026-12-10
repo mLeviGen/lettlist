@@ -9,7 +9,9 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using static LettList.Ui;
 
 namespace LettList
@@ -80,7 +82,7 @@ namespace LettList
             get
             {
                 var profile = library.Profile ??= new LocalProfile();
-                if (!Guid.TryParseExact(profile.DeviceId, "N", out var id))
+                if (!Guid.TryParseExact(profile.DeviceId, "N", out _))
                 {
                     profile.DeviceId = Guid.NewGuid().ToString("N");
                     dirty = true;
@@ -90,34 +92,183 @@ namespace LettList
             }
         }
 
+        private string CurrentDeviceName =>
+            string.IsNullOrWhiteSpace(CurrentProfile.DeviceName)
+                ? Environment.MachineName
+                : CurrentProfile.DeviceName.Trim();
+
+        private FrameworkElement ProfileAvatar(string name, double size)
+        {
+            if (hubAvatar != null)
+            {
+                return new Border
+                {
+                    Width = size,
+                    Height = size,
+                    CornerRadius = new CornerRadius(size / 2),
+                    Background = new ImageBrush(hubAvatar) { Stretch = Stretch.UniformToFill },
+                    BorderBrush = Brush("Edge"),
+                    BorderThickness = new Thickness(1),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+            }
+            if (lettId?.user != null)
+            {
+                var label = Text(Initials(name), size * 0.36, "DarkInk", bold: true);
+                label.HorizontalAlignment = HorizontalAlignment.Center;
+                label.VerticalAlignment = VerticalAlignment.Center;
+                var startColor = (Brush("Raised") as SolidColorBrush)?.Color ?? Color.FromRgb(42, 42, 46);
+                var endColor = (Brush("Accent") as SolidColorBrush)?.Color ?? Color.FromRgb(127, 209, 185);
+                return new Border
+                {
+                    Width = size,
+                    Height = size,
+                    CornerRadius = new CornerRadius(size / 2),
+                    Background = new LinearGradientBrush(startColor, endColor, new Point(0, 0), new Point(1, 1)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = label
+                };
+            }
+            return Ui.Icon("connection", 24, "Dim");
+        }
+
+        private Border ProfileStatusPill()
+        {
+            Color color;
+            string label;
+            if (bridgeBusy)
+            {
+                color = Color.FromRgb(255, 193, 7);
+                label = "Синхронизация…";
+            }
+            else if (lettIdLastSync != null && string.IsNullOrEmpty(lettIdSyncError))
+            {
+                color = Color.FromRgb(102, 187, 106);
+                label = "Онлайн";
+            }
+            else
+            {
+                color = Color.FromRgb(239, 83, 80);
+                label = "Офлайн";
+            }
+
+            var dot = new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = new SolidColorBrush(color),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            var text = new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(color),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            return new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(46, color.R, color.G, color.B)),
+                CornerRadius = new CornerRadius(999),
+                Padding = new Thickness(10, 4, 10, 4),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = Row(dot, text)
+            };
+        }
+
         private void RenderProfile()
         {
             SettingsSection("Профиль и синхронизация");
             var user = lettId?.user;
-            var name = library.LettIdPendingName ?? user?.displayName;
-            if (string.IsNullOrWhiteSpace(name)) name = user?.username;
-            var label = user == null ? "Войти через LettID" : name;
-            var identity = new StackPanel();
-            identity.Children.Add(Text(label, 18, bold: true));
-            if (user != null) identity.Children.Add(Text("@" + user.username, 13, "Dim"));
-            var button = Button("Аккаунт LettID", ShowLettId, background: "Surface");
-            button.Padding = new Thickness(16, 0, 16, 0);
-            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.Height = 74;
-            button.Content = Split(Row(Ui.Icon("connection", 24, "Dim"),
-                new Border { Margin = new Thickness(12, 0, 0, 0), Child = identity }),
+            if (user == null)
+            {
+                var enter = Button("Войти", ShowSignInModal, background: "Accent", color: "DarkInk");
+                enter.Padding = new Thickness(18, 0, 18, 0);
+                var row = Split(Text("Профиль", 16, bold: true), enter);
+                Page.Children.Add(Card(row, radius: 22, padding: new Thickness(16, 12, 12, 12), outlined: true));
+                return;
+            }
+
+            var name = library.LettIdPendingName ?? user.displayName;
+            if (string.IsNullOrWhiteSpace(name)) name = user.username;
+
+            var avatar = new Border
+            {
+                Child = ProfileAvatar(name, 64),
+                Cursor = Cursors.Hand,
+                ToolTip = "Изменить аватар",
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            avatar.MouseLeftButtonUp += (_, __) => PickAndUploadLettIdAvatar();
+
+            var identity = new StackPanel
+            {
+                Margin = new Thickness(14, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    Text(name, 20, bold: true),
+                    Text("@" + user.username, 13, "Dim")
+                }
+            };
+            ((FrameworkElement)identity.Children[1]).Margin = new Thickness(0, 2, 0, 0);
+
+            var edit = Button("Изменить", ShowProfileEditMenu, "edit", null, "Dim", iconOnly: true);
+            edit.BorderThickness = new Thickness(0);
+            edit.VerticalAlignment = VerticalAlignment.Center;
+
+            var headerGrid = new Grid();
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            headerGrid.Children.Add(avatar);
+            headerGrid.Children.Add(identity);
+            headerGrid.Children.Add(edit);
+            Grid.SetColumn(identity, 1);
+            Grid.SetColumn(edit, 2);
+
+            var profileCard = Card(headerGrid, radius: 22, padding: new Thickness(16), outlined: true);
+            Page.Children.Add(profileCard);
+
+            var othersCount = hubDevices?.Count(d => !d.current && d.id != CurrentProfile.DeviceId) ?? 0;
+            var deviceCount = hubDevices != null ? othersCount + 1 : 1;
+
+            var countAndChevron = Row(
+                Text(deviceCount.ToString(CultureInfo.InvariantCulture), 13, "Dim"),
                 Ui.Icon("chevron", 20, "Dim"));
-            Page.Children.Add(button);
+            ((FrameworkElement)countAndChevron.Children[0]).Margin = new Thickness(0, 0, 4, 0);
+
+            var actionsPanel = new StackPanel();
+            actionsPanel.Children.Add(ProfileRow("Подключение", "connection", ProfileStatusPill(), ShowConnectionDialog));
+            actionsPanel.Children.Add(ProfileDivider());
+            actionsPanel.Children.Add(ProfileRow("Устройства", "devices", countAndChevron, ShowLettIdDevicesDialog));
+            actionsPanel.Children.Add(ProfileDivider());
+            actionsPanel.Children.Add(ProfileRow("Выйти", "logout", new Border(), ConfirmAndLogoutLettId, ink: "Error"));
+
+            var actionsCard = Card(actionsPanel, radius: 22, padding: new Thickness(6), outlined: true);
+            actionsCard.Margin = new Thickness(0, 12, 0, 0);
+            Page.Children.Add(actionsCard);
         }
+
+        private static Border ProfileDivider() => new Border
+        {
+            Height = 1,
+            Margin = new Thickness(12, 2, 12, 2),
+            Background = Brush("Edge"),
+            Opacity = 0.55
+        };
 
         private static Button ProfileRow(string label, string icon, FrameworkElement trailing, Action run, string ink = "Ink")
         {
             var row = Button(label, run, background: null, color: ink);
-            var leading = Ui.Icon(icon, 24, ink == "Ink" ? "Dim" : ink);
+            row.Style = (Style)Application.Current.FindResource("RowPill");
+            var leading = Ui.Icon(icon, 22, ink == "Ink" ? "Dim" : ink);
             leading.Margin = new Thickness(0, 0, 12, 0);
             row.Content = Split(Row(leading, Text(label, 16, ink)), trailing);
             row.Height = 48;
-            row.Padding = new Thickness(16, 0, 24, 0);
+            row.Padding = new Thickness(12, 0, 12, 0);
             row.BorderThickness = new Thickness(0);
             row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             return row;
@@ -131,72 +282,6 @@ namespace LettList
                 return (StringInfo.GetNextTextElement(words[0]) + StringInfo.GetNextTextElement(words[1])).ToUpperInvariant();
             var value = new StringInfo(words[0]);
             return value.SubstringByTextElements(0, Math.Min(2, value.LengthInTextElements)).ToUpperInvariant();
-        }
-
-        private void EditLocalProfile()
-        {
-            var profile = CurrentProfile;
-            var dialog = Dialog("Редактировать профиль", 426, 309, out var panel);
-            var name = Field(panel, "Отображаемое имя", profile.Name ?? "", 50);
-            var handle = Field(panel, "Имя пользователя", profile.Handle ?? "", 32);
-            var confirm = Button("Сохранить", () =>
-            {
-                var nextName = name.Text.Trim();
-                var nextHandle = handle.Text.Trim().TrimStart('@').Trim();
-                if (nextName != (profile.Name ?? ""))
-                {
-                    profile.Name = nextName;
-                    profile.NameShared = true;
-                }
-                if (nextHandle != (profile.Handle ?? ""))
-                {
-                    profile.Handle = nextHandle;
-                    profile.HandleShared = true;
-                }
-                if (!Save()) return;
-                dialog.Close();
-                Render(false, animate: false);
-            }, "check", "Accent", "DarkInk");
-            confirm.IsDefault = true;
-            DialogActions(panel, dialog, confirm);
-            dialog.ShowDialog();
-        }
-
-        private void ShowProfileDevices(string current, ProfileBridge.Device[] devices)
-        {
-            var dialog = Dialog("Устройства", 420, 400, out var panel);
-            var listed = devices?.Where(entry => entry.id != current).ToArray();
-            panel.Children.Add(Card(Text("Этот ПК · Windows", 15, bold: true), padding: new Thickness(12)));
-            if (listed?.Length > 0)
-            {
-                foreach (var entry in listed)
-                {
-                    var item = Text(entry.platform == "android" ? "Android" : "Windows", 14);
-                    item.Margin = new Thickness(12, 8, 12, 0);
-                    panel.Children.Add(item);
-                }
-            }
-            else
-            {
-                var hint = Text(devices == null ? "Общий список с моста недоступен." :
-                    "Других активных устройств пока нет.", 13, "Dim", wrap: true);
-                hint.Margin = new Thickness(12, 10, 12, 0);
-                panel.Children.Add(hint);
-            }
-            dialog.ShowDialog();
-        }
-
-        private void DisconnectProfile()
-        {
-            if (MessageBox.Show(this, "Выйти из моста на этом ПК? Локальная библиотека сохранится.",
-                "Выйти из моста", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            library.Bridge = new BridgeSettings();
-            bridgeDebounce.Stop();
-            bridgeTag = null;
-            bridgeTagSettings = null;
-            Save();
-            Render(false, animate: false);
-            Message("Мост отключён.");
         }
     }
 }

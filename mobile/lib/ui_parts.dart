@@ -427,11 +427,18 @@ class MoreMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lt = context.lt;
+    final profileSubtitle = library.hubConnected
+        ? (library.profileName.isNotEmpty
+              ? library.profileName
+              : (library.profileHandle.isNotEmpty
+                    ? '@${library.profileHandle}'
+                    : 'Подключено'))
+        : 'Войти';
     final actions = <(IconData, String, String?, VoidCallback)>[
       (
         Icons.person_outline_rounded,
         'Профиль',
-        library.profileName.isEmpty ? null : library.profileName,
+        profileSubtitle,
         () => Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) =>
@@ -456,6 +463,10 @@ class MoreMenu extends StatelessWidget {
             .push<void>(MaterialPageRoute(builder: (_) => const UpdatesPage())),
       ),
     ];
+    final avatar = library.profileAvatarBytes;
+    final profileLabel = library.profileName.isNotEmpty
+        ? library.profileName
+        : (library.profileHandle.isNotEmpty ? library.profileHandle : 'LL');
     return ListView(
       padding: const EdgeInsets.fromLTRB(17, 10, 17, 18),
       children: [
@@ -473,7 +484,34 @@ class MoreMenu extends StatelessWidget {
               for (final (icon, label, subtitle, open) in actions)
                 ListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                  leading: Icon(icon, size: 22, color: lt.dim),
+                  leading: label == 'Профиль' && avatar != null
+                      ? CircleAvatar(
+                          radius: 13,
+                          backgroundImage: MemoryImage(avatar),
+                        )
+                      : label == 'Профиль' && library.hubConnected
+                      ? Container(
+                          width: 26,
+                          height: 26,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [lt.raised, lt.accent],
+                            ),
+                          ),
+                          child: Text(
+                            profileInitials(profileLabel),
+                            style: TextStyle(
+                              color: lt.darkInk,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        )
+                      : Icon(icon, size: 22, color: lt.dim),
                   title: Text(label),
                   subtitle: subtitle == null
                       ? null

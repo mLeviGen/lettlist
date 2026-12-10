@@ -215,6 +215,7 @@ class _LettHubPageState extends State<LettHubPage> {
               ? library.profileName
               : 'Аккаунт LettID');
     final handle = user?.username ?? library.profileHandle;
+    final avatar = library.profileAvatarBytes;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -225,7 +226,8 @@ class _LettHubPageState extends State<LettHubPage> {
               radius: 24,
               backgroundColor: lt.accent,
               foregroundColor: lt.darkInk,
-              child: const Icon(Icons.hub_outlined),
+              backgroundImage: avatar != null ? MemoryImage(avatar) : null,
+              child: avatar != null ? null : const Icon(Icons.hub_outlined),
             ),
             const SizedBox(width: 14),
             Expanded(
