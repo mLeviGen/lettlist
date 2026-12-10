@@ -12,6 +12,7 @@ namespace LettList
     internal sealed class BridgeSettings
     {
         public string Address { get; set; }
+        public string RemoteAddress { get; set; }
         public string Key { get; set; }
         public Dictionary<string, string> Baseline { get; set; } = new Dictionary<string, string>();
     }

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bridge_qr.dart';
 import 'catalog.dart' show CatalogPage;
 import 'library.dart';
 import 'poster_cache.dart';
@@ -68,6 +69,14 @@ class LettListApp extends StatelessWidget {
           supportedLocales: const [Locale('ru'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: LibraryScreen(library: library),
+          onGenerateRoute: (settings) {
+            final offer = BridgeQrOffer.parse(settings.name ?? '');
+            if (offer == null) return null;
+            return MaterialPageRoute<void>(
+              settings: settings,
+              builder: (_) => BridgePage(library: library, qrOffer: offer),
+            );
+          },
         ),
       );
     },
@@ -2569,8 +2578,9 @@ class Cover extends StatelessWidget {
 }
 
 class BridgePage extends StatefulWidget {
-  const BridgePage({required this.library, super.key});
+  const BridgePage({required this.library, this.qrOffer, super.key});
   final MobileLibrary library;
+  final BridgeQrOffer? qrOffer;
 
   @override
   State<BridgePage> createState() => _BridgePageState();
@@ -2581,6 +2591,65 @@ class _BridgePageState extends State<BridgePage> {
   late final key = TextEditingController(text: widget.library.key);
   String? formError;
   bool hidden = true;
+  bool pairing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.qrOffer case final offer?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_confirmQr(offer));
+      });
+    }
+  }
+
+  Future<void> _scanQr() async {
+    final offer = await Navigator.of(context).push(
+      MaterialPageRoute<BridgeQrOffer>(builder: (_) => const BridgeQrScanner()),
+    );
+    if (mounted && offer != null) await _confirmQr(offer);
+  }
+
+  Future<void> _confirmQr(BridgeQrOffer offer) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Подключить мост?'),
+        content: Text(offer.server.toString()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Подключить'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() {
+      pairing = true;
+      formError = null;
+    });
+    try {
+      final redeemedKey = await offer.redeem();
+      if (!mounted) return;
+      final server = offer.server.toString();
+      await widget.library.configure(server, redeemedKey);
+      if (!mounted) return;
+      address.text = server;
+      key.text = redeemedKey;
+      if (widget.library.syncError == null) {
+        showTopToast(context, 'Синхронизировано.');
+      }
+    } on FormatException catch (error) {
+      if (mounted) setState(() => formError = error.message);
+    } finally {
+      if (mounted) setState(() => pairing = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -2601,8 +2670,14 @@ class _BridgePageState extends State<BridgePage> {
           padding: const EdgeInsets.all(17),
           children: [
             Text(
-              'Введи адрес для телефона и ключ из окна моста.',
+              'Отсканируй QR-код на ПК или введи адрес и ключ моста.',
               style: TextStyle(color: lt.dim),
+            ),
+            const SizedBox(height: 13),
+            OutlinedButton.icon(
+              onPressed: pairing || library.busy ? null : _scanQr,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Сканировать QR-код'),
             ),
             const SizedBox(height: 13),
             TextField(
@@ -2635,7 +2710,7 @@ class _BridgePageState extends State<BridgePage> {
             const SizedBox(height: 14),
             PressScale(
               child: FilledButton.icon(
-                onPressed: library.busy
+                onPressed: library.busy || pairing
                     ? null
                     : () async {
                         setState(() => formError = null);
@@ -2656,7 +2731,7 @@ class _BridgePageState extends State<BridgePage> {
                 ),
               ),
             ),
-            if (library.busy) ...[
+            if (library.busy || pairing) ...[
               const SizedBox(height: 10),
               const LinearProgressIndicator(),
             ],
@@ -2673,7 +2748,7 @@ class _BridgePageState extends State<BridgePage> {
                   style: TextStyle(color: lt.dim),
                 ),
               ),
-            if (library.connected) ...[
+            if (library.connected && !pairing) ...[
               const SizedBox(height: 6),
               TextButton(
                 onPressed: () {

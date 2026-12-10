@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Windows;
 using Forms = System.Windows.Forms;
@@ -8,6 +9,20 @@ namespace LettList
 {
     public partial class App : Application
     {
+        static App()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += (_, args) =>
+            {
+                if (new AssemblyName(args.Name).Name != "QRCoder") return null;
+                var app = typeof(App).Assembly;
+                using var resource = app.GetManifestResourceStream("LettList.QRCoder.dll");
+                if (resource == null) return null;
+                using var bytes = new MemoryStream();
+                resource.CopyTo(bytes);
+                return Assembly.Load(bytes.ToArray());
+            };
+        }
+
         private Mutex instance;
         private EventWaitHandle activate;
         private RegisteredWaitHandle activationListener;

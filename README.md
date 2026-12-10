@@ -18,6 +18,12 @@ Download the latest release binary from the **Releases** page and run it on Wind
 
 Data is stored locally in `%LOCALAPPDATA%\LettList\library.json`. Use `--data <path>` to launch with a separate data folder.
 
+## Connect Android by QR
+
+After connecting Windows to the bridge, open the watch queue menu and select **Подключить телефон по QR**. On Android, open **Мост LettList → Сканировать QR-код**, scan the code, and confirm the server address.
+
+QR pairing requires the Python bridge from this release (`python bridge/bridge.py`). The phone connects to the address shown under the code. Use HTTPS for access outside your local network.
+
 ## Building from Source
 
 ### Windows Desktop

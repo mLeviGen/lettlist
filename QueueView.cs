@@ -34,6 +34,7 @@ namespace LettList
             more.Click += (_, __) => Menu(more,
                 ("Найти недостающие обложки", FindMissingCovers),
                 ("Мост LettList", BridgeDialog),
+                ("Подключить телефон по QR", ShowBridgeQr),
                 ("Трекер браузера", TrackerDialog),
                 ("Синхронизировать сейчас", () => SyncBridge(true)),
                 ("Открыть папку данных", OpenData),

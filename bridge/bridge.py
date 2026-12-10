@@ -17,6 +17,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -41,6 +42,31 @@ def validate_records(value: object) -> dict[str, str]:
     return out
 
 
+class QrPairing:
+    TTL = 300
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._offers: dict[str, float] = {}
+
+    def issue(self) -> dict:
+        with self._lock:
+            now = time.monotonic()
+            self._offers = {
+                ticket: expiry for ticket, expiry in self._offers.items() if expiry > now
+            }
+            if len(self._offers) >= 8:
+                del self._offers[next(iter(self._offers))]
+            token = make_secret()
+            self._offers[token] = now + self.TTL
+            return {"token": token, "expiresIn": self.TTL}
+
+    def redeem(self, token: str) -> bool:
+        with self._lock:
+            expires = self._offers.pop(token, 0)
+            return expires > time.monotonic()
+
+
 class LibraryBridge:
     def __init__(self, folder: Path, key: str) -> None:
         self.folder = folder
@@ -49,6 +75,7 @@ class LibraryBridge:
         self._lock = threading.Lock()
         self._records: dict[str, str] = {}
         self._etag: str = f'"{make_secret(12)}"'
+        self.qr_pairing = QrPairing()
 
     def load(self) -> None:
         if not self._data_path.exists():
@@ -170,6 +197,43 @@ def make_handler(bridge: LibraryBridge):
                 return
             self._reply(status)
 
+        def do_POST(self) -> None:
+            if not self._handle_qr_pairing(urlsplit(self.path).path):
+                self._method_not_allowed()
+
+        def _handle_qr_pairing(self, path: str) -> bool:
+            if path not in ("/v1/pair/qr", "/v1/pair/qr/redeem"):
+                return False
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if self.headers.get("Transfer-Encoding") or length < 0 or length > 512:
+                self.close_connection = True
+                self._reply(400)
+                return True
+            if path == "/v1/pair/qr":
+                if length:
+                    self.close_connection = True
+                    self._reply(400)
+                elif not bridge.check_auth(self.headers.get("Authorization")):
+                    self._reply(401)
+                else:
+                    self._reply(200, bridge.qr_pairing.issue())
+                return True
+            try:
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                data = None
+            token = data.get("token") if isinstance(data, dict) else None
+            if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+                self._reply(400)
+            elif not bridge.qr_pairing.redeem(token):
+                self._reply(404)
+            else:
+                self._reply(200, {"key": bridge.key})
+            return True
+
         def _method_not_allowed(self) -> None:
             path = urlsplit(self.path).path
             if path != "/v1/library":
@@ -177,7 +241,6 @@ def make_handler(bridge: LibraryBridge):
                 return
             self._reply(405, extra_headers={"Allow": "GET, PUT"})
 
-        do_POST = _method_not_allowed
         do_DELETE = _method_not_allowed
         do_PATCH = _method_not_allowed
 
