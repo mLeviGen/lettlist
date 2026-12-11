@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "LettList Tracker",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Автоматически учитывает просмотр видео и синхронизирует прогресс с LettList через LettHub или локальный трекер.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -12,7 +12,11 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "watch-queue-tracker@local",
-      "strict_min_version": "109.0"
+      "strict_min_version": "109.0",
+      "update_url": "https://github.com/mLeviGen/lettlist/releases/latest/download/updates.json",
+      "data_collection_permissions": {
+        "required": ["browsingActivity", "authenticationInfo"]
+      }
     },
     "gecko_android": {
       "strict_min_version": "120.0"

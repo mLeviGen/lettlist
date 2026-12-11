@@ -1,0 +1,103 @@
+name: Firefox extension
+
+# Signs the LettList Tracker add-on through AMO (unlisted, self-distributed) and
+# attaches the signed .xpi plus updates.json to the release. The manifest's
+# update_url points at releases/latest/download/updates.json, so Firefox picks up
+# new versions by itself.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the signed add-on to (e.g. v0.7.9)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: firefox-extension
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Read add-on version
+        id: meta
+        run: |
+          echo "version=$(jq -r .version extension/manifest.json)" >> "$GITHUB_OUTPUT"
+          echo "id=$(jq -r .browser_specific_settings.gecko.id extension/manifest.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse an already signed build of this version
+        id: reuse
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          # AMO signs each version only once. If an earlier release already has
+          # this version signed, copy that file instead of signing again.
+          mkdir -p out
+          name="LettList-Firefox-$VERSION.xpi"
+          for tag in $(gh release list --limit 50 --json tagName -q '.[].tagName'); do
+            [ "$tag" = "$TAG" ] && continue
+            if gh release view "$tag" --json assets -q '.assets[].name' | grep -qx "$name"; then
+              gh release download "$tag" -p "$name" -D out --clobber
+              echo "found=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qx "$name"; then
+            gh release download "$TAG" -p "$name" -D out --clobber
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "found=false" >> "$GITHUB_OUTPUT"
+
+      - name: Sign with AMO (unlisted)
+        if: steps.reuse.outputs.found != 'true'
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
+            echo "::error::Add the AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets."
+            exit 1
+          fi
+          npx --yes web-ext@8 sign \
+            --source-dir extension \
+            --artifacts-dir signed \
+            --channel unlisted \
+            --approval-timeout 900000 \
+            --ignore-files "test_*.mjs" "README.md"
+          file=$(ls signed/*.xpi | head -1)
+          mv "$file" "out/LettList-Firefox-$VERSION.xpi"
+
+      - name: Write updates.json
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ADDON_ID: ${{ steps.meta.outputs.id }}
+        run: |
+          link="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/LettList-Firefox-${VERSION}.xpi"
+          jq -n --arg id "$ADDON_ID" --arg v "$VERSION" --arg link "$link" \
+            '{addons: {($id): {updates: [{version: $v, update_link: $link}]}}}' > out/updates.json
+          cat out/updates.json
+
+      - name: Attach to the release
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          gh release upload "$TAG" "out/LettList-Firefox-$VERSION.xpi" out/updates.json --clobber

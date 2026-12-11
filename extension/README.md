@@ -28,6 +28,19 @@
 4. Вернитесь в **Настройки → Установить дополнение из файла** (Install extension from file) и выберите скачанный `.xpi`.
 5. Откройте меню **Расширения → LettList Tracker** и войдите по 6-значному коду или паролю LettID.
 
+## Автообновление (Firefox Desktop и Android)
+
+Расширение подписывается Mozilla как **unlisted** (только для самостоятельного распространения, в каталоге AMO не появляется). На каждый релиз GitHub Actions (`.github/workflows/firefox-extension.yml`) подписывает расширение, прикладывает к релизу `LettList-Firefox-<версия>.xpi` и `updates.json`. В `manifest.json` указан `update_url` на `releases/latest/download/updates.json`, поэтому Firefox сам находит новые версии (проверка примерно раз в сутки, вручную: **Дополнения → ⚙ → Проверить наличие обновлений**).
+
+Чтобы выпустить новую версию расширения, поднимите `version` в `manifest.json`: одну версию AMO подписывает только один раз, а релизы без смены версии переиспользуют уже подписанный файл.
+
+Один раз нужно:
+
+1. Войти на https://addons.mozilla.org/developers/addon/api/key/ и нажать **Generate new credentials**.
+2. В репозитории GitHub открыть **Settings → Secrets and variables → Actions** и добавить секреты `AMO_JWT_ISSUER` (JWT issuer, вида `user:12345:67`) и `AMO_JWT_SECRET` (JWT secret).
+3. Перезапустить подпись для последнего релиза: **Actions → Firefox extension → Run workflow**, указать тег релиза.
+4. Установить подписанный `.xpi` из релиза один раз вручную (на ПК: открыть файл в Firefox; на Android: **Установить дополнение из файла**). Дальше обновления приходят сами.
+
 ## Приватность
 
 В режиме **LettID** расширение обращается только к `https://hub.lettcups.top`; в локальном режиме — только к `http://127.0.0.1:4536`. Сайты из стандартного списка исключений (`youtube.com`, `youtu.be`, `youtube-nocookie.com`) не отслеживаются.
