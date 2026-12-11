@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "LettList Tracker",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Автоматически учитывает просмотр видео и синхронизирует прогресс с LettList через LettHub или локальный трекер.",
   "icons": {
     "16": "icons/icon-16.png",
