@@ -7,6 +7,7 @@ import 'library.dart';
 import 'main.dart' show Cover, dim;
 import 'themes.dart';
 import 'ui_parts.dart';
+import 'haptics.dart';
 
 final _client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
 final _base = Uri.parse('https://api.tvmaze.com/');
@@ -159,7 +160,7 @@ class _CatalogPageState extends State<CatalogPage> {
                     ),
                   ),
                   IconButton(
-                    onPressed: busy ? null : _search,
+                    onPressed: withHaptic(busy ? null : _search),
                     tooltip: 'Найти',
                     icon: const Icon(Icons.search),
                   ),
@@ -169,18 +170,20 @@ class _CatalogPageState extends State<CatalogPage> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton(
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            final title = await _editTitle(
-                              context,
-                              newTitle(query.text.trim()),
-                              label: 'Добавить вручную',
-                            );
-                            if (title != null && context.mounted) {
-                              Navigator.of(context).pop(title);
-                            }
-                          },
+                    onPressed: withHaptic(
+                      busy
+                          ? null
+                          : () async {
+                              final title = await _editTitle(
+                                context,
+                                newTitle(query.text.trim()),
+                                label: 'Добавить вручную',
+                              );
+                              if (title != null && context.mounted) {
+                                Navigator.of(context).pop(title);
+                              }
+                            },
+                    ),
                     child: const Text('Добавить вручную'),
                   ),
                 ),
@@ -196,7 +199,7 @@ class _CatalogPageState extends State<CatalogPage> {
                   itemBuilder: (_, index) {
                     final show = results[index];
                     return ListTile(
-                      onTap: busy ? null : () => _choose(show),
+                      onTap: withHaptic(busy ? null : () => _choose(show)),
                       leading: Cover(
                         title: {'Poster': show['image']?['medium']},
                       ),
@@ -284,7 +287,7 @@ class _TitlePageState extends State<TitlePage> {
             actions: [
               PopupMenuButton<String>(
                 iconColor: context.lt.ink,
-                onSelected: (action) => _edit(title, action),
+                onSelected: withHapticValue((action) => _edit(title, action)),
                 itemBuilder: (_) => [
                   const PopupMenuItem(
                     value: 'edit',
@@ -400,9 +403,9 @@ class _TitlePageState extends State<TitlePage> {
                           child: Text(entry.value),
                         ),
                     ],
-                    onChanged: (value) {
+                    onChanged: withHapticValue((value) {
                       if (value != null) library.setStatus(widget.id, value);
-                    },
+                    }),
                   ),
                   const SizedBox(height: 17),
                   const Text(
@@ -420,11 +423,11 @@ class _TitlePageState extends State<TitlePage> {
                       spacing: 8,
                       children: [
                         FilledButton.tonal(
-                          onPressed: () => _edit(title, 'catalog'),
+                          onPressed: withHaptic(() => _edit(title, 'catalog')),
                           child: const Text('Найти в каталоге'),
                         ),
                         TextButton(
-                          onPressed: () => _edit(title, 'manual'),
+                          onPressed: withHaptic(() => _edit(title, 'manual')),
                           child: const Text('Настроить сезоны'),
                         ),
                       ],
@@ -447,10 +450,12 @@ class _TitlePageState extends State<TitlePage> {
                             ),
                           ),
                       ],
-                      onChanged: (value) => setState(() {
-                        selectedSeason = value;
-                        selectedEpisode = null;
-                      }),
+                      onChanged: withHapticValue(
+                        (value) => setState(() {
+                          selectedSeason = value;
+                          selectedEpisode = null;
+                        }),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
@@ -473,19 +478,20 @@ class _TitlePageState extends State<TitlePage> {
                             ),
                           ),
                       ],
-                      onChanged: (value) =>
-                          setState(() => selectedEpisode = value),
+                      onChanged: withHapticValue(
+                        (value) => setState(() => selectedEpisode = value),
+                      ),
                     ),
                     const SizedBox(height: 10),
                     FilledButton.icon(
-                      onPressed: () {
+                      onPressed: withHaptic(() {
                         final seen = library.watched(widget.id, picked['Key']);
                         library.mark(title, picked, !seen);
                         setState(() {
                           selectedSeason = seen ? season : null;
                           selectedEpisode = seen ? picked['Key'] : null;
                         });
-                      },
+                      }),
                       icon: const Icon(Icons.check),
                       label: Text(
                         library.watched(widget.id, picked['Key'])
@@ -499,11 +505,11 @@ class _TitlePageState extends State<TitlePage> {
                   TextButton.icon(
                     icon: const Icon(Icons.open_in_new),
                     label: const Text('Открыть закладку'),
-                    onPressed: () => _launch(link),
+                    onPressed: withHaptic(() => _launch(link)),
                   ),
                 if (title['CatalogUrl'] is String)
                   TextButton(
-                    onPressed: () => _launch(title['CatalogUrl']),
+                    onPressed: withHaptic(() => _launch(title['CatalogUrl'])),
                     child: const Text('Карточка TVmaze'),
                   ),
               ],
@@ -569,11 +575,11 @@ class _TitlePageState extends State<TitlePage> {
             title: Text('Удалить «${title['Name']}»?'),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(context, false),
+                onPressed: withHaptic(() => Navigator.pop(context, false)),
                 child: const Text('Отмена'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: withHaptic(() => Navigator.pop(context, true)),
                 child: const Text('Удалить'),
               ),
             ],
@@ -659,10 +665,13 @@ class _FieldsDialogState extends State<_FieldsDialog> {
     ),
     actions: [
       TextButton(
-        onPressed: () => Navigator.pop(context),
+        onPressed: withHaptic(() => Navigator.pop(context)),
         child: const Text('Отмена'),
       ),
-      FilledButton(onPressed: _save, child: const Text('Сохранить')),
+      FilledButton(
+        onPressed: withHaptic(_save),
+        child: const Text('Сохранить'),
+      ),
     ],
   );
 

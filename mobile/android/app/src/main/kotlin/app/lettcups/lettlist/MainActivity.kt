@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.lettcups.lettlist/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "haptic" -> result.success(performHaptic(call.arguments))
                     "storage" -> result.success(filesDir.absolutePath)
                     "updateInfo" -> {
                         @Suppress("DEPRECATION")
@@ -89,6 +90,66 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+
+    private var lastHapticAt = 0L
+    private var lastHapticStrength = -1
+
+    @Suppress("DEPRECATION")
+    private fun hapticVibrator(): android.os.Vibrator? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+        } else {
+            getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }
+
+    // Same feel as Lettudio: kind 0 tick, 1 light, 2 medium; strength 1..3 from settings.
+    private fun performHaptic(arguments: Any?): String {
+        val options = arguments as? Map<*, *>
+        val kind = ((options?.get("kind") as? Number)?.toInt() ?: 0).coerceIn(0, 2)
+        val strength = ((options?.get("strength") as? Number)?.toInt() ?: 2).coerceIn(0, 3)
+        val soft = options?.get("soft") == true
+        return try {
+            val enabled = android.provider.Settings.System.getInt(
+                contentResolver, android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+            if (!enabled) return "system_disabled"
+            if (strength == 0) return "app_disabled"
+            val now = android.os.SystemClock.elapsedRealtime()
+            val cooldown = if (strength == 3) 80 else 40
+            if (strength == lastHapticStrength && now - lastHapticAt < cooldown) return "throttled"
+            lastHapticAt = now
+            lastHapticStrength = strength
+            val vibrator = hapticVibrator() ?: return "service_unavailable"
+            if (!vibrator.hasVibrator()) return "no_vibrator"
+            val fullDuration = when (strength) { 1 -> 8L; 2 -> 16L; else -> 26L } + kind * 2L
+            val duration = if (soft) maxOf(5L, fullDuration * 6 / 10) else fullDuration
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effect = if (vibrator.hasAmplitudeControl()) {
+                    val fullAmplitude = when (strength) { 1 -> 55; 2 -> 145; else -> 255 }
+                    val amplitude = if (soft) maxOf(1, fullAmplitude * 6 / 10) else fullAmplitude
+                    android.os.VibrationEffect.createOneShot(duration, amplitude)
+                } else if (strength == 3 && !soft) {
+                    android.os.VibrationEffect.createWaveform(longArrayOf(0, 16, 14, 16), -1)
+                } else {
+                    android.os.VibrationEffect.createOneShot(duration, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    vibrator.vibrate(effect, android.os.VibrationAttributes.Builder()
+                        .setUsage(android.os.VibrationAttributes.USAGE_TOUCH).build())
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(effect, android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(if (strength == 3 && !soft) longArrayOf(0, 16, 14, 16) else longArrayOf(0, duration), -1)
+            }
+            "submitted"
+        } catch (_: Exception) {
+            "error"
+        }
     }
 
     @Suppress("DEPRECATION")

@@ -5,6 +5,7 @@ import 'bridge_qr.dart';
 import 'library.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
+import 'haptics.dart';
 
 enum _LettHubAuthMode { login, register, pair }
 
@@ -278,13 +279,15 @@ class _LettHubPageState extends State<LettHubPage> {
         ],
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: _submitting || library.busy ? null : library.sync,
+          onPressed: withHaptic(
+            _submitting || library.busy ? null : library.sync,
+          ),
           icon: const Icon(Icons.sync_rounded),
           label: const Text('Синхронизировать сейчас'),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
-          onPressed: _submitting ? null : _logout,
+          onPressed: withHaptic(_submitting ? null : _logout),
           style: OutlinedButton.styleFrom(
             foregroundColor: lt.error,
             side: BorderSide(color: lt.error.withValues(alpha: 0.45)),
@@ -313,7 +316,9 @@ class _LettHubPageState extends State<LettHubPage> {
               ),
             ),
             TextButton.icon(
-              onPressed: () => setState(() => _showServer = !_showServer),
+              onPressed: withHaptic(
+                () => setState(() => _showServer = !_showServer),
+              ),
               icon: const Icon(Icons.dns_outlined, size: 18),
               label: const Text('Сервер'),
             ),
@@ -344,26 +349,32 @@ class _LettHubPageState extends State<LettHubPage> {
             ChoiceChip(
               label: const Text('Вход'),
               selected: _mode == _LettHubAuthMode.login,
-              onSelected: (_) => setState(() {
-                _mode = _LettHubAuthMode.login;
-                _error = null;
-              }),
+              onSelected: withHapticValue(
+                (_) => setState(() {
+                  _mode = _LettHubAuthMode.login;
+                  _error = null;
+                }),
+              ),
             ),
             ChoiceChip(
               label: const Text('Регистрация'),
               selected: _mode == _LettHubAuthMode.register,
-              onSelected: (_) => setState(() {
-                _mode = _LettHubAuthMode.register;
-                _error = null;
-              }),
+              onSelected: withHapticValue(
+                (_) => setState(() {
+                  _mode = _LettHubAuthMode.register;
+                  _error = null;
+                }),
+              ),
             ),
             ChoiceChip(
               label: const Text('Код / QR'),
               selected: _mode == _LettHubAuthMode.pair,
-              onSelected: (_) => setState(() {
-                _mode = _LettHubAuthMode.pair;
-                _error = null;
-              }),
+              onSelected: withHapticValue(
+                (_) => setState(() {
+                  _mode = _LettHubAuthMode.pair;
+                  _error = null;
+                }),
+              ),
             ),
           ],
         ),
@@ -386,15 +397,17 @@ class _LettHubPageState extends State<LettHubPage> {
           ),
           const SizedBox(height: 14),
           FilledButton(
-            onPressed: _submitting
-                ? null
-                : () => _runAuth(
-                    (server) => widget.library.loginLettHub(
-                      username: _username.text,
-                      password: _password.text,
-                      serverUrl: server,
+            onPressed: withHaptic(
+              _submitting
+                  ? null
+                  : () => _runAuth(
+                      (server) => widget.library.loginLettHub(
+                        username: _username.text,
+                        password: _password.text,
+                        serverUrl: server,
+                      ),
                     ),
-                  ),
+            ),
             child: Text(_submitting ? 'Вход…' : 'Войти через LettID'),
           ),
         ] else if (_mode == _LettHubAuthMode.register) ...[
@@ -422,16 +435,18 @@ class _LettHubPageState extends State<LettHubPage> {
           ),
           const SizedBox(height: 14),
           FilledButton(
-            onPressed: _submitting
-                ? null
-                : () => _runAuth(
-                    (server) => widget.library.registerLettHub(
-                      username: _username.text,
-                      password: _password.text,
-                      displayName: _displayName.text,
-                      serverUrl: server,
+            onPressed: withHaptic(
+              _submitting
+                  ? null
+                  : () => _runAuth(
+                      (server) => widget.library.registerLettHub(
+                        username: _username.text,
+                        password: _password.text,
+                        displayName: _displayName.text,
+                        serverUrl: server,
+                      ),
                     ),
-                  ),
+            ),
             child: Text(_submitting ? 'Создание…' : 'Создать аккаунт'),
           ),
         ] else ...[
@@ -445,11 +460,11 @@ class _LettHubPageState extends State<LettHubPage> {
           ),
           const SizedBox(height: 14),
           FilledButton(
-            onPressed: _submitting ? null : _submitPair,
+            onPressed: withHaptic(_submitting ? null : _submitPair),
             child: Text(_submitting ? 'Подключение…' : 'Подключить'),
           ),
           TextButton(
-            onPressed: _submitting ? null : _scanPair,
+            onPressed: withHaptic(_submitting ? null : _scanPair),
             child: const Text('Сканировать QR-код'),
           ),
         ],

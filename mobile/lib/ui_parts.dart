@@ -10,6 +10,7 @@ import 'poster_cache.dart';
 import 'profile_section.dart';
 import 'themes.dart';
 import 'updates.dart';
+import 'haptics.dart';
 
 /// Wraps any child with a subtle tactile press-scale animation without
 /// competing in the gesture arena.
@@ -123,7 +124,7 @@ class LettListTabs extends StatelessWidget {
               animationDuration: Duration.zero,
               child: InkWell(
                 customBorder: const StadiumBorder(),
-                onTap: () => onSelected(index),
+                onTap: withHaptic(() => onSelected(index)),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -394,7 +395,7 @@ Future<bool> showConfirmDialog(
           : Text(message, style: TextStyle(color: lt.dim)),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
+          onPressed: withHaptic(() => Navigator.pop(dialogContext, false)),
           child: const Text('Отмена'),
         ),
         PressScale(
@@ -405,7 +406,7 @@ Future<bool> showConfirmDialog(
                     foregroundColor: lt.darkInk,
                   )
                 : null,
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: withHaptic(() => Navigator.pop(dialogContext, true)),
             child: Text(confirmLabel),
           ),
         ),
@@ -453,6 +454,14 @@ class MoreMenu extends StatelessWidget {
         themeById(library.themeId).name,
         () => Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) => ThemesPage(library: library)),
+        ),
+      ),
+      (
+        Icons.vibration_rounded,
+        'Вибрация',
+        hapticLevelNames[library.hapticLevel],
+        () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => VibrationPage(library: library)),
         ),
       ),
       (
@@ -526,7 +535,7 @@ class MoreMenu extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                   trailing: Icon(Icons.chevron_right_rounded, color: lt.dim),
-                  onTap: open,
+                  onTap: withHaptic(open),
                 ),
             ],
           ),
@@ -534,6 +543,92 @@ class MoreMenu extends StatelessWidget {
       ],
     );
   }
+}
+
+const hapticLevelNames = ['Выключена', 'Слабая', 'Обычная', 'Сильная'];
+
+class VibrationPage extends StatelessWidget {
+  const VibrationPage({required this.library, super.key});
+
+  final MobileLibrary library;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: library,
+    builder: (context, _) {
+      final lt = context.lt;
+      final level = library.hapticLevel;
+      return Scaffold(
+        body: ScrolledHeaderColumn(
+          header: (scrolled) =>
+              LettSubpageHeader(title: 'Вибрация', scrolled: scrolled),
+          body: Builder(
+            builder: (context) => ListView(
+              padding: EdgeInsets.fromLTRB(
+                17,
+                10 + HeaderInset.of(context),
+                17,
+                24,
+              ),
+              children: [
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  decoration: BoxDecoration(
+                    color: lt.surface,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Сила',
+                              style: TextStyle(color: lt.ink, fontSize: 15),
+                            ),
+                          ),
+                          Text(
+                            hapticLevelNames[level],
+                            style: TextStyle(
+                              color: lt.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: level.toDouble(),
+                        min: 0,
+                        max: 3,
+                        divisions: 3,
+                        label: hapticLevelNames[level],
+                        onChanged: (value) {
+                          final next = value.round();
+                          if (next == library.hapticLevel) return;
+                          library.setHapticLevel(next);
+                          // Feel the chosen strength right away, as in Lettudio.
+                          hapticMedium();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+                  child: Text(
+                    'Отклик на нажатия, переключение вкладок, отметки и долгие нажатия. '
+                    'Если отклик на касания выключен в настройках Android, приложение не вибрирует.',
+                    style: TextStyle(color: lt.dim, fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class ThemesPage extends StatefulWidget {
@@ -571,7 +666,7 @@ class _ThemesPageState extends State<ThemesPage> {
           return _ThemePreviewCard(
             preset: preset,
             selected: preset.id == activeId,
-            onTap: () => library.setTheme(preset.id),
+            onTap: tapHaptic(() => library.setTheme(preset.id)),
           );
         },
       );
@@ -598,7 +693,9 @@ class _ThemesPageState extends State<ThemesPage> {
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Center(
                         child: OutlinedButton.icon(
-                          onPressed: () => setState(() => _showAll = !_showAll),
+                          onPressed: withHaptic(
+                            () => setState(() => _showAll = !_showAll),
+                          ),
                           icon: Icon(
                             _showAll
                                 ? Icons.keyboard_arrow_up_rounded
@@ -650,7 +747,7 @@ class _ThemePreviewCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: withHaptic(onTap),
           borderRadius: BorderRadius.circular(18),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
@@ -874,23 +971,31 @@ Future<void> showSequelDateDialog(
                 _quickPill(
                   sheetContext,
                   label: 'Через неделю',
-                  onTap: () =>
-                      applyDate(sheetContext, now.add(const Duration(days: 7))),
+                  onTap: tapHaptic(
+                    () => applyDate(
+                      sheetContext,
+                      now.add(const Duration(days: 7)),
+                    ),
+                  ),
                 ),
                 _quickPill(
                   sheetContext,
                   label: 'Через месяц',
-                  onTap: () => applyDate(
-                    sheetContext,
-                    DateTime(now.year, now.month + 1, now.day),
+                  onTap: tapHaptic(
+                    () => applyDate(
+                      sheetContext,
+                      DateTime(now.year, now.month + 1, now.day),
+                    ),
                   ),
                 ),
                 _quickPill(
                   sheetContext,
                   label: 'Через 3 месяца',
-                  onTap: () => applyDate(
-                    sheetContext,
-                    DateTime(now.year, now.month + 3, now.day),
+                  onTap: tapHaptic(
+                    () => applyDate(
+                      sheetContext,
+                      DateTime(now.year, now.month + 3, now.day),
+                    ),
                   ),
                 ),
                 _quickPill(
@@ -898,7 +1003,7 @@ Future<void> showSequelDateDialog(
                   label: 'Выбрать дату…',
                   emphasized: true,
                   icon: Icons.calendar_today_rounded,
-                  onTap: () async {
+                  onTap: tapHaptic(() async {
                     final first = DateTime(now.year - 1);
                     final last = DateTime(now.year + 10);
                     final base =
@@ -915,14 +1020,14 @@ Future<void> showSequelDateDialog(
                     if (picked != null && sheetContext.mounted) {
                       await applyDate(sheetContext, picked);
                     }
-                  },
+                  }),
                 ),
                 if (currentDate != null)
                   _quickPill(
                     sheetContext,
                     label: 'Убрать дату',
                     destructive: true,
-                    onTap: () => applyDate(sheetContext, null),
+                    onTap: tapHaptic(() => applyDate(sheetContext, null)),
                   ),
               ],
             ),
@@ -958,7 +1063,7 @@ Widget _quickPill(
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: onTap,
+        onTap: withHaptic(onTap),
         borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
@@ -1161,10 +1266,10 @@ class _EditTitleSheetState extends State<_EditTitleSheet> {
                 if (previewUrl.isNotEmpty)
                   PressScale(
                     child: TextButton(
-                      onPressed: () {
+                      onPressed: withHaptic(() {
                         _poster.clear();
                         setState(() => _error = null);
-                      },
+                      }),
                       child: const Text('Убрать'),
                     ),
                   ),
@@ -1227,7 +1332,7 @@ class _EditTitleSheetState extends State<_EditTitleSheet> {
             const SizedBox(height: 14),
             PressScale(
               child: FilledButton(
-                onPressed: _save,
+                onPressed: withHaptic(_save),
                 child: const Text('Сохранить'),
               ),
             ),
@@ -1330,33 +1435,33 @@ Future<void> showCollectionActionsSheet(
                   sheetContext,
                   icon: Icons.drive_file_rename_outline_rounded,
                   label: 'Назначить подборку',
-                  onTap: () => Navigator.pop(sheetContext, 'assign'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'assign')),
                 )
               else ...[
                 _sheetAction(
                   sheetContext,
                   icon: Icons.drive_file_rename_outline_rounded,
                   label: 'Переименовать подборку',
-                  onTap: () => Navigator.pop(sheetContext, 'rename'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'rename')),
                 ),
                 _sheetAction(
                   sheetContext,
                   icon: Icons.add_rounded,
                   label: 'Добавить запись в подборку',
-                  onTap: () => Navigator.pop(sheetContext, 'add'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'add')),
                 ),
                 _sheetAction(
                   sheetContext,
                   icon: Icons.folder_off_outlined,
                   label: 'Убрать подборку',
-                  onTap: () => Navigator.pop(sheetContext, 'clear'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'clear')),
                 ),
                 _sheetAction(
                   sheetContext,
                   icon: Icons.delete_outline_rounded,
                   label: 'Удалить подборку и записи',
                   destructive: true,
-                  onTap: () => Navigator.pop(sheetContext, 'remove'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'remove')),
                 ),
               ],
             ],
@@ -1443,7 +1548,7 @@ Widget _sheetAction(
         label,
         style: TextStyle(color: color, fontWeight: FontWeight.w600),
       ),
-      onTap: onTap,
+      onTap: withHaptic(onTap),
     ),
   );
 }
@@ -1534,8 +1639,9 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               value: _onlyCurrentCategory,
-              onChanged: (value) =>
-                  setState(() => _onlyCurrentCategory = value == true),
+              onChanged: withHapticValue(
+                (value) => setState(() => _onlyCurrentCategory = value == true),
+              ),
               title: Text(
                 'Только в разделе «${widget.currentCategory}»',
                 style: TextStyle(color: lt.dim, fontSize: 13),
@@ -1549,12 +1655,12 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: withHaptic(() => Navigator.pop(context)),
           child: const Text('Отмена'),
         ),
         PressScale(
           child: FilledButton(
-            onPressed: _submit,
+            onPressed: withHaptic(_submit),
             child: const Text('Сохранить'),
           ),
         ),

@@ -9,6 +9,7 @@ import 'bridge_qr.dart';
 import 'library.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
+import 'haptics.dart';
 
 String profileInitials(String value) {
   final words = value
@@ -166,27 +167,27 @@ class _ProfileSectionState extends State<ProfileSection> {
             ListTile(
               leading: const Icon(Icons.photo_camera_outlined),
               title: const Text('Изменить аватар'),
-              onTap: () {
+              onTap: withHaptic(() {
                 Navigator.pop(ctx);
                 unawaited(_changeAvatar());
-              },
+              }),
             ),
             if (hasAvatar)
               ListTile(
                 leading: const Icon(Icons.hide_image_outlined),
                 title: const Text('Удалить аватар'),
-                onTap: () {
+                onTap: withHaptic(() {
                   Navigator.pop(ctx);
                   unawaited(_removeAvatar());
-                },
+                }),
               ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: const Text('Изменить имя'),
-              onTap: () {
+              onTap: withHaptic(() {
                 Navigator.pop(ctx);
                 unawaited(_editProfileDialog());
-              },
+              }),
             ),
             const SizedBox(height: 8),
           ],
@@ -297,7 +298,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                     ),
                     IconButton(
                       tooltip: 'Закрыть',
-                      onPressed: () => Navigator.pop(ctx),
+                      onPressed: withHaptic(() => Navigator.pop(ctx)),
                       icon: const Icon(Icons.close_rounded),
                     ),
                   ],
@@ -314,7 +315,9 @@ class _ProfileSectionState extends State<ProfileSection> {
                 ],
                 const SizedBox(height: 14),
                 FilledButton.tonalIcon(
-                  onPressed: _syncing || library.busy ? null : _syncNow,
+                  onPressed: withHaptic(
+                    _syncing || library.busy ? null : _syncNow,
+                  ),
                   icon: _syncing || library.busy
                       ? const SizedBox(
                           width: 18,
@@ -330,7 +333,9 @@ class _ProfileSectionState extends State<ProfileSection> {
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
-                  onPressed: _openingPair ? null : _openPairOfferModal,
+                  onPressed: withHaptic(
+                    _openingPair ? null : _openPairOfferModal,
+                  ),
                   icon: const Icon(Icons.qr_code_2_rounded, size: 18),
                   label: Text(
                     _openingPair ? 'Готовлю код…' : 'Подключить устройство',
@@ -465,8 +470,9 @@ class _ProfileSectionState extends State<ProfileSection> {
                           size: 18,
                         ),
                         label: const Text('Убрать неактивные'),
-                        onPressed: () =>
-                            unawaited(_cleanInactiveDevices(ctx, others)),
+                        onPressed: withHaptic(
+                          () => unawaited(_cleanInactiveDevices(ctx, others)),
+                        ),
                       ),
                     ),
                   ListTile(
@@ -500,7 +506,9 @@ class _ProfileSectionState extends State<ProfileSection> {
                       trailing: IconButton(
                         tooltip: 'Убрать',
                         icon: Icon(Icons.delete_outline_rounded, color: lt.dim),
-                        onPressed: () => unawaited(_deleteDevice(ctx, d.id)),
+                        onPressed: withHaptic(
+                          () => unawaited(_deleteDevice(ctx, d.id)),
+                        ),
                       ),
                     ),
                 ],
@@ -539,7 +547,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                   IconButton(
                     tooltip: 'Закрыть',
-                    onPressed: () => Navigator.pop(ctx),
+                    onPressed: withHaptic(() => Navigator.pop(ctx)),
                     icon: const Icon(Icons.close_rounded),
                   ),
                 ],
@@ -548,17 +556,17 @@ class _ProfileSectionState extends State<ProfileSection> {
             ListTile(
               leading: const Icon(Icons.qr_code_scanner_rounded),
               title: const Text('Сканировать QR'),
-              onTap: () => go(_scanAndPair),
+              onTap: withHaptic(() => go(_scanAndPair)),
             ),
             ListTile(
               leading: const Icon(Icons.pin_outlined),
               title: const Text('Ввести 6-значный код'),
-              onTap: () => go(_openCodeEntryModal),
+              onTap: withHaptic(() => go(_openCodeEntryModal)),
             ),
             ListTile(
               leading: const Icon(Icons.person_outline_rounded),
               title: const Text('Логин и пароль'),
-              onTap: () => go(_openAuthModal),
+              onTap: withHaptic(() => go(_openAuthModal)),
             ),
           ],
         ),
@@ -651,7 +659,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                 ),
                 FilledButton(
-                  onPressed: _openSignIn,
+                  onPressed: withHaptic(_openSignIn),
                   child: const Text('Войти'),
                 ),
               ],
@@ -741,7 +749,10 @@ class _ProfileSectionState extends State<ProfileSection> {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                GestureDetector(onTap: _changeAvatar, child: avatar),
+                GestureDetector(
+                  onTap: withHaptic(_changeAvatar),
+                  child: avatar,
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -772,7 +783,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                 IconButton(
                   tooltip: 'Изменить',
                   icon: Icon(Icons.edit_outlined, color: lt.dim, size: 20),
-                  onPressed: _openEditSheet,
+                  onPressed: withHaptic(_openEditSheet),
                 ),
               ],
             ),
@@ -798,7 +809,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                     online: library.online,
                     syncing: _syncing || library.busy,
                   ),
-                  onTap: _openConnection,
+                  onTap: withHaptic(_openConnection),
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(
@@ -818,7 +829,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                       ),
                     ],
                   ),
-                  onTap: _manageDevices,
+                  onTap: withHaptic(_manageDevices),
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(
@@ -829,7 +840,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                     color: lt.dim,
                     size: 22,
                   ),
-                  onTap: _openLettHubWeb,
+                  onTap: withHaptic(_openLettHubWeb),
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(
@@ -838,7 +849,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                     'Выйти',
                     style: TextStyle(color: lt.error, fontSize: 16),
                   ),
-                  onTap: _logout,
+                  onTap: withHaptic(_logout),
                 ),
               ],
             ),
@@ -972,11 +983,11 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
+          onPressed: withHaptic(_saving ? null : () => Navigator.pop(context)),
           child: const Text('Отмена'),
         ),
         FilledButton(
-          onPressed: _saving ? null : _save,
+          onPressed: withHaptic(_saving ? null : _save),
           child: Text(_saving ? 'Сохраняю…' : 'Сохранить'),
         ),
       ],
@@ -1143,7 +1154,9 @@ class _AuthModalState extends State<_AuthModal> {
                 ),
                 IconButton(
                   tooltip: 'Закрыть',
-                  onPressed: _busy ? null : () => Navigator.pop(context),
+                  onPressed: withHaptic(
+                    _busy ? null : () => Navigator.pop(context),
+                  ),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],
@@ -1155,12 +1168,14 @@ class _AuthModalState extends State<_AuthModal> {
                 ButtonSegment<bool>(value: true, label: Text('Регистрация')),
               ],
               selected: {_register},
-              onSelectionChanged: _busy
-                  ? null
-                  : (v) => setState(() {
-                      _register = v.first;
-                      _error = null;
-                    }),
+              onSelectionChanged: withHapticValue(
+                _busy
+                    ? null
+                    : (v) => setState(() {
+                        _register = v.first;
+                        _error = null;
+                      }),
+              ),
             ),
             const SizedBox(height: 14),
             Container(
@@ -1221,7 +1236,7 @@ class _AuthModalState extends State<_AuthModal> {
             ],
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: _busy ? null : _submit,
+              onPressed: withHaptic(_busy ? null : _submit),
               child: Text(
                 _busy
                     ? 'Подключаюсь…'
@@ -1395,7 +1410,9 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
                 ),
                 IconButton(
                   tooltip: 'Закрыть',
-                  onPressed: _busy ? null : () => Navigator.pop(context),
+                  onPressed: withHaptic(
+                    _busy ? null : () => Navigator.pop(context),
+                  ),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],
@@ -1436,17 +1453,17 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
               alignment: WrapAlignment.end,
               children: [
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : _scanQr,
+                  onPressed: withHaptic(_busy ? null : _scanQr),
                   icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
                   label: const Text('Сканировать QR'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : _pasteFromClipboard,
+                  onPressed: withHaptic(_busy ? null : _pasteFromClipboard),
                   icon: const Icon(Icons.content_paste_rounded, size: 16),
                   label: const Text('Вставить из буфера'),
                 ),
                 FilledButton(
-                  onPressed: _busy ? null : _submit,
+                  onPressed: withHaptic(_busy ? null : _submit),
                   child: Text(_busy ? 'Подключаю…' : 'Подключить'),
                 ),
               ],
@@ -1569,7 +1586,7 @@ class _PairOfferModalState extends State<_PairOfferModal> {
                 ),
                 IconButton(
                   tooltip: 'Закрыть',
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: withHaptic(() => Navigator.pop(context)),
                   icon: const Icon(Icons.close_rounded),
                 ),
               ],
@@ -1610,12 +1627,12 @@ class _PairOfferModalState extends State<_PairOfferModal> {
               alignment: WrapAlignment.center,
               children: [
                 OutlinedButton.icon(
-                  onPressed: _copyLink,
+                  onPressed: withHaptic(_copyLink),
                   icon: const Icon(Icons.copy_rounded, size: 17),
                   label: const Text('Скопировать ссылку'),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: _refreshing ? null : _refreshCode,
+                  onPressed: withHaptic(_refreshing ? null : _refreshCode),
                   icon: const Icon(Icons.refresh_rounded, size: 17),
                   label: Text(_refreshing ? 'Обновляю…' : 'Обновить код'),
                 ),

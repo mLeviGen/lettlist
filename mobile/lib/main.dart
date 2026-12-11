@@ -12,6 +12,7 @@ import 'library.dart';
 import 'poster_cache.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
+import 'haptics.dart';
 
 // Kept exported for catalog.dart compatibility; main.dart uses context.lt.* everywhere.
 const dim = Color(0xffacabb5);
@@ -199,7 +200,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
         bottomNavigationBar: LettListTabs(
           selectedIndex: tab,
-          onSelected: (value) => setState(() => tab = value),
+          onSelected: valueHaptic(
+            (value) => setState(() => tab = value),
+            hapticLight,
+          ),
         ),
       );
     },
@@ -300,7 +304,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       children: [
         RefreshIndicator(
           edgeOffset: topPad,
-          onRefresh: library.sync,
+          onRefresh: () {
+            hapticLight();
+            return library.sync();
+          },
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
@@ -322,7 +329,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                           PressScale(
                             child: IconButton.filled(
                               tooltip: 'Добавить тайтл',
-                              onPressed: _addTitle,
+                              onPressed: withHaptic(_addTitle),
                               icon: const Icon(Icons.add_rounded),
                             ),
                           ),
@@ -339,10 +346,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                               ? null
                               : IconButton(
                                   tooltip: 'Очистить поиск',
-                                  onPressed: () {
+                                  onPressed: withHaptic(() {
                                     _searchController.clear();
                                     setState(() => query = '');
-                                  },
+                                  }),
                                   icon: Icon(
                                     Icons.close_rounded,
                                     size: 18,
@@ -361,14 +368,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                             context,
                             label: 'Все',
                             selected: !showCollections,
-                            onTap: () =>
-                                setState(() => showCollections = false),
+                            onTap: tapHaptic(
+                              () => setState(() => showCollections = false),
+                            ),
                           ),
                           _modeChip(
                             context,
                             label: 'Подборки',
                             selected: showCollections,
-                            onTap: () => setState(() => showCollections = true),
+                            onTap: tapHaptic(
+                              () => setState(() => showCollections = true),
+                            ),
                           ),
                           _choices(
                             context,
@@ -409,7 +419,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 context,
                                 label: item.value,
                                 selected: filter == item.key,
-                                onTap: () => setState(() => filter = item.key),
+                                onTap: tapHaptic(
+                                  () => setState(() => filter = item.key),
+                                ),
                               ),
                           ],
                         ),
@@ -442,7 +454,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 const SizedBox(height: 11),
                                 PressScale(
                                   child: FilledButton.tonalIcon(
-                                    onPressed: _openBridge,
+                                    onPressed: withHaptic(_openBridge),
                                     icon: const Icon(Icons.cloud_outlined),
                                     label: const Text('Подключить мост'),
                                   ),
@@ -534,7 +546,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: withHaptic(onTap),
           borderRadius: BorderRadius.circular(14),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
@@ -570,7 +582,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: withHaptic(onTap),
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -618,18 +630,23 @@ class _LibraryScreenState extends State<LibraryScreen>
             PressScale(
               downScale: 0.99,
               child: InkWell(
-                onTap: () => setState(() {
-                  if (expandedCollections.contains(key)) {
-                    expandedCollections.remove(key);
-                  } else {
-                    expandedCollections.add(key);
-                  }
-                }),
-                onLongPress: () => showCollectionActionsSheet(
-                  context,
-                  library,
-                  folderName,
-                  section,
+                onTap: withHaptic(
+                  () => setState(() {
+                    if (expandedCollections.contains(key)) {
+                      expandedCollections.remove(key);
+                    } else {
+                      expandedCollections.add(key);
+                    }
+                  }),
+                ),
+                onLongPress: withHaptic(
+                  () => showCollectionActionsSheet(
+                    context,
+                    library,
+                    folderName,
+                    section,
+                  ),
+                  hapticMedium,
                 ),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
@@ -687,11 +704,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                       IconButton(
                         tooltip: 'Действия с подборкой',
                         visualDensity: VisualDensity.compact,
-                        onPressed: () => showCollectionActionsSheet(
-                          context,
-                          library,
-                          folderName,
-                          section,
+                        onPressed: withHaptic(
+                          () => showCollectionActionsSheet(
+                            context,
+                            library,
+                            folderName,
+                            section,
+                          ),
                         ),
                         icon: Icon(
                           Icons.more_horiz_rounded,
@@ -761,8 +780,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _detail(title),
-          onLongPress: () => _showTitleActions(title),
+          onTap: withHaptic(() => _detail(title)),
+          onLongPress: withHaptic(() => _showTitleActions(title), hapticMedium),
           borderRadius: BorderRadius.circular(16),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
@@ -983,26 +1002,26 @@ class _LibraryScreenState extends State<LibraryScreen>
                   sheetContext,
                   icon: Icons.edit_outlined,
                   label: 'Редактировать тайтл',
-                  onTap: () => Navigator.pop(sheetContext, 'edit'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'edit')),
                 ),
                 _menuTile(
                   sheetContext,
                   icon: Icons.notifications_active_outlined,
                   label: 'Дата продолжения',
-                  onTap: () => Navigator.pop(sheetContext, 'sequel'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'sequel')),
                 ),
                 _menuTile(
                   sheetContext,
                   icon: Icons.open_in_full_rounded,
                   label: 'Открыть карточку',
-                  onTap: () => Navigator.pop(sheetContext, 'open'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'open')),
                 ),
                 _menuTile(
                   sheetContext,
                   icon: Icons.delete_outline_rounded,
                   label: 'Удалить',
                   destructive: true,
-                  onTap: () => Navigator.pop(sheetContext, 'delete'),
+                  onTap: tapHaptic(() => Navigator.pop(sheetContext, 'delete')),
                 ),
               ],
             ),
@@ -1050,7 +1069,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           label,
           style: TextStyle(color: color, fontWeight: FontWeight.w600),
         ),
-        onTap: onTap,
+        onTap: withHaptic(onTap),
       ),
     );
   }
@@ -1114,7 +1133,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             PressScale(
               child: IconButton.filled(
                 tooltip: 'Добавить дело',
-                onPressed: () => _editTask(),
+                onPressed: withHaptic(() => _editTask()),
                 icon: const Icon(Icons.add_rounded),
               ),
             ),
@@ -1162,16 +1181,16 @@ class _LibraryScreenState extends State<LibraryScreen>
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
             ),
-            onTap: () => _editTask(task),
+            onTap: withHaptic(() => _editTask(task)),
             leading: Checkbox(
               value: isDone,
-              onChanged: (value) {
+              onChanged: withHapticValue((value) {
                 library.putTask({...task, 'Done': value == true});
                 showTopToast(
                   context,
                   value == true ? 'Дело выполнено.' : 'Дело возвращено.',
                 );
-              },
+              }, hapticMedium),
             ),
             title: Text(
               task['Name'] as String? ?? '',
@@ -1444,7 +1463,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       enabled: saved != null,
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-        onTap: saved == null ? null : () => _detail(saved),
+        onTap: withHaptic(saved == null ? null : () => _detail(saved)),
         title: Text(
           entry['TitleName'] as String? ?? '',
           maxLines: 1,
@@ -1648,10 +1667,12 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                                     borderRadius: BorderRadius.circular(12),
                                     clipBehavior: Clip.antiAlias,
                                     child: InkWell(
-                                      onTap: () => showSequelDateDialog(
-                                        context,
-                                        widget.library,
-                                        title,
+                                      onTap: withHaptic(
+                                        () => showSequelDateDialog(
+                                          context,
+                                          widget.library,
+                                          title,
+                                        ),
                                       ),
                                       borderRadius: BorderRadius.circular(12),
                                       child: Padding(
@@ -1719,7 +1740,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             key: const ValueKey('continue-toggle'),
-                            onTap: widget.onToggleExpanded,
+                            onTap: withHaptic(widget.onToggleExpanded),
                             borderRadius: BorderRadius.circular(16),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -1785,7 +1806,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                       borderRadius: BorderRadius.circular(14),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: widget.onContinue,
+                        onTap: withHaptic(widget.onContinue),
                         borderRadius: BorderRadius.circular(14),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -1949,12 +1970,14 @@ class _TitlePageState extends State<TitlePage> {
               IconButton(
                 tooltip: 'Редактировать тайтл',
                 color: lt.ink,
-                onPressed: () => showEditTitleSheet(context, library, title),
+                onPressed: withHaptic(
+                  () => showEditTitleSheet(context, library, title),
+                ),
                 icon: const Icon(Icons.edit_outlined),
               ),
               PopupMenuButton<String>(
                 iconColor: lt.ink,
-                onSelected: (action) => _edit(title, action),
+                onSelected: withHapticValue((action) => _edit(title, action)),
                 itemBuilder: (_) => [
                   const PopupMenuItem(
                     value: 'edit',
@@ -2050,14 +2073,20 @@ class _TitlePageState extends State<TitlePage> {
                                   const SizedBox(height: 5),
                                   Text(
                                     '$seenCount из $requiredCount',
-                                    style: TextStyle(color: lt.dim, fontSize: 12),
+                                    style: TextStyle(
+                                      color: lt.dim,
+                                      fontSize: 12,
+                                    ),
                                   ),
                                 ],
                                 if (releaseSummary != null) ...[
                                   const SizedBox(height: 2),
                                   Text(
                                     releaseSummary,
-                                    style: TextStyle(color: lt.dim, fontSize: 12),
+                                    style: TextStyle(
+                                      color: lt.dim,
+                                      fontSize: 12,
+                                    ),
                                   ),
                                 ],
                               ],
@@ -2083,8 +2112,9 @@ class _TitlePageState extends State<TitlePage> {
                             borderRadius: BorderRadius.circular(14),
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
-                              onTap: () =>
-                                  library.setStatus(widget.id, entry.key),
+                              onTap: withHaptic(
+                                () => library.setStatus(widget.id, entry.key),
+                              ),
                               borderRadius: BorderRadius.circular(14),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -2154,8 +2184,9 @@ class _TitlePageState extends State<TitlePage> {
                         Icons.chevron_right_rounded,
                         color: lt.quiet,
                       ),
-                      onTap: () =>
-                          showSequelDateDialog(context, library, title),
+                      onTap: withHaptic(
+                        () => showSequelDateDialog(context, library, title),
+                      ),
                     ),
                   ),
                 ),
@@ -2220,13 +2251,15 @@ class _TitlePageState extends State<TitlePage> {
                       children: [
                         PressScale(
                           child: FilledButton.tonal(
-                            onPressed: () => _edit(title, 'catalog'),
+                            onPressed: withHaptic(
+                              () => _edit(title, 'catalog'),
+                            ),
                             child: const Text('Найти в каталоге'),
                           ),
                         ),
                         PressScale(
                           child: TextButton(
-                            onPressed: () => _edit(title, 'manual'),
+                            onPressed: withHaptic(() => _edit(title, 'manual')),
                             child: const Text('Сезоны вручную'),
                           ),
                         ),
@@ -2250,10 +2283,12 @@ class _TitlePageState extends State<TitlePage> {
                             ),
                           ),
                       ],
-                      onChanged: (value) => setState(() {
-                        selectedSeason = value;
-                        selectedEpisode = null;
-                      }),
+                      onChanged: withHapticValue(
+                        (value) => setState(() {
+                          selectedSeason = value;
+                          selectedEpisode = null;
+                        }),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
@@ -2276,13 +2311,14 @@ class _TitlePageState extends State<TitlePage> {
                             ),
                           ),
                       ],
-                      onChanged: (value) =>
-                          setState(() => selectedEpisode = value),
+                      onChanged: withHapticValue(
+                        (value) => setState(() => selectedEpisode = value),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     PressScale(
                       child: FilledButton.icon(
-                        onPressed: () {
+                        onPressed: withHaptic(() {
                           final seen = library.watched(
                             widget.id,
                             picked['Key'],
@@ -2300,7 +2336,7 @@ class _TitlePageState extends State<TitlePage> {
                                 ? 'Отметка снята.'
                                 : 'Отмечено: ${episodeLabel(picked)}.',
                           );
-                        },
+                        }),
                         icon: const Icon(Icons.check_rounded),
                         label: Text(
                           library.watched(widget.id, picked['Key'])
@@ -2321,15 +2357,16 @@ class _TitlePageState extends State<TitlePage> {
                         child: TextButton.icon(
                           icon: const Icon(Icons.open_in_new_rounded, size: 18),
                           label: const Text('Открыть ссылку'),
-                          onPressed: () => _launch(link),
+                          onPressed: withHaptic(() => _launch(link)),
                         ),
                       ),
                     if (title['CatalogUrl'] is String &&
                         (title['CatalogUrl'] as String).isNotEmpty)
                       PressScale(
                         child: TextButton(
-                          onPressed: () =>
-                              _launch(title['CatalogUrl'] as String),
+                          onPressed: withHaptic(
+                            () => _launch(title['CatalogUrl'] as String),
+                          ),
                           child: const Text('Карточка TVmaze'),
                         ),
                       ),
@@ -2477,11 +2514,14 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: withHaptic(() => Navigator.pop(context)),
           child: const Text('Отмена'),
         ),
         PressScale(
-          child: FilledButton(onPressed: _save, child: const Text('Сохранить')),
+          child: FilledButton(
+            onPressed: withHaptic(_save),
+            child: const Text('Сохранить'),
+          ),
         ),
       ],
     );
@@ -2518,7 +2558,7 @@ Widget _choices(
   final lt = context.lt;
   return PopupMenuButton<String>(
     tooltip: label,
-    onSelected: onChange,
+    onSelected: withHapticValue(onChange),
     itemBuilder: (_) => options
         .map((name) => PopupMenuItem(value: name, child: Text(name)))
         .toList(),
@@ -2648,11 +2688,11 @@ class _BridgePageState extends State<BridgePage> {
         content: Text(offer.server.toString()),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: withHaptic(() => Navigator.pop(context, false)),
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: withHaptic(() => Navigator.pop(context, true)),
             child: const Text('Подключить'),
           ),
         ],
@@ -2698,11 +2738,11 @@ class _BridgePageState extends State<BridgePage> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: withHaptic(() => Navigator.pop(context)),
             child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, (server, code)),
+            onPressed: withHaptic(() => Navigator.pop(context, (server, code))),
             child: const Text('Подключить'),
           ),
         ],
@@ -2779,19 +2819,25 @@ class _BridgePageState extends State<BridgePage> {
                   runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
-                      onPressed: pairing || library.busy ? null : _scanQr,
+                      onPressed: withHaptic(
+                        pairing || library.busy ? null : _scanQr,
+                      ),
                       icon: const Icon(Icons.qr_code_scanner_rounded),
                       label: const Text('Сканировать QR-код'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: pairing || library.busy ? null : _enterCode,
+                      onPressed: withHaptic(
+                        pairing || library.busy ? null : _enterCode,
+                      ),
                       icon: const Icon(Icons.pin_outlined),
                       label: const Text('Подключить по коду'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: pairing || library.busy
-                          ? null
-                          : () => openLettHubPage(context, library),
+                      onPressed: withHaptic(
+                        pairing || library.busy
+                            ? null
+                            : () => openLettHubPage(context, library),
+                      ),
                       icon: const Icon(Icons.hub_outlined),
                       label: const Text('Войти через LettID'),
                     ),
@@ -2824,7 +2870,9 @@ class _BridgePageState extends State<BridgePage> {
                     labelText: 'Ключ моста',
                     suffixIcon: IconButton(
                       tooltip: hidden ? 'Показать ключ' : 'Скрыть ключ',
-                      onPressed: () => setState(() => hidden = !hidden),
+                      onPressed: withHaptic(
+                        () => setState(() => hidden = !hidden),
+                      ),
                       icon: Icon(
                         hidden
                             ? Icons.visibility_outlined
@@ -2836,26 +2884,28 @@ class _BridgePageState extends State<BridgePage> {
                 const SizedBox(height: 14),
                 PressScale(
                   child: FilledButton.icon(
-                    onPressed: library.busy || pairing
-                        ? null
-                        : () async {
-                            setState(() => formError = null);
-                            try {
-                              await library.configure(
-                                address.text,
-                                key.text,
-                                remoteAddress: remoteAddress.text,
-                              );
-                              if (context.mounted &&
-                                  library.syncError == null) {
-                                showTopToast(context, 'Синхронизировано.');
+                    onPressed: withHaptic(
+                      library.busy || pairing
+                          ? null
+                          : () async {
+                              setState(() => formError = null);
+                              try {
+                                await library.configure(
+                                  address.text,
+                                  key.text,
+                                  remoteAddress: remoteAddress.text,
+                                );
+                                if (context.mounted &&
+                                    library.syncError == null) {
+                                  showTopToast(context, 'Синхронизировано.');
+                                }
+                              } on FormatException catch (error) {
+                                if (mounted) {
+                                  setState(() => formError = error.message);
+                                }
                               }
-                            } on FormatException catch (error) {
-                              if (mounted) {
-                                setState(() => formError = error.message);
-                              }
-                            }
-                          },
+                            },
+                    ),
                     icon: const Icon(Icons.sync_rounded),
                     label: Text(
                       library.connected ? 'Синхронизировать' : 'Подключить',
@@ -2882,13 +2932,13 @@ class _BridgePageState extends State<BridgePage> {
                 if (library.connected && !pairing) ...[
                   const SizedBox(height: 6),
                   TextButton(
-                    onPressed: () {
+                    onPressed: withHaptic(() {
                       unawaited(library.disconnect());
                       key.clear();
                       address.clear();
                       remoteAddress.clear();
                       showTopToast(context, 'Мост отключён.');
-                    },
+                    }),
                     child: const Text('Отключить мост'),
                   ),
                 ],
@@ -2945,7 +2995,7 @@ class _TaskEditorState extends State<TaskEditor> {
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: withHaptic(onTap),
           borderRadius: BorderRadius.circular(12),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
@@ -3017,12 +3067,12 @@ class _TaskEditorState extends State<TaskEditor> {
                 due == null ? 'Назначить напоминание' : formatDate(due!),
                 style: TextStyle(color: lt.ink, fontWeight: FontWeight.w600),
               ),
-              onTap: _pickDate,
+              onTap: withHaptic(_pickDate),
               trailing: due == null
                   ? null
                   : IconButton(
                       tooltip: 'Очистить напоминание',
-                      onPressed: () => setState(() => due = null),
+                      onPressed: withHaptic(() => setState(() => due = null)),
                       icon: Icon(Icons.close_rounded, color: lt.dim),
                     ),
             ),
@@ -3057,7 +3107,7 @@ class _TaskEditorState extends State<TaskEditor> {
             const SizedBox(height: 14),
             PressScale(
               child: FilledButton(
-                onPressed: () {
+                onPressed: withHaptic(() {
                   if (name.text.trim().isEmpty) {
                     setState(() => error = 'Введи название дела.');
                     return;
@@ -3069,14 +3119,17 @@ class _TaskEditorState extends State<TaskEditor> {
                     'Due': due == null ? 0 : ticks(due!),
                     'FocusMinutes': widget.task?['FocusMinutes'] ?? 25,
                   });
-                },
+                }),
                 child: const Text('Сохранить'),
               ),
             ),
             if (widget.task != null)
               TextButton(
-                onPressed: () =>
-                    Navigator.pop(context, <String, dynamic>{'removed': true}),
+                onPressed: withHaptic(
+                  () => Navigator.pop(context, <String, dynamic>{
+                    'removed': true,
+                  }),
+                ),
                 child: Text('Удалить дело', style: TextStyle(color: lt.error)),
               ),
           ],

@@ -10,6 +10,7 @@ import 'package:letthub_sdk/letthub_sdk.dart';
 
 import 'letthub_sync.dart';
 import 'poster_cache.dart';
+import 'haptics.dart';
 
 const device = MethodChannel('app.lettcups.lettlist/device');
 const epochTicks = 621355968000000000;
@@ -241,6 +242,7 @@ class MobileLibrary extends ChangeNotifier {
   String _key = '';
   String get key => _key;
   String themeId = 'silver';
+  int hapticLevel = 2;
   String _legacyProfileName = '';
   String _legacyProfileHandle = '';
   String get profileName =>
@@ -302,6 +304,8 @@ class MobileLibrary extends ChangeNotifier {
       _hubOwner = stored['hubOwner'] as String?;
       _pendingHubName = stored['pendingHubName'] as String?;
       themeId = stored['themeId'] as String? ?? 'silver';
+      hapticLevel = ((stored['hapticLevel'] as num?)?.toInt() ?? 2).clamp(0, 3);
+      hapticStrength = hapticLevel;
       final profile = stored['profile'];
       if (profile is Map) {
         final name = profile['name'];
@@ -1293,12 +1297,12 @@ class MobileLibrary extends ChangeNotifier {
 
   List<Fields> releasedEpisodes(Fields title) => [
     for (final episode in episodes(title))
-      if (watchPart(title, (episode['Season'] as num).toInt())
-          case final part?)
+      if (watchPart(title, (episode['Season'] as num).toInt()) case final part?)
         if ((episode['Number'] as num).toInt() <=
             ((part['Released'] as num?)?.toInt() ?? 0))
           episode
-        else ...[]
+        else
+          ...[]
       else
         episode,
   ];
@@ -1312,9 +1316,10 @@ class MobileLibrary extends ChangeNotifier {
 
   int releasedCount(Fields title) => requiredEpisodes(title).length;
 
-  int seen(Fields title) => requiredEpisodes(
-    title,
-  ).where((e) => watched(title['Id'], e['Key'])).length;
+  int seen(Fields title) =>
+      requiredEpisodes(title)
+          .where((e) => watched(title['Id'], e['Key']))
+          .length;
 
   bool waitsForRelease(Fields title) => watchParts(title).any((part) {
     if (part['Required'] == false) return false;
@@ -1373,6 +1378,15 @@ class MobileLibrary extends ChangeNotifier {
         : season >= 1900
         ? '$season'
         : 'Сезон $season';
+  }
+
+  void setHapticLevel(int level) {
+    final next = level.clamp(0, 3);
+    if (hapticLevel == next) return;
+    hapticLevel = next;
+    hapticStrength = next;
+    unawaited(_save());
+    _notify();
   }
 
   void setTheme(String id) {
@@ -1656,6 +1670,7 @@ class MobileLibrary extends ChangeNotifier {
       'hubOwner': _hubOwner,
       'pendingHubName': _pendingHubName,
       'themeId': themeId,
+      'hapticLevel': hapticLevel,
       'profile': {
         'name': profileName,
         'handle': profileHandle,

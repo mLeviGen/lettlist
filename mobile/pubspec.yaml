@@ -1,7 +1,7 @@
 name: lettlist
 description: Очередь просмотра и дела с напоминаниями LettList.
 publish_to: 'none'
-version: 0.7.7+4022
+version: 0.7.8+4023
 
 environment:
   sdk: '>=3.13.0 <4.0.0'

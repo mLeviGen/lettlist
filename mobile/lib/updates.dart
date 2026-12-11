@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'library.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
+import 'haptics.dart';
 
 final class AppVersion implements Comparable<AppVersion> {
   const AppVersion._(this.major, this.minor, this.patch);
@@ -235,7 +236,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: _checking ? null : _check,
+              onPressed: withHaptic(_checking ? null : _check),
               icon: const Icon(Icons.system_update_rounded),
               label: Text(_checking ? 'Проверяю…' : 'Проверить обновления'),
             ),
@@ -246,7 +247,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
             if (_available case final release?) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: () => _open(release),
+                onPressed: withHaptic(() => _open(release)),
                 icon: Icon(
                   release.apk == null
                       ? Icons.open_in_new_rounded
