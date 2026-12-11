@@ -38,21 +38,28 @@ class ProfilePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Профиль')),
-    body: SafeArea(
-      top: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(17, 10, 17, 18),
-        children: [
-          ListenableBuilder(
-            listenable: library,
-            builder: (context, _) => ProfileSection(
-              library: library,
-              onOpenBridge: onOpenBridge,
-              onPickAvatar: onPickAvatar,
-            ),
+    body: ScrolledHeaderColumn(
+      header: (scrolled) =>
+          LettSubpageHeader(title: 'Профиль', scrolled: scrolled),
+      body: Builder(
+        builder: (context) => ListView(
+          padding: EdgeInsets.fromLTRB(
+            17,
+            10 + HeaderInset.of(context),
+            17,
+            18 + MediaQuery.paddingOf(context).bottom,
           ),
-        ],
+          children: [
+            ListenableBuilder(
+              listenable: library,
+              builder: (context, _) => ProfileSection(
+                library: library,
+                onOpenBridge: onOpenBridge,
+                onPickAvatar: onPickAvatar,
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );

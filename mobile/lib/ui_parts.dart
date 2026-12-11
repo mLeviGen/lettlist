@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -468,7 +469,12 @@ class MoreMenu extends StatelessWidget {
         ? library.profileName
         : (library.profileHandle.isNotEmpty ? library.profileHandle : 'LL');
     return ListView(
-      padding: const EdgeInsets.fromLTRB(17, 10, 17, 18),
+      padding: EdgeInsets.fromLTRB(
+        17,
+        8 + MediaQuery.paddingOf(context).top,
+        17,
+        18,
+      ),
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -572,38 +578,52 @@ class _ThemesPageState extends State<ThemesPage> {
       );
 
       return Scaffold(
-        appBar: AppBar(title: const Text('Темы')),
-        body: CustomScrollView(
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(17, 10, 17, 0),
-              sliver: grid(0, previewCount),
-            ),
-            if (extraCount > 0) ...[
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Center(
-                    child: OutlinedButton.icon(
-                      onPressed: () => setState(() => _showAll = !_showAll),
-                      icon: Icon(
-                        _showAll
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
+        body: ScrolledHeaderColumn(
+          header: (scrolled) =>
+              LettSubpageHeader(title: 'Темы', scrolled: scrolled),
+          body: Builder(
+            builder: (context) => CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    17,
+                    10 + HeaderInset.of(context),
+                    17,
+                    0,
+                  ),
+                  sliver: grid(0, previewCount),
+                ),
+                if (extraCount > 0) ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: OutlinedButton.icon(
+                          onPressed: () => setState(() => _showAll = !_showAll),
+                          icon: Icon(
+                            _showAll
+                                ? Icons.keyboard_arrow_up_rounded
+                                : Icons.keyboard_arrow_down_rounded,
+                          ),
+                          label: Text(_showAll ? 'Свернуть' : 'Все темы'),
+                        ),
                       ),
-                      label: Text(_showAll ? 'Свернуть' : 'Все темы'),
                     ),
                   ),
+                  if (_showAll)
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 17),
+                      sliver: grid(previewCount, extraCount),
+                    ),
+                ],
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 16 + MediaQuery.paddingOf(context).bottom,
+                  ),
                 ),
-              ),
-              if (_showAll)
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 17),
-                  sliver: grid(previewCount, extraCount),
-                ),
-            ],
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ],
+              ],
+            ),
+          ),
         ),
       );
     },
@@ -1542,4 +1562,272 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
       ],
     );
   }
+}
+
+/// Полупрозрачное затемнение под статус-баром: контент уходит под него, а время и значки остаются читаемыми.
+class StatusBarFade extends StatelessWidget {
+  const StatusBarFade({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final statusBar = MediaQuery.paddingOf(context).top;
+    if (statusBar <= 0) {
+      return const Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: 0,
+        child: SizedBox.shrink(),
+      );
+    }
+    final bg = context.lt.ground;
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      height: statusBar + 14,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                bg.withValues(alpha: 0.9),
+                bg.withValues(alpha: 0.72),
+                bg.withValues(alpha: 0),
+              ],
+              stops: [0, statusBar / (statusBar + 14), 1],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Сколько места сверху занимает плавающий заголовок страницы и статус-бар.
+class HeaderInset extends InheritedWidget {
+  const HeaderInset({required this.top, required super.child, super.key});
+
+  final double top;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<HeaderInset>()?.top ?? 0;
+
+  @override
+  bool updateShouldNotify(HeaderInset oldWidget) => oldWidget.top != top;
+}
+
+/// Высота плашек заголовка на телефоне.
+const double pageHeaderPill = 44.0;
+
+/// Плавающий заголовок поверх прокручиваемого содержимого (как в Lettudio).
+class ScrolledHeaderColumn extends StatefulWidget {
+  const ScrolledHeaderColumn({
+    required this.header,
+    required this.body,
+    super.key,
+  });
+
+  /// `scrolled`: 0 — содержимое вверху, 1 — прокручено, 2 — прокручено далеко.
+  final Widget Function(ValueListenable<int> scrolled) header;
+  final Widget body;
+
+  @override
+  State<ScrolledHeaderColumn> createState() => _ScrolledHeaderColumnState();
+}
+
+class _ScrolledHeaderColumnState extends State<ScrolledHeaderColumn> {
+  final _scrolled = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _scrolled.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      final px = notification.metrics.pixels;
+      _scrolled.value = px > 56 ? 2 : (px > 2 ? 1 : 0);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final body = NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: widget.body,
+    );
+    final status = MediaQuery.paddingOf(context).top;
+    return SizedBox.expand(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: HeaderInset(top: status + 8 + pageHeaderPill, child: body),
+          ),
+          const StatusBarFade(),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: status,
+            child: widget.header(_scrolled),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Заголовок подстраницы в стиле Lettudio: отдельные скруглённые плашки поверх контента.
+class LettPageHeader extends StatelessWidget {
+  const LettPageHeader({
+    required this.title,
+    required this.scrolled,
+    this.actions = const [],
+    this.back = true,
+    this.alwaysRaised = false,
+    super.key,
+  });
+
+  final String title;
+  final ValueListenable<int> scrolled;
+  final List<Widget> actions;
+  final bool back;
+  final bool alwaysRaised;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    final titleText = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 19,
+        fontWeight: FontWeight.w600,
+        color: lt.ink,
+      ),
+    );
+    return ValueListenableBuilder<int>(
+      valueListenable: scrolled,
+      builder: (context, stage, _) {
+        final raised = alwaysRaised || stage > 0;
+        final blur = raised && !MediaQuery.disableAnimationsOf(context);
+        final raisedColor = lt.isLight
+            ? lt.surface.withValues(alpha: blur ? 0.86 : 1)
+            : Color.lerp(
+                lt.raised,
+                Colors.black,
+                0.4,
+              )!.withValues(alpha: blur ? 0.78 : 1);
+
+        Widget chip(Widget child, {EdgeInsets padding = EdgeInsets.zero}) {
+          Widget pill = AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            height: pageHeaderPill,
+            constraints: const BoxConstraints(minWidth: pageHeaderPill),
+            padding: padding,
+            decoration: ShapeDecoration(
+              color: raised ? raisedColor : lt.ground,
+              shape: const StadiumBorder(),
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              child: child,
+            ),
+          );
+          if (blur) {
+            pill = ClipRRect(
+              borderRadius: BorderRadius.circular(pageHeaderPill / 2),
+              child: BackdropFilter.grouped(
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                child: pill,
+              ),
+            );
+          }
+          return pill;
+        }
+
+        final row = Row(
+          children: [
+            if (back) ...[
+              chip(
+                SizedBox.square(
+                  dimension: pageHeaderPill,
+                  child: BackButton(
+                    color: lt.ink,
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(pageHeaderPill),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: chip(
+                  titleText,
+                  padding: const EdgeInsets.fromLTRB(14, 0, 18, 0),
+                ),
+              ),
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              chip(
+                Row(mainAxisSize: MainAxisSize.min, children: actions),
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+              ),
+            ],
+          ],
+        );
+        return AnimatedSlide(
+          offset: Offset(0, stage == 2 ? -0.14 : 0),
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          child: BackdropGroup(child: row),
+        );
+      },
+    );
+  }
+}
+
+class LettSubpageHeader extends StatelessWidget {
+  const LettSubpageHeader({
+    required this.title,
+    required this.scrolled,
+    this.actions = const [],
+    this.back = true,
+    this.alwaysRaised = false,
+    super.key,
+  });
+
+  final String title;
+  final ValueListenable<int> scrolled;
+  final List<Widget> actions;
+  final bool back;
+  final bool alwaysRaised;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+    child: LettPageHeader(
+      title: title,
+      scrolled: scrolled,
+      actions: actions,
+      back: back,
+      alwaysRaised: alwaysRaised,
+    ),
+  );
 }

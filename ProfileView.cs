@@ -171,7 +171,7 @@ namespace LettList
             return new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(46, color.R, color.G, color.B)),
-                CornerRadius = new CornerRadius(999),
+                CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(10, 4, 10, 4),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = Row(dot, text)

@@ -301,4 +301,57 @@ void main() {
       folder.deleteSync(recursive: true);
     },
   );
+
+  testWidgets('root tabs omit AppBar and subpages use floating pill headers', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final folder = Directory.systemTemp.createTempSync('lettlist-headers-');
+    final file = File('${folder.path}/library.json');
+    file.writeAsStringSync(
+      '{"records":{"title/h1":"{\\"Id\\":\\"h1\\",\\"Name\\":\\"Тест без хедера\\",\\"Kind\\":\\"Аниме\\",\\"Episodes\\":[]}"}}',
+    );
+    final library = _ScreenLibrary(file);
+    await tester.runAsync(library.load);
+    await tester.pumpWidget(LettListApp(library: library));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.text('LettList'), findsNothing);
+    for (final tabLabel in ['Дела', 'Статистика', 'Ещё', 'Очередь']) {
+      await tester.tap(find.text(tabLabel));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.text('LettList'), findsNothing);
+    }
+
+    await tester.tap(find.text('Тест без хедера'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(LettPageHeader), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Ещё'));
+    await tester.pumpAndSettle();
+    for (final rowLabel in ['Профиль', 'Сервер', 'Темы']) {
+      await tester.tap(find.text(rowLabel));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.byType(LettPageHeader), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    library.dispose();
+    folder.deleteSync(recursive: true);
+  });
 }

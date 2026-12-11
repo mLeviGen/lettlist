@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
 import 'main.dart' show Cover, dim;
+import 'themes.dart';
+import 'ui_parts.dart';
 
 final _client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
 final _base = Uri.parse('https://api.tvmaze.com/');
@@ -129,83 +131,93 @@ class _CatalogPageState extends State<CatalogPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(
-        widget.existing == null ? 'Добавить тайтл' : 'Найти в каталоге',
+    body: ScrolledHeaderColumn(
+      header: (scrolled) => LettSubpageHeader(
+        title: widget.existing == null ? 'Добавить тайтл' : 'Найти в каталоге',
+        scrolled: scrolled,
       ),
-    ),
-    body: Padding(
-      padding: const EdgeInsets.all(15),
-      child: Column(
-        children: [
-          Row(
+      body: Builder(
+        builder: (context) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            15,
+            10 + HeaderInset.of(context),
+            15,
+            15 + MediaQuery.paddingOf(context).bottom,
+          ),
+          child: Column(
             children: [
-              Expanded(
-                child: TextField(
-                  controller: query,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _search(),
-                  decoration: const InputDecoration(
-                    hintText: 'Название в TVmaze',
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: query,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _search(),
+                      decoration: const InputDecoration(
+                        hintText: 'Название в TVmaze',
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: busy ? null : _search,
+                    tooltip: 'Найти',
+                    icon: const Icon(Icons.search),
+                  ),
+                ],
+              ),
+              if (widget.existing == null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final title = await _editTitle(
+                              context,
+                              newTitle(query.text.trim()),
+                              label: 'Добавить вручную',
+                            );
+                            if (title != null && context.mounted) {
+                              Navigator.of(context).pop(title);
+                            }
+                          },
+                    child: const Text('Добавить вручную'),
                   ),
                 ),
+              if (busy) const LinearProgressIndicator(),
+              if (note case final message?)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  child: Text(message, style: const TextStyle(color: dim)),
+                ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: results.length,
+                  itemBuilder: (_, index) {
+                    final show = results[index];
+                    return ListTile(
+                      onTap: busy ? null : () => _choose(show),
+                      leading: Cover(
+                        title: {'Poster': show['image']?['medium']},
+                      ),
+                      title: Text(show['name']),
+                      subtitle: Text(
+                        (show['premiered'] as String?)?.split('-').first ?? '',
+                      ),
+                    );
+                  },
+                ),
               ),
-              IconButton(
-                onPressed: busy ? null : _search,
-                tooltip: 'Найти',
-                icon: const Icon(Icons.search),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Данные о сериалах · TVmaze',
+                  style: TextStyle(color: dim, fontSize: 12),
+                ),
               ),
             ],
           ),
-          if (widget.existing == null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        final title = await _editTitle(
-                          context,
-                          newTitle(query.text.trim()),
-                          label: 'Добавить вручную',
-                        );
-                        if (title != null && context.mounted) {
-                          Navigator.of(context).pop(title);
-                        }
-                      },
-                child: const Text('Добавить вручную'),
-              ),
-            ),
-          if (busy) const LinearProgressIndicator(),
-          if (note case final message?)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Text(message, style: const TextStyle(color: dim)),
-            ),
-          Expanded(
-            child: ListView.builder(
-              itemCount: results.length,
-              itemBuilder: (_, index) {
-                final show = results[index];
-                return ListTile(
-                  onTap: busy ? null : () => _choose(show),
-                  leading: Cover(title: {'Poster': show['image']?['medium']}),
-                  title: Text(show['name']),
-                  subtitle: Text(
-                    (show['premiered'] as String?)?.split('-').first ?? '',
-                  ),
-                );
-              },
-            ),
-          ),
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Данные о сериалах · TVmaze',
-              style: TextStyle(color: dim, fontSize: 12),
-            ),
-          ),
-        ],
+        ),
       ),
     ),
   );
@@ -232,8 +244,11 @@ class _TitlePageState extends State<TitlePage> {
       final title = library.title(widget.id);
       if (title == null) {
         return Scaffold(
-          appBar: AppBar(),
-          body: const Center(child: Text('Тайтл удалён из очереди.')),
+          body: ScrolledHeaderColumn(
+            header: (scrolled) =>
+                LettSubpageHeader(title: 'Тайтл', scrolled: scrolled),
+            body: const Center(child: Text('Тайтл удалён из очереди.')),
+          ),
         );
       }
       final video = category(title) == 'Тайтлы';
@@ -259,206 +274,225 @@ class _TitlePageState extends State<TitlePage> {
           available.firstOrNull;
       final link = title['SourceUrl'] ?? title['Link'];
       return Scaffold(
-        appBar: AppBar(
-          title: Text(title['Kind'] ?? 'Тайтл'),
-          actions: [
-            PopupMenuButton<String>(
-              onSelected: (action) => _edit(title, action),
-              itemBuilder: (_) => [
-                const PopupMenuItem(
-                  value: 'edit',
-                  child: Text('Изменить карточку'),
-                ),
-                if (video) ...[
+        body: ScrolledHeaderColumn(
+          header: (scrolled) => LettSubpageHeader(
+            title: title['Kind'] ?? 'Тайтл',
+            scrolled: scrolled,
+            actions: [
+              PopupMenuButton<String>(
+                iconColor: context.lt.ink,
+                onSelected: (action) => _edit(title, action),
+                itemBuilder: (_) => [
                   const PopupMenuItem(
-                    value: 'catalog',
-                    child: Text('Найти в каталоге'),
+                    value: 'edit',
+                    child: Text('Изменить карточку'),
                   ),
+                  if (video) ...[
+                    const PopupMenuItem(
+                      value: 'catalog',
+                      child: Text('Найти в каталоге'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'manual',
+                      child: Text('Настроить сезоны'),
+                    ),
+                  ],
                   const PopupMenuItem(
-                    value: 'manual',
-                    child: Text('Настроить сезоны'),
+                    value: 'delete',
+                    child: Text('Удалить из очереди'),
                   ),
                 ],
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Удалить из очереди'),
-                ),
-              ],
-            ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(17),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    Cover(title: title, width: 72, height: 101),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title['Name'],
-                            style: const TextStyle(
-                              fontSize: 24,
-                              height: 1.15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            [
-                              title['Year'],
-                              title['Collection'],
-                              title['Kind'],
-                            ].whereType<String>().join(' · '),
-                            style: const TextStyle(color: dim, fontSize: 12),
-                          ),
-                          if (video && episodes.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            LinearProgressIndicator(
-                              value: library.seen(title) / episodes.length,
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${library.seen(title)} из ${episodes.length}',
-                              style: const TextStyle(color: dim, fontSize: 12),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            if (video) ...[
-              DropdownButtonFormField<String>(
-                initialValue: statuses.containsKey(library.status(widget.id))
-                    ? library.status(widget.id)
-                    : 'planned',
-                key: ValueKey(library.status(widget.id)),
-                decoration: const InputDecoration(labelText: 'Статус'),
-                items: [
-                  for (final entry in statuses.entries)
-                    DropdownMenuItem(
-                      value: entry.key,
-                      child: Text(entry.value),
-                    ),
-                ],
-                onChanged: (value) {
-                  if (value != null) library.setStatus(widget.id, value);
-                },
-              ),
-              const SizedBox(height: 17),
-              const Text(
-                'Эпизоды',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              if (picked == null) ...[
-                const Text(
-                  'Привяжи каталог или задай количество серий.',
-                  style: TextStyle(color: dim),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    FilledButton.tonal(
-                      onPressed: () => _edit(title, 'catalog'),
-                      child: const Text('Найти в каталоге'),
-                    ),
-                    TextButton(
-                      onPressed: () => _edit(title, 'manual'),
-                      child: const Text('Настроить сезоны'),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                DropdownButtonFormField<int>(
-                  key: ValueKey(season),
-                  initialValue: season,
-                  menuMaxHeight: 290,
-                  decoration: const InputDecoration(labelText: 'Сезон'),
-                  items: [
-                    for (final item in seasons)
-                      DropdownMenuItem(
-                        value: item,
-                        child: Text(
-                          item == 0
-                              ? 'Фильм'
-                              : item >= 1900
-                              ? '$item'
-                              : 'Сезон $item',
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) => setState(() {
-                    selectedSeason = value;
-                    selectedEpisode = null;
-                  }),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  key: ValueKey(picked['Key']),
-                  initialValue: picked['Key'],
-                  menuMaxHeight: 335,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Серия'),
-                  items: [
-                    for (final item in available)
-                      DropdownMenuItem(
-                        value: item['Key'] as String,
-                        child: Text(
-                          [
-                            episodeLabel(item),
-                            item['Name'],
-                          ].whereType<String>().join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => selectedEpisode = value),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: () {
-                    final seen = library.watched(widget.id, picked['Key']);
-                    library.mark(title, picked, !seen);
-                    setState(() {
-                      selectedSeason = seen ? season : null;
-                      selectedEpisode = seen ? picked['Key'] : null;
-                    });
-                  },
-                  icon: const Icon(Icons.check),
-                  label: Text(
-                    library.watched(widget.id, picked['Key'])
-                        ? 'Снять отметку'
-                        : 'Серия просмотрена',
-                  ),
-                ),
-              ],
             ],
-            if (link is String && link.isNotEmpty)
-              TextButton.icon(
-                icon: const Icon(Icons.open_in_new),
-                label: const Text('Открыть закладку'),
-                onPressed: () => _launch(link),
+          ),
+          body: Builder(
+            builder: (context) => ListView(
+              padding: EdgeInsets.fromLTRB(
+                17,
+                10 + HeaderInset.of(context),
+                17,
+                17 + MediaQuery.paddingOf(context).bottom,
               ),
-            if (title['CatalogUrl'] is String)
-              TextButton(
-                onPressed: () => _launch(title['CatalogUrl']),
-                child: const Text('Карточка TVmaze'),
-              ),
-          ],
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Cover(title: title, width: 72, height: 101),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title['Name'],
+                                style: const TextStyle(
+                                  fontSize: 24,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                [
+                                  title['Year'],
+                                  title['Collection'],
+                                  title['Kind'],
+                                ].whereType<String>().join(' · '),
+                                style: const TextStyle(
+                                  color: dim,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              if (video && episodes.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                LinearProgressIndicator(
+                                  value: library.seen(title) / episodes.length,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${library.seen(title)} из ${episodes.length}',
+                                  style: const TextStyle(
+                                    color: dim,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (video) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue:
+                        statuses.containsKey(library.status(widget.id))
+                        ? library.status(widget.id)
+                        : 'planned',
+                    key: ValueKey(library.status(widget.id)),
+                    decoration: const InputDecoration(labelText: 'Статус'),
+                    items: [
+                      for (final entry in statuses.entries)
+                        DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) library.setStatus(widget.id, value);
+                    },
+                  ),
+                  const SizedBox(height: 17),
+                  const Text(
+                    'Эпизоды',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  if (picked == null) ...[
+                    const Text(
+                      'Привяжи каталог или задай количество серий.',
+                      style: TextStyle(color: dim),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.tonal(
+                          onPressed: () => _edit(title, 'catalog'),
+                          child: const Text('Найти в каталоге'),
+                        ),
+                        TextButton(
+                          onPressed: () => _edit(title, 'manual'),
+                          child: const Text('Настроить сезоны'),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    DropdownButtonFormField<int>(
+                      key: ValueKey(season),
+                      initialValue: season,
+                      menuMaxHeight: 290,
+                      decoration: const InputDecoration(labelText: 'Сезон'),
+                      items: [
+                        for (final item in seasons)
+                          DropdownMenuItem(
+                            value: item,
+                            child: Text(
+                              item == 0
+                                  ? 'Фильм'
+                                  : item >= 1900
+                                  ? '$item'
+                                  : 'Сезон $item',
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) => setState(() {
+                        selectedSeason = value;
+                        selectedEpisode = null;
+                      }),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(picked['Key']),
+                      initialValue: picked['Key'],
+                      menuMaxHeight: 335,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Серия'),
+                      items: [
+                        for (final item in available)
+                          DropdownMenuItem(
+                            value: item['Key'] as String,
+                            child: Text(
+                              [
+                                episodeLabel(item),
+                                item['Name'],
+                              ].whereType<String>().join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => selectedEpisode = value),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: () {
+                        final seen = library.watched(widget.id, picked['Key']);
+                        library.mark(title, picked, !seen);
+                        setState(() {
+                          selectedSeason = seen ? season : null;
+                          selectedEpisode = seen ? picked['Key'] : null;
+                        });
+                      },
+                      icon: const Icon(Icons.check),
+                      label: Text(
+                        library.watched(widget.id, picked['Key'])
+                            ? 'Снять отметку'
+                            : 'Серия просмотрена',
+                      ),
+                    ),
+                  ],
+                ],
+                if (link is String && link.isNotEmpty)
+                  TextButton.icon(
+                    icon: const Icon(Icons.open_in_new),
+                    label: const Text('Открыть закладку'),
+                    onPressed: () => _launch(link),
+                  ),
+                if (title['CatalogUrl'] is String)
+                  TextButton(
+                    onPressed: () => _launch(title['CatalogUrl']),
+                    child: const Text('Карточка TVmaze'),
+                  ),
+              ],
+            ),
+          ),
         ),
       );
     },

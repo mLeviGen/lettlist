@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'bridge_qr.dart';
 import 'library.dart';
 import 'themes.dart';
+import 'ui_parts.dart';
 
 enum _LettHubAuthMode { login, register, pair }
 
@@ -182,28 +183,38 @@ class _LettHubPageState extends State<LettHubPage> {
     final lt = context.lt;
     final library = widget.library;
     return Scaffold(
-      appBar: AppBar(title: const Text('Аккаунт LettID')),
-      body: ListenableBuilder(
-        listenable: library,
-        builder: (context, _) {
-          final connected = library.hubConnected;
-          final user = library.hubUser;
-          return ListView(
-            padding: const EdgeInsets.all(17),
-            children: [
-              Material(
-                color: lt.surface,
-                borderRadius: BorderRadius.circular(24),
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: connected
-                      ? _buildConnectedView(lt, library, user)
-                      : _buildAuthForm(lt),
+      body: ScrolledHeaderColumn(
+        header: (scrolled) =>
+            LettSubpageHeader(title: 'Аккаунт LettID', scrolled: scrolled),
+        body: Builder(
+          builder: (context) => ListenableBuilder(
+            listenable: library,
+            builder: (context, _) {
+              final connected = library.hubConnected;
+              final user = library.hubUser;
+              return ListView(
+                padding: EdgeInsets.fromLTRB(
+                  17,
+                  12 + HeaderInset.of(context),
+                  17,
+                  18 + MediaQuery.paddingOf(context).bottom,
                 ),
-              ),
-            ],
-          );
-        },
+                children: [
+                  Material(
+                    color: lt.surface,
+                    borderRadius: BorderRadius.circular(24),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: connected
+                          ? _buildConnectedView(lt, library, user)
+                          : _buildAuthForm(lt),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }

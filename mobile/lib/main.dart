@@ -50,11 +50,14 @@ class LettListApp extends StatelessWidget {
       final lt = themeById(library.themeId);
       final overlay = SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
+        systemStatusBarContrastEnforced: false,
         statusBarIconBrightness: lt.isLight
             ? Brightness.dark
             : Brightness.light,
         statusBarBrightness: lt.isLight ? Brightness.light : Brightness.dark,
-        systemNavigationBarColor: lt.surface,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
         systemNavigationBarIconBrightness: lt.isLight
             ? Brightness.dark
             : Brightness.light,
@@ -150,37 +153,47 @@ class _LibraryScreenState extends State<LibraryScreen>
     listenable: library,
     builder: (context, _) {
       final lt = context.lt;
+      final error = library.storageError;
       return Scaffold(
-        appBar: AppBar(
-          title: Text(
-            'LettList',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: lt.ink,
-            ),
-          ),
-        ),
         body: SafeArea(
           top: false,
-          child: Column(
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              if (library.storageError case final error?)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 17,
-                    vertical: 6,
+              Column(
+                children: [
+                  if (error != null)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        17,
+                        6 + MediaQuery.paddingOf(context).top,
+                        17,
+                        6,
+                      ),
+                      child: Text(error, style: TextStyle(color: lt.error)),
+                    ),
+                  Expanded(
+                    child: Builder(
+                      builder: (innerContext) => MediaQuery.removePadding(
+                        context: innerContext,
+                        removeTop: error != null,
+                        child: Builder(
+                          builder: (tabContext) => switch (tab) {
+                            1 => _tasks(tabContext),
+                            2 => _stats(tabContext),
+                            3 => MoreMenu(
+                              library: library,
+                              onOpenBridge: _openBridge,
+                            ),
+                            _ => _queue(tabContext),
+                          },
+                        ),
+                      ),
+                    ),
                   ),
-                  child: Text(error, style: TextStyle(color: lt.error)),
-                ),
-              Expanded(
-                child: switch (tab) {
-                  1 => _tasks(context),
-                  2 => _stats(context),
-                  3 => MoreMenu(library: library, onOpenBridge: _openBridge),
-                  _ => _queue(context),
-                },
+                ],
               ),
+              const StatusBarFade(),
             ],
           ),
         ),
@@ -282,16 +295,18 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
     }
 
+    final topPad = MediaQuery.paddingOf(context).top;
     return Stack(
       children: [
         RefreshIndicator(
+          edgeOffset: topPad,
           onRefresh: library.sync,
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(17, 7, 17, 8),
+                  padding: EdgeInsets.fromLTRB(17, 8 + topPad, 17, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -1080,7 +1095,12 @@ class _LibraryScreenState extends State<LibraryScreen>
     final done = tasks.where((task) => task['Done'] == true).toList();
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(17, 7, 17, 20),
+      padding: EdgeInsets.fromLTRB(
+        17,
+        8 + MediaQuery.paddingOf(context).top,
+        17,
+        20,
+      ),
       children: [
         Row(
           children: [
@@ -1253,7 +1273,12 @@ class _LibraryScreenState extends State<LibraryScreen>
         : '$minutes';
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(17, 7, 17, 20),
+      padding: EdgeInsets.fromLTRB(
+        17,
+        8 + MediaQuery.paddingOf(context).top,
+        17,
+        20,
+      ),
       children: [
         _heading(context, 'Статистика', 'История просмотра'),
         const SizedBox(height: 16),
@@ -1864,11 +1889,14 @@ class _TitlePageState extends State<TitlePage> {
       final title = library.title(widget.id);
       if (title == null) {
         return Scaffold(
-          appBar: AppBar(),
-          body: Center(
-            child: Text(
-              'Тайтл удалён из очереди.',
-              style: TextStyle(color: lt.dim),
+          body: ScrolledHeaderColumn(
+            header: (scrolled) =>
+                LettSubpageHeader(title: 'Тайтл', scrolled: scrolled),
+            body: Center(
+              child: Text(
+                'Тайтл удалён из очереди.',
+                style: TextStyle(color: lt.dim),
+              ),
             ),
           ),
         );
@@ -1910,365 +1938,394 @@ class _TitlePageState extends State<TitlePage> {
       final sequelDate = sequelTicks > 0 ? fromTicks(sequelTicks) : null;
 
       return Scaffold(
-        appBar: AppBar(
-          title: Text(title['Kind'] as String? ?? 'Тайтл'),
-          actions: [
-            IconButton(
-              tooltip: 'Редактировать тайтл',
-              onPressed: () => showEditTitleSheet(context, library, title),
-              icon: const Icon(Icons.edit_outlined),
-            ),
-            PopupMenuButton<String>(
-              onSelected: (action) => _edit(title, action),
-              itemBuilder: (_) => [
-                const PopupMenuItem(
-                  value: 'edit',
-                  child: Text('Редактировать тайтл'),
-                ),
-                const PopupMenuItem(
-                  value: 'sequel',
-                  child: Text('Дата продолжения'),
-                ),
-                if (video) ...[
-                  const PopupMenuItem(
-                    value: 'catalog',
-                    child: Text('Найти в каталоге'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'manual',
-                    child: Text('Сезоны вручную'),
-                  ),
-                ],
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Удалить из очереди'),
-                ),
-              ],
-            ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(17, 10, 17, 28),
-          children: [
-            Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
-                side: BorderSide(color: lt.edge),
+        body: ScrolledHeaderColumn(
+          header: (scrolled) => LettSubpageHeader(
+            title: title['Kind'] as String? ?? 'Тайтл',
+            scrolled: scrolled,
+            actions: [
+              IconButton(
+                tooltip: 'Редактировать тайтл',
+                color: lt.ink,
+                onPressed: () => showEditTitleSheet(context, library, title),
+                icon: const Icon(Icons.edit_outlined),
               ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CachedPoster(
-                      url: title['Poster'] as String?,
-                      width: 76,
-                      height: 108,
-                      radius: 14,
+              PopupMenuButton<String>(
+                iconColor: lt.ink,
+                onSelected: (action) => _edit(title, action),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: Text('Редактировать тайтл'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'sequel',
+                    child: Text('Дата продолжения'),
+                  ),
+                  if (video) ...[
+                    const PopupMenuItem(
+                      value: 'catalog',
+                      child: Text('Найти в каталоге'),
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title['Name'] as String? ?? '',
-                            style: TextStyle(
-                              color: lt.ink,
-                              fontSize: 22,
-                              height: 1.15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            [title['Year'], title['Collection'], title['Kind']]
-                                .whereType<String>()
-                                .where((s) => s.isNotEmpty)
-                                .join(' · '),
-                            style: TextStyle(color: lt.dim, fontSize: 12.5),
-                          ),
-                          if (video && episodes.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(9),
-                              child: LinearProgressIndicator(
-                                value: library.seen(title) / episodes.length,
-                                minHeight: 6,
-                                backgroundColor: lt.raised,
-                                color: lt.accent,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              '${library.seen(title)} из ${episodes.length}',
-                              style: TextStyle(color: lt.dim, fontSize: 12),
-                            ),
-                          ],
-                        ],
-                      ),
+                    const PopupMenuItem(
+                      value: 'manual',
+                      child: Text('Сезоны вручную'),
                     ),
                   ],
-                ),
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Удалить из очереди'),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 14),
-            if (video) ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final entry in statuses.entries)
-                    PressScale(
-                      child: Material(
-                        color: currentStatus == entry.key
-                            ? lt.accent
-                            : lt.surface,
-                        borderRadius: BorderRadius.circular(14),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => library.setStatus(widget.id, entry.key),
-                          borderRadius: BorderRadius.circular(14),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: currentStatus == entry.key
-                                    ? lt.accent
-                                    : lt.edge,
+            ],
+          ),
+          body: Builder(
+            builder: (context) => ListView(
+              padding: EdgeInsets.fromLTRB(
+                17,
+                10 + HeaderInset.of(context),
+                17,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(22),
+                    side: BorderSide(color: lt.edge),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        CachedPoster(
+                          url: title['Poster'] as String?,
+                          width: 76,
+                          height: 108,
+                          radius: 14,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title['Name'] as String? ?? '',
+                                style: TextStyle(
+                                  color: lt.ink,
+                                  fontSize: 22,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              entry.value,
-                              style: TextStyle(
-                                color: currentStatus == entry.key
-                                    ? lt.darkInk
-                                    : lt.ink,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                              const SizedBox(height: 6),
+                              Text(
+                                [
+                                      title['Year'],
+                                      title['Collection'],
+                                      title['Kind'],
+                                    ]
+                                    .whereType<String>()
+                                    .where((s) => s.isNotEmpty)
+                                    .join(' · '),
+                                style: TextStyle(color: lt.dim, fontSize: 12.5),
+                              ),
+                              if (video && episodes.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: LinearProgressIndicator(
+                                    value:
+                                        library.seen(title) / episodes.length,
+                                    minHeight: 6,
+                                    backgroundColor: lt.raised,
+                                    color: lt.accent,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  '${library.seen(title)} из ${episodes.length}',
+                                  style: TextStyle(color: lt.dim, fontSize: 12),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (video) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final entry in statuses.entries)
+                        PressScale(
+                          child: Material(
+                            color: currentStatus == entry.key
+                                ? lt.accent
+                                : lt.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () =>
+                                  library.setStatus(widget.id, entry.key),
+                              borderRadius: BorderRadius.circular(14),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: currentStatus == entry.key
+                                        ? lt.accent
+                                        : lt.edge,
+                                  ),
+                                ),
+                                child: Text(
+                                  entry.value,
+                                  style: TextStyle(
+                                    color: currentStatus == entry.key
+                                        ? lt.darkInk
+                                        : lt.ink,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
                 ],
-              ),
-              const SizedBox(height: 14),
-            ],
-            PressScale(
-              downScale: 0.99,
-              child: Card(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  side: BorderSide(color: lt.edge),
+                PressScale(
+                  downScale: 0.99,
+                  child: Card(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      side: BorderSide(color: lt.edge),
+                    ),
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      leading: Icon(
+                        Icons.notifications_active_outlined,
+                        color: sequelDate != null ? lt.accent : lt.dim,
+                      ),
+                      title: Text(
+                        sequelDate != null
+                            ? 'Продолжение · ${formatShortDate(sequelDate)}'
+                            : 'Продолжение будет',
+                        style: TextStyle(
+                          color: lt.ink,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        sequelDate != null
+                            ? sequelCountdownLabel(sequelDate)
+                            : 'Напомнить за 3 дня до выхода',
+                        style: TextStyle(
+                          color: sequelDate != null ? lt.accent : lt.dim,
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: Icon(
+                        Icons.chevron_right_rounded,
+                        color: lt.quiet,
+                      ),
+                      onTap: () =>
+                          showSequelDateDialog(context, library, title),
+                    ),
+                  ),
                 ),
-                child: ListTile(
+                const SizedBox(height: 14),
+                Card(
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
+                    side: BorderSide(color: lt.edge),
                   ),
-                  leading: Icon(
-                    Icons.notifications_active_outlined,
-                    color: sequelDate != null ? lt.accent : lt.dim,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Заметки',
+                          style: TextStyle(
+                            color: lt.ink,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _notesController,
+                          focusNode: _notesFocus,
+                          onChanged: _onNotesChanged,
+                          onEditingComplete: _commitNotes,
+                          minLines: 2,
+                          maxLines: 5,
+                          maxLength: 1000,
+                          decoration: InputDecoration(
+                            hintText: 'Заметки к тайтлу…',
+                            fillColor: lt.raised,
+                            counterText: '',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  title: Text(
-                    sequelDate != null
-                        ? 'Продолжение · ${formatShortDate(sequelDate)}'
-                        : 'Продолжение будет',
+                ),
+                if (video) ...[
+                  const SizedBox(height: 18),
+                  Text(
+                    'Эпизоды',
                     style: TextStyle(
                       color: lt.ink,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  subtitle: Text(
-                    sequelDate != null
-                        ? sequelCountdownLabel(sequelDate)
-                        : 'Напомнить за 3 дня до выхода',
-                    style: TextStyle(
-                      color: sequelDate != null ? lt.accent : lt.dim,
-                      fontSize: 12,
-                    ),
-                  ),
-                  trailing: Icon(Icons.chevron_right_rounded, color: lt.quiet),
-                  onTap: () => showSequelDateDialog(context, library, title),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: BorderSide(color: lt.edge),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+                  const SizedBox(height: 8),
+                  if (picked == null) ...[
                     Text(
-                      'Заметки',
-                      style: TextStyle(
-                        color: lt.ink,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      'Привяжи каталог или задай количество серий.',
+                      style: TextStyle(color: lt.dim),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        PressScale(
+                          child: FilledButton.tonal(
+                            onPressed: () => _edit(title, 'catalog'),
+                            child: const Text('Найти в каталоге'),
+                          ),
+                        ),
+                        PressScale(
+                          child: TextButton(
+                            onPressed: () => _edit(title, 'manual'),
+                            child: const Text('Сезоны вручную'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    DropdownButtonFormField<int>(
+                      key: ValueKey(season),
+                      initialValue: season,
+                      menuMaxHeight: 290,
+                      decoration: const InputDecoration(labelText: 'Сезон'),
+                      items: [
+                        for (final item in seasons)
+                          DropdownMenuItem(
+                            value: item,
+                            child: Text(
+                              item == 0
+                                  ? 'Фильм'
+                                  : item >= 1900
+                                  ? '$item'
+                                  : 'Сезон $item',
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) => setState(() {
+                        selectedSeason = value;
+                        selectedEpisode = null;
+                      }),
                     ),
                     const SizedBox(height: 8),
-                    TextField(
-                      controller: _notesController,
-                      focusNode: _notesFocus,
-                      onChanged: _onNotesChanged,
-                      onEditingComplete: _commitNotes,
-                      minLines: 2,
-                      maxLines: 5,
-                      maxLength: 1000,
-                      decoration: InputDecoration(
-                        hintText: 'Заметки к тайтлу…',
-                        fillColor: lt.raised,
-                        counterText: '',
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(picked['Key']),
+                      initialValue: picked['Key'] as String,
+                      menuMaxHeight: 335,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Серия'),
+                      items: [
+                        for (final item in available)
+                          DropdownMenuItem(
+                            value: item['Key'] as String,
+                            child: Text(
+                              [
+                                episodeLabel(item),
+                                item['Name'],
+                              ].whereType<String>().join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => selectedEpisode = value),
+                    ),
+                    const SizedBox(height: 12),
+                    PressScale(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final seen = library.watched(
+                            widget.id,
+                            picked['Key'],
+                          );
+                          library.mark(title, picked, !seen);
+                          setState(() {
+                            selectedSeason = seen ? season : null;
+                            selectedEpisode = seen
+                                ? picked['Key'] as String
+                                : null;
+                          });
+                          showTopToast(
+                            context,
+                            seen
+                                ? 'Отметка снята.'
+                                : 'Отмечено: ${episodeLabel(picked)}.',
+                          );
+                        },
+                        icon: const Icon(Icons.check_rounded),
+                        label: Text(
+                          library.watched(widget.id, picked['Key'])
+                              ? 'Снять отметку'
+                              : 'Серия просмотрена',
+                        ),
                       ),
                     ),
                   ],
-                ),
-              ),
-            ),
-            if (video) ...[
-              const SizedBox(height: 18),
-              Text(
-                'Эпизоды',
-                style: TextStyle(
-                  color: lt.ink,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (picked == null) ...[
-                Text(
-                  'Привяжи каталог или задай количество серий.',
-                  style: TextStyle(color: lt.dim),
-                ),
-                const SizedBox(height: 10),
+                ],
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
-                  runSpacing: 8,
+                  runSpacing: 6,
                   children: [
-                    PressScale(
-                      child: FilledButton.tonal(
-                        onPressed: () => _edit(title, 'catalog'),
-                        child: const Text('Найти в каталоге'),
+                    if (link is String && link.isNotEmpty)
+                      PressScale(
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          label: const Text('Открыть ссылку'),
+                          onPressed: () => _launch(link),
+                        ),
                       ),
-                    ),
-                    PressScale(
-                      child: TextButton(
-                        onPressed: () => _edit(title, 'manual'),
-                        child: const Text('Сезоны вручную'),
-                      ),
-                    ),
-                  ],
-                ),
-              ] else ...[
-                DropdownButtonFormField<int>(
-                  key: ValueKey(season),
-                  initialValue: season,
-                  menuMaxHeight: 290,
-                  decoration: const InputDecoration(labelText: 'Сезон'),
-                  items: [
-                    for (final item in seasons)
-                      DropdownMenuItem(
-                        value: item,
-                        child: Text(
-                          item == 0
-                              ? 'Фильм'
-                              : item >= 1900
-                              ? '$item'
-                              : 'Сезон $item',
+                    if (title['CatalogUrl'] is String &&
+                        (title['CatalogUrl'] as String).isNotEmpty)
+                      PressScale(
+                        child: TextButton(
+                          onPressed: () =>
+                              _launch(title['CatalogUrl'] as String),
+                          child: const Text('Карточка TVmaze'),
                         ),
                       ),
                   ],
-                  onChanged: (value) => setState(() {
-                    selectedSeason = value;
-                    selectedEpisode = null;
-                  }),
                 ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  key: ValueKey(picked['Key']),
-                  initialValue: picked['Key'] as String,
-                  menuMaxHeight: 335,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Серия'),
-                  items: [
-                    for (final item in available)
-                      DropdownMenuItem(
-                        value: item['Key'] as String,
-                        child: Text(
-                          [
-                            episodeLabel(item),
-                            item['Name'],
-                          ].whereType<String>().join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => selectedEpisode = value),
-                ),
-                const SizedBox(height: 12),
-                PressScale(
-                  child: FilledButton.icon(
-                    onPressed: () {
-                      final seen = library.watched(widget.id, picked['Key']);
-                      library.mark(title, picked, !seen);
-                      setState(() {
-                        selectedSeason = seen ? season : null;
-                        selectedEpisode = seen ? picked['Key'] as String : null;
-                      });
-                      showTopToast(
-                        context,
-                        seen
-                            ? 'Отметка снята.'
-                            : 'Отмечено: ${episodeLabel(picked)}.',
-                      );
-                    },
-                    icon: const Icon(Icons.check_rounded),
-                    label: Text(
-                      library.watched(widget.id, picked['Key'])
-                          ? 'Снять отметку'
-                          : 'Серия просмотрена',
-                    ),
-                  ),
-                ),
-              ],
-            ],
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                if (link is String && link.isNotEmpty)
-                  PressScale(
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                      label: const Text('Открыть ссылку'),
-                      onPressed: () => _launch(link),
-                    ),
-                  ),
-                if (title['CatalogUrl'] is String &&
-                    (title['CatalogUrl'] as String).isNotEmpty)
-                  PressScale(
-                    child: TextButton(
-                      onPressed: () => _launch(title['CatalogUrl'] as String),
-                      child: const Text('Карточка TVmaze'),
-                    ),
-                  ),
               ],
             ),
-          ],
+          ),
         ),
       );
     },
@@ -2673,149 +2730,160 @@ class _BridgePageState extends State<BridgePage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Мост LettList')),
-    body: ListenableBuilder(
-      listenable: widget.library,
-      builder: (context, _) {
-        final lt = context.lt;
-        final library = widget.library;
-        return ListView(
-          padding: const EdgeInsets.all(17),
-          children: [
-            Text(
-              library.connectionStatus,
-              style: TextStyle(
-                color: lt.ink,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
+    body: ScrolledHeaderColumn(
+      header: (scrolled) =>
+          LettSubpageHeader(title: 'Мост LettList', scrolled: scrolled),
+      body: Builder(
+        builder: (context) => ListenableBuilder(
+          listenable: widget.library,
+          builder: (context, _) {
+            final lt = context.lt;
+            final library = widget.library;
+            return ListView(
+              padding: EdgeInsets.fromLTRB(
+                17,
+                12 + HeaderInset.of(context),
+                17,
+                18 + MediaQuery.paddingOf(context).bottom,
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Подключись по QR-коду, коду с ПК или введи адрес и ключ моста.',
-              style: TextStyle(color: lt.dim),
-            ),
-            const SizedBox(height: 13),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
               children: [
-                OutlinedButton.icon(
-                  onPressed: pairing || library.busy ? null : _scanQr,
-                  icon: const Icon(Icons.qr_code_scanner_rounded),
-                  label: const Text('Сканировать QR-код'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: pairing || library.busy ? null : _enterCode,
-                  icon: const Icon(Icons.pin_outlined),
-                  label: const Text('Подключить по коду'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: pairing || library.busy
-                      ? null
-                      : () => openLettHubPage(context, library),
-                  icon: const Icon(Icons.hub_outlined),
-                  label: const Text('Войти через LettID'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 13),
-            TextField(
-              controller: address,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Адрес моста',
-                hintText: 'http://192.168.1.20:4535',
-              ),
-            ),
-            const SizedBox(height: 9),
-            TextField(
-              controller: remoteAddress,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Удалённый адрес (необязательно)',
-              ),
-            ),
-            const SizedBox(height: 9),
-            TextField(
-              controller: key,
-              obscureText: hidden,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: 'Ключ моста',
-                suffixIcon: IconButton(
-                  tooltip: hidden ? 'Показать ключ' : 'Скрыть ключ',
-                  onPressed: () => setState(() => hidden = !hidden),
-                  icon: Icon(
-                    hidden
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
+                Text(
+                  library.connectionStatus,
+                  style: TextStyle(
+                    color: lt.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            PressScale(
-              child: FilledButton.icon(
-                onPressed: library.busy || pairing
-                    ? null
-                    : () async {
-                        setState(() => formError = null);
-                        try {
-                          await library.configure(
-                            address.text,
-                            key.text,
-                            remoteAddress: remoteAddress.text,
-                          );
-                          if (context.mounted && library.syncError == null) {
-                            showTopToast(context, 'Синхронизировано.');
-                          }
-                        } on FormatException catch (error) {
-                          if (mounted) {
-                            setState(() => formError = error.message);
-                          }
-                        }
-                      },
-                icon: const Icon(Icons.sync_rounded),
-                label: Text(
-                  library.connected ? 'Синхронизировать' : 'Подключить',
-                ),
-              ),
-            ),
-            if (library.busy || pairing) ...[
-              const SizedBox(height: 10),
-              const LinearProgressIndicator(),
-            ],
-            if ((formError ?? library.syncError) case final error?)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(error, style: TextStyle(color: lt.error)),
-              ),
-            if (library.lastSync case final date?)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  'Синхронизировано · ${formatDate(date)}',
+                const SizedBox(height: 8),
+                Text(
+                  'Подключись по QR-коду, коду с ПК или введи адрес и ключ моста.',
                   style: TextStyle(color: lt.dim),
                 ),
-              ),
-            if (library.connected && !pairing) ...[
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: () {
-                  unawaited(library.disconnect());
-                  key.clear();
-                  address.clear();
-                  remoteAddress.clear();
-                  showTopToast(context, 'Мост отключён.');
-                },
-                child: const Text('Отключить мост'),
-              ),
-            ],
-          ],
-        );
-      },
+                const SizedBox(height: 13),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: pairing || library.busy ? null : _scanQr,
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('Сканировать QR-код'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: pairing || library.busy ? null : _enterCode,
+                      icon: const Icon(Icons.pin_outlined),
+                      label: const Text('Подключить по коду'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: pairing || library.busy
+                          ? null
+                          : () => openLettHubPage(context, library),
+                      icon: const Icon(Icons.hub_outlined),
+                      label: const Text('Войти через LettID'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 13),
+                TextField(
+                  controller: address,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Адрес моста',
+                    hintText: 'http://192.168.1.20:4535',
+                  ),
+                ),
+                const SizedBox(height: 9),
+                TextField(
+                  controller: remoteAddress,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                    labelText: 'Удалённый адрес (необязательно)',
+                  ),
+                ),
+                const SizedBox(height: 9),
+                TextField(
+                  controller: key,
+                  obscureText: hidden,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: 'Ключ моста',
+                    suffixIcon: IconButton(
+                      tooltip: hidden ? 'Показать ключ' : 'Скрыть ключ',
+                      onPressed: () => setState(() => hidden = !hidden),
+                      icon: Icon(
+                        hidden
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                PressScale(
+                  child: FilledButton.icon(
+                    onPressed: library.busy || pairing
+                        ? null
+                        : () async {
+                            setState(() => formError = null);
+                            try {
+                              await library.configure(
+                                address.text,
+                                key.text,
+                                remoteAddress: remoteAddress.text,
+                              );
+                              if (context.mounted &&
+                                  library.syncError == null) {
+                                showTopToast(context, 'Синхронизировано.');
+                              }
+                            } on FormatException catch (error) {
+                              if (mounted) {
+                                setState(() => formError = error.message);
+                              }
+                            }
+                          },
+                    icon: const Icon(Icons.sync_rounded),
+                    label: Text(
+                      library.connected ? 'Синхронизировать' : 'Подключить',
+                    ),
+                  ),
+                ),
+                if (library.busy || pairing) ...[
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(),
+                ],
+                if ((formError ?? library.syncError) case final error?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(error, style: TextStyle(color: lt.error)),
+                  ),
+                if (library.lastSync case final date?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      'Синхронизировано · ${formatDate(date)}',
+                      style: TextStyle(color: lt.dim),
+                    ),
+                  ),
+                if (library.connected && !pairing) ...[
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () {
+                      unawaited(library.disconnect());
+                      key.clear();
+                      address.clear();
+                      remoteAddress.clear();
+                      showTopToast(context, 'Мост отключён.');
+                    },
+                    child: const Text('Отключить мост'),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
     ),
   );
 }

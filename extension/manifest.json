@@ -11,7 +11,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "lettlist-tracker@lettcups.top",
+      "id": "watch-queue-tracker@local",
       "strict_min_version": "109.0"
     },
     "gecko_android": {

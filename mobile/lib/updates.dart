@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
 import 'themes.dart';
+import 'ui_parts.dart';
 
 final class AppVersion implements Comparable<AppVersion> {
   const AppVersion._(this.major, this.minor, this.patch);
@@ -209,44 +210,56 @@ class _UpdatesPageState extends State<UpdatesPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Обновления')),
-    body: ListView(
-      padding: const EdgeInsets.all(17),
-      children: [
-        FutureBuilder(
-          future: _installed,
-          builder: (context, snapshot) => Text(
-            snapshot.hasData
-                ? 'Установлена версия ${snapshot.data!.version}'
-                : snapshot.hasError
-                ? 'Версия приложения недоступна'
-                : 'Читаю версию приложения…',
-            style: TextStyle(color: context.lt.dim),
+    body: ScrolledHeaderColumn(
+      header: (scrolled) =>
+          LettSubpageHeader(title: 'Обновления', scrolled: scrolled),
+      body: Builder(
+        builder: (context) => ListView(
+          padding: EdgeInsets.fromLTRB(
+            17,
+            12 + HeaderInset.of(context),
+            17,
+            18 + MediaQuery.paddingOf(context).bottom,
           ),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _checking ? null : _check,
-          icon: const Icon(Icons.system_update_rounded),
-          label: Text(_checking ? 'Проверяю…' : 'Проверить обновления'),
-        ),
-        if (_status case final status?) ...[
-          const SizedBox(height: 12),
-          Text(status),
-        ],
-        if (_available case final release?) ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: () => _open(release),
-            icon: Icon(
-              release.apk == null
-                  ? Icons.open_in_new_rounded
-                  : Icons.download_rounded,
+          children: [
+            FutureBuilder(
+              future: _installed,
+              builder: (context, snapshot) => Text(
+                snapshot.hasData
+                    ? 'Установлена версия ${snapshot.data!.version}'
+                    : snapshot.hasError
+                    ? 'Версия приложения недоступна'
+                    : 'Читаю версию приложения…',
+                style: TextStyle(color: context.lt.dim),
+              ),
             ),
-            label: Text(release.apk == null ? 'Открыть релиз' : 'Скачать APK'),
-          ),
-        ],
-      ],
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _checking ? null : _check,
+              icon: const Icon(Icons.system_update_rounded),
+              label: Text(_checking ? 'Проверяю…' : 'Проверить обновления'),
+            ),
+            if (_status case final status?) ...[
+              const SizedBox(height: 12),
+              Text(status),
+            ],
+            if (_available case final release?) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => _open(release),
+                icon: Icon(
+                  release.apk == null
+                      ? Icons.open_in_new_rounded
+                      : Icons.download_rounded,
+                ),
+                label: Text(
+                  release.apk == null ? 'Открыть релиз' : 'Скачать APK',
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     ),
   );
 }

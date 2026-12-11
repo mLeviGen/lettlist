@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'ui_parts.dart';
+
 final class BridgeQrOffer {
   const BridgeQrOffer._(this.server, this._ticket);
 
@@ -149,37 +151,43 @@ class _PairQrScannerState<T> extends State<PairQrScanner<T>> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Сканировать QR-код')),
-    body: Column(
-      children: [
-        Expanded(
-          child: MobileScanner(
-            controller: _scanner,
-            onDetect: _detect,
-            errorBuilder: (context, error) => const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'Камера недоступна. Разреши доступ к ней в настройках Android.',
-                  textAlign: TextAlign.center,
+    body: ScrolledHeaderColumn(
+      header: (scrolled) => LettSubpageHeader(
+        title: 'Сканировать QR-код',
+        scrolled: scrolled,
+        alwaysRaised: true,
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: MobileScanner(
+              controller: _scanner,
+              onDetect: _detect,
+              errorBuilder: (context, error) => const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Камера недоступна. Разреши доступ к ней в настройках Android.',
+                    textAlign: TextAlign.center,
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              _invalid
-                  ? 'Покажи QR-код подключения LettList.'
-                  : 'Наведи камеру на QR-код в LettList на ПК.',
-              textAlign: TextAlign.center,
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                _invalid
+                    ? 'Покажи QR-код подключения LettList.'
+                    : 'Наведи камеру на QR-код в LettList на ПК.',
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }
