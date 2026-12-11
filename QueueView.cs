@@ -552,6 +552,12 @@ namespace LettList
                 info.Children.Add(Text(StatusName(title) + " · " + title.Progress, 12, "Dim", wrap: true));
                 if (!string.IsNullOrWhiteSpace(resume?.Name))
                     info.Children.Add(Text(resume.Name, 12, "Ink", wrap: true));
+                var rating = RatingPicker(title);
+                if (rating != null)
+                {
+                    rating.Margin = new Thickness(0, 8, 0, 0);
+                    info.Children.Add(rating);
+                }
 
                 var notesBox = Input("Заметки к тайтлу", title.Notes ?? "", 1000);
                 notesBox.AcceptsReturn = true;

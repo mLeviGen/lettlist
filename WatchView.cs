@@ -124,6 +124,12 @@ namespace LettList
                 sequel.Margin = new Thickness(0, 10, 0, 0);
                 info.Children.Add(sequel);
             }
+            var rating = RatingPicker(title);
+            if (rating != null)
+            {
+                rating.Margin = new Thickness(0, 12, 0, 0);
+                info.Children.Add(rating);
+            }
             if (!string.IsNullOrWhiteSpace(title.Notes))
             {
                 var notes = Text(title.Notes, 13, "Dim", wrap: true);

@@ -74,6 +74,7 @@ namespace LettList
         public bool Demo { get; set; }
         public long LastOpened { get; set; }
         public string Notes { get; set; }
+        public int Rating { get; set; }
         public long SequelDate { get; set; }
         public bool SequelNotified { get; set; }
         public List<Episode> Episodes { get; set; } = new List<Episode>();
