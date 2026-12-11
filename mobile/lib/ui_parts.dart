@@ -447,7 +447,6 @@ class MoreMenu extends StatelessWidget {
           ),
         ),
       ),
-      (Icons.cloud_outlined, 'Сервер', library.connectionStatus, onOpenBridge),
       (
         Icons.palette_outlined,
         'Темы',

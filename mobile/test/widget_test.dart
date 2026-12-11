@@ -66,11 +66,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<LettListTabs>(tabs).selectedIndex, 3);
       expect(find.text('ЕЩЁ'), findsOneWidget);
+      expect(find.text('Сервер'), findsNothing);
       expect(find.text('Профиль'), findsOneWidget);
-      await tester.tap(find.text('Сервер'));
+      await tester.tap(find.text('Профиль'));
       await tester.pumpAndSettle();
-      expect(find.text('Аккаунт LettID'), findsOneWidget);
-      expect(find.text('Войти через LettID'), findsOneWidget);
+      expect(find.text('ПРОФИЛЬ И СИНХРОНИЗАЦИЯ'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(tester.widget<LettListTabs>(tabs).selectedIndex, 3);
@@ -340,7 +341,8 @@ void main() {
 
     await tester.tap(find.text('Ещё'));
     await tester.pumpAndSettle();
-    for (final rowLabel in ['Профиль', 'Сервер', 'Темы']) {
+    expect(find.text('Сервер'), findsNothing);
+    for (final rowLabel in ['Профиль', 'Темы', 'Обновления']) {
       await tester.tap(find.text(rowLabel));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsNothing);

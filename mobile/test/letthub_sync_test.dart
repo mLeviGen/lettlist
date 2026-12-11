@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:letthub_sdk/letthub_sdk.dart';
+import 'package:lettlist/letthub_sheet.dart';
 import 'package:lettlist/library.dart';
 import 'package:lettlist/main.dart';
 import 'package:lettlist/profile_section.dart';
@@ -688,7 +689,14 @@ void main() {
 
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Сервер'));
+      expect(find.text('Сервер'), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLettThemeData(themeById(null)),
+          home: LettHubPage(library: lib),
+        ),
+      );
       await tester.pumpAndSettle();
       final hubAvatars = tester
           .widgetList<CircleAvatar>(find.byType(CircleAvatar))
