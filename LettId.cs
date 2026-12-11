@@ -114,6 +114,7 @@ namespace LettList
                         ValidateTokens(restored);
                         lettId = restored;
                         LoadCachedLettIdAvatar();
+                        UpdateTitleBarProfilePill();
                     }
                 }
             }
@@ -354,6 +355,7 @@ namespace LettList
                 lettIdSyncError = "Сессия истекла";
                 if (File.Exists(HubSessionFile)) File.Delete(HubSessionFile);
                 ClearLettIdAvatar();
+                UpdateTitleBarProfilePill();
                 Message("Сессия LettID истекла. Войдите снова.", true);
                 if (page == "settings") Render(false, animate: false);
                 if (IsActive && CanApplyBridge()) _ = Dispatcher.BeginInvoke(new Action(ShowSignInModal));
@@ -534,6 +536,7 @@ namespace LettList
             finally
             {
                 bridgeBusy = false;
+                UpdateTitleBarProfilePill();
                 if (page == "settings" && IsVisible && CanApplyBridge()) Render(false, animate: false);
             }
         }
@@ -583,6 +586,7 @@ namespace LettList
                     session.user.avatarRev = hubAvatarLoadedRev;
                     StoreLettId(session);
                 }
+                UpdateTitleBarProfilePill();
                 if (page == "settings") Render(false, animate: false);
                 Message("Аватар обновлён.");
             }
@@ -608,6 +612,7 @@ namespace LettList
                 ClearLettIdAvatar();
                 session.user.avatarRev = 0;
                 StoreLettId(session);
+                UpdateTitleBarProfilePill();
                 if (page == "settings") Render(false, animate: false);
                 Message("Аватар удалён.");
             }
@@ -618,11 +623,21 @@ namespace LettList
             finally { hubAvatarBusy = false; }
         }
 
-        private async void ConfirmAndLogoutLettId()
+        private void ConfirmAndLogoutLettId()
         {
-            if (MessageBox.Show(this, "Выйти из профиля? Локальная библиотека сохранится на этом ПК.",
-                "Выйти из профиля?", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            await LogoutLettId();
+            var modal = LettudioDialog("Выйти из профиля?", 380, 220, out var panel);
+            var hint = Text("Локальная библиотека сохранится на этом ПК.", 13.5, "Dim", wrap: true);
+            hint.Margin = new Thickness(0, 2, 0, 14);
+            panel.Children.Add(hint);
+
+            var confirm = StadiumButton("Выйти", async () =>
+            {
+                modal.Close();
+                await LogoutLettId();
+            }, background: "Error", color: "DarkInk");
+            confirm.Padding = new Thickness(18, 0, 18, 0);
+            DialogActions(panel, modal, confirm);
+            modal.ShowDialog();
         }
 
         private async Task LogoutLettId()
@@ -637,6 +652,7 @@ namespace LettList
                 hubDevices = null;
                 lettIdLastSync = null;
                 lettIdSyncError = null;
+                UpdateTitleBarProfilePill();
                 if (page == "settings") Render(false, animate: false);
                 Message("Вы вышли из профиля");
                 using var response = await HubRequest(HttpMethod.Post, "/api/auth/logout", token: session.accessToken);
@@ -652,51 +668,63 @@ namespace LettList
 
         private void ShowSignInModal()
         {
-            var modal = Dialog("Войти", 430, 320, out var panel);
-            var actions = new StackPanel();
-            actions.Children.Add(ProfileRow("Ввести 6-значный код", "pin", Ui.Icon("chevron", 20, "Dim"), () =>
+            var modal = LettudioDialog("Войти через LettID", 420, 320, out var panel, bodyPadding: new Thickness(0, 4, 0, 10));
+            panel.Children.Add(ProfileRow("Ввести 6-значный код", "pin", Ui.Icon("chevron", 20, "Dim"), () =>
             {
                 modal.Close();
                 ShowPairCodeEntryModal();
             }));
-            actions.Children.Add(ProfileDivider());
-            actions.Children.Add(ProfileRow("Логин и пароль", "person", Ui.Icon("chevron", 20, "Dim"), () =>
+            panel.Children.Add(ProfileRow("Логин и пароль", "person", Ui.Icon("chevron", 20, "Dim"), () =>
             {
                 modal.Close();
                 ShowAuthModal();
             }));
-            panel.Children.Add(Card(actions, radius: 20, padding: new Thickness(6), outlined: true));
             modal.ShowDialog();
         }
 
         private void ShowAuthModal()
         {
             var register = false;
-            var modal = Dialog("Вход в профиль", 460, 560, out var panel);
-            var titleBlock = (((modal.Content as Grid)?.Children[1] as Border)?.Child as DockPanel)?.Children
-                .OfType<Grid>().FirstOrDefault()?.Children.OfType<TextBlock>().FirstOrDefault();
+            var modal = LettudioDialog("Аккаунт LettID", 450, 580, out var panel, out var titleBlock);
 
             var loginTab = Button("Вход", null, background: "Accent", color: "DarkInk");
-            var regTab = Button("Регистрация", null, background: "Raised", color: "Ink");
-            loginTab.Margin = new Thickness(0, 0, 8, 0);
-            var modeRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            modeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            modeRow.Children.Add(loginTab);
-            modeRow.Children.Add(regTab);
+            loginTab.Style = (Style)Application.Current.FindResource("StadiumPill");
+            loginTab.Height = 34;
+            loginTab.BorderThickness = new Thickness(0);
+            var regTab = Button("Регистрация", null, background: null, color: "Dim");
+            regTab.Style = (Style)Application.Current.FindResource("StadiumPill");
+            regTab.Height = 34;
+            regTab.BorderThickness = new Thickness(0);
+
+            var modeGrid = new Grid();
+            modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            modeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            modeGrid.Children.Add(loginTab);
+            modeGrid.Children.Add(regTab);
             Grid.SetColumn(regTab, 1);
-            panel.Children.Add(modeRow);
+
+            var modeSwitch = new Border
+            {
+                Background = Brush("Surface"),
+                CornerRadius = new CornerRadius(19),
+                Padding = new Thickness(3),
+                Margin = new Thickness(0, 4, 0, 14),
+                Child = modeGrid
+            };
+            panel.Children.Add(modeSwitch);
 
             var serverRow = Row(Ui.Icon("connection", 16, "Dim"), Text(Hub.GetLeftPart(UriPartial.Authority), 12.5, "Ink"));
             ((FrameworkElement)serverRow.Children[0]).Margin = new Thickness(0, 0, 8, 0);
-            var serverBadge = Card(serverRow, radius: 12, color: "Raised", padding: new Thickness(12, 8, 12, 8), outlined: true);
+            var serverBadge = Card(serverRow, radius: 12, color: "Surface", padding: new Thickness(12, 8, 12, 8), outlined: false);
             serverBadge.Margin = new Thickness(0, 0, 0, 6);
             panel.Children.Add(serverBadge);
 
             var usernameField = Field(panel, "Логин", "", 64);
+            usernameField.Background = Brush("Surface");
 
             var displayGroup = new StackPanel { Visibility = Visibility.Collapsed };
             var displayNameField = Field(displayGroup, "Отображаемое имя (необязательно)", "", 50);
+            displayNameField.Background = Brush("Surface");
             panel.Children.Add(displayGroup);
 
             var passCaption = Text("Пароль", 12, "Dim", true);
@@ -705,6 +733,7 @@ namespace LettList
             var passwordBox = new PasswordBox
             {
                 Style = (Style)FindResource("SecretInput"),
+                Background = Brush("Surface"),
                 MaxLength = 512,
                 Margin = new Thickness(0, 0, 0, 8)
             };
@@ -723,18 +752,18 @@ namespace LettList
                 register = isReg;
                 feedback.Text = "";
                 displayGroup.Visibility = register ? Visibility.Visible : Visibility.Collapsed;
-                loginTab.Background = Brush(register ? "Raised" : "Accent");
-                loginTab.Foreground = Brush(register ? "Ink" : "DarkInk");
-                regTab.Background = Brush(register ? "Accent" : "Raised");
-                regTab.Foreground = Brush(register ? "DarkInk" : "Ink");
-                if (titleBlock != null) titleBlock.Text = register ? "Новый профиль" : "Вход в профиль";
-                if (submit != null) submit.Content = register ? "Создать профиль" : "Войти";
+                loginTab.Background = register ? Brushes.Transparent : Brush("Accent");
+                loginTab.Foreground = Brush(register ? "Dim" : "DarkInk");
+                regTab.Background = register ? Brush("Accent") : Brushes.Transparent;
+                regTab.Foreground = Brush(register ? "DarkInk" : "Dim");
+                if (titleBlock != null) titleBlock.Text = register ? "Новый аккаунт LettID" : "Аккаунт LettID";
+                if (submit != null) submit.Content = register ? "Создать аккаунт" : "Войти";
             }
 
             loginTab.Click += (_, __) => ApplyMode(false);
             regTab.Click += (_, __) => ApplyMode(true);
 
-            submit = Button("Войти", async () =>
+            submit = StadiumButton("Войти", async () =>
             {
                 if (submitting) return;
                 var user = usernameField.Text.Trim();
@@ -772,6 +801,7 @@ namespace LettList
                     StoreLettId(session);
                     lettId = session;
                     modal.Close();
+                    UpdateTitleBarProfilePill();
                     if (page == "settings") Render(false, animate: false);
                     Message(register ? "Профиль создан и синхронизирован" : "Вход выполнен");
                     SyncLettId();
@@ -786,12 +816,13 @@ namespace LettList
                     if (!closed)
                     {
                         submit.IsEnabled = true;
-                        submit.Content = register ? "Создать профиль" : "Войти";
+                        submit.Content = register ? "Создать аккаунт" : "Войти";
                     }
                 }
-            }, background: "Accent", color: "DarkInk");
+            }, background: "Accent", color: "DarkInk", height: 40);
+            submit.Margin = new Thickness(0, 14, 0, 0);
             submit.IsDefault = true;
-            DialogActions(panel, modal, submit);
+            panel.Children.Add(submit);
             modal.ShowDialog();
         }
 
@@ -839,7 +870,7 @@ namespace LettList
 
         private void ShowPairCodeEntryModal()
         {
-            var modal = Dialog("Подключить по коду", 460, 380, out var panel);
+            var modal = LettudioDialog("Подключить по коду", 450, 420, out var panel);
             var hint = Text(
                 "Откройте на другом устройстве «Подключение → Подключить устройство» и введите 6-значный код или вставьте ссылку.",
                 13, "Dim", wrap: true);
@@ -847,8 +878,10 @@ namespace LettList
             panel.Children.Add(hint);
 
             var codeField = Field(panel, "6-значный код или ссылка", "", 512);
+            codeField.Background = Brush("Surface");
+            codeField.Height = 46;
             codeField.HorizontalContentAlignment = HorizontalAlignment.Center;
-            codeField.FontSize = 20;
+            codeField.FontSize = 24;
             codeField.FontWeight = FontWeights.Bold;
 
             var feedback = FormError(panel);
@@ -894,6 +927,7 @@ namespace LettList
                     StoreLettId(session);
                     lettId = session;
                     modal.Close();
+                    UpdateTitleBarProfilePill();
                     if (page == "settings") Render(false, animate: false);
                     Message("Устройство привязано");
                     SyncLettId();
@@ -913,7 +947,7 @@ namespace LettList
                 }
             }
 
-            var paste = Button("Вставить из буфера", async () =>
+            var paste = StadiumButton("Вставить из буфера", async () =>
             {
                 string clip;
                 try { clip = Clipboard.GetText()?.Trim() ?? ""; }
@@ -931,43 +965,42 @@ namespace LettList
                     return;
                 }
                 await RedeemRawAsync(clip);
-            }, "copy");
-            paste.Margin = new Thickness(0, 4, 0, 4);
-            paste.HorizontalAlignment = HorizontalAlignment.Left;
-            panel.Children.Add(paste);
+            }, "copy", background: null, outlined: true);
+            paste.Margin = new Thickness(0, 0, 8, 0);
 
-            submit = Button("Подключить", async () => await RedeemRawAsync(codeField.Text), background: "Accent", color: "DarkInk");
+            submit = StadiumButton("Подключить", async () => await RedeemRawAsync(codeField.Text), background: "Accent", color: "DarkInk");
+            submit.Padding = new Thickness(18, 0, 18, 0);
             submit.IsDefault = true;
-            DialogActions(panel, modal, submit);
+
+            var footer = Row(paste, submit);
+            footer.HorizontalAlignment = HorizontalAlignment.Right;
+            footer.Margin = new Thickness(0, 12, 0, 0);
+            panel.Children.Add(footer);
             modal.ShowDialog();
         }
 
         private void ShowProfileEditMenu()
         {
             if (lettId == null) return;
-            var modal = Dialog("Изменить", 380, 280, out var panel);
-            var actions = new StackPanel();
-            actions.Children.Add(ProfileRow("Изменить аватар", "camera", new Border(), () =>
+            var modal = LettudioDialog("Изменить", 340, 320, out var panel, bodyPadding: new Thickness(0, 4, 0, 10));
+            panel.Children.Add(ProfileRow("Изменить аватар", "camera", new Border(), () =>
             {
                 modal.Close();
                 PickAndUploadLettIdAvatar();
             }));
             if (hubAvatar != null || (lettId.user?.avatarRev ?? 0) > 0)
             {
-                actions.Children.Add(ProfileDivider());
-                actions.Children.Add(ProfileRow("Удалить аватар", "delete", new Border(), () =>
+                panel.Children.Add(ProfileRow("Удалить аватар", "delete", new Border(), () =>
                 {
                     modal.Close();
                     DeleteLettIdAvatar();
                 }));
             }
-            actions.Children.Add(ProfileDivider());
-            actions.Children.Add(ProfileRow("Изменить имя", "edit", new Border(), () =>
+            panel.Children.Add(ProfileRow("Изменить имя", "edit", new Border(), () =>
             {
                 modal.Close();
                 ShowEditProfileAndDeviceDialog();
             }));
-            panel.Children.Add(Card(actions, radius: 20, padding: new Thickness(6), outlined: true));
             modal.ShowDialog();
         }
 
@@ -975,10 +1008,12 @@ namespace LettList
         {
             var session = lettId;
             if (session == null) return;
-            var modal = Dialog("Профиль и устройство", 430, 340, out var panel);
+            var modal = LettudioDialog("Профиль и устройство", 420, 380, out var panel);
             var currentDisplay = library.LettIdPendingName ?? session.user.displayName ?? session.user.username;
             var nameField = Field(panel, "Отображаемое имя", currentDisplay, 50);
+            nameField.Background = Brush("Surface");
             var deviceField = Field(panel, "Имя этого устройства", CurrentDeviceName, 48);
+            deviceField.Background = Brush("Surface");
             var feedback = FormError(panel);
 
             bool saving = false;
@@ -986,7 +1021,7 @@ namespace LettList
             modal.Closed += (_, __) => closed = true;
             Button saveBtn = null;
 
-            saveBtn = Button("Сохранить", async () =>
+            saveBtn = StadiumButton("Сохранить", async () =>
             {
                 if (saving) return;
                 var nextName = nameField.Text.Trim();
@@ -1030,6 +1065,7 @@ namespace LettList
                     }
                     SavePending();
                     if (!closed) modal.Close();
+                    UpdateTitleBarProfilePill();
                     if (page == "settings") Render(false, animate: false);
                     Message("Профиль обновлён.");
                 }
@@ -1046,7 +1082,8 @@ namespace LettList
                         saveBtn.Content = "Сохранить";
                     }
                 }
-            }, "check", "Accent", "DarkInk");
+            }, background: "Accent", color: "DarkInk");
+            saveBtn.Padding = new Thickness(18, 0, 18, 0);
             saveBtn.IsDefault = true;
             DialogActions(panel, modal, saveBtn);
             modal.ShowDialog();
@@ -1055,20 +1092,33 @@ namespace LettList
         private void ShowConnectionDialog()
         {
             if (lettId == null) return;
-            var modal = Dialog("Подключение", 460, 400, out var panel);
+            var statusSlot = new ContentControl();
+            var modal = LettudioDialog("Подключение", 450, 460, out var panel, headerTrailing: statusSlot);
             var closed = false;
             modal.Closed += (_, __) => closed = true;
 
-            var statusSlot = new ContentControl();
-            var serverText = Text(Hub.GetLeftPart(UriPartial.Authority), 13, "Ink", wrap: true);
-            var lastSyncText = Text("", 13, "Ink", wrap: true);
+            TextBox SelectableValue(string initial) => new TextBox
+            {
+                Text = initial ?? "",
+                IsReadOnly = true,
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent,
+                Foreground = Brush("Ink"),
+                FontSize = 13,
+                Padding = new Thickness(0),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var serverText = SelectableValue(Hub.GetLeftPart(UriPartial.Authority));
+            var lastSyncText = SelectableValue("");
             var errorText = Text("", 13, "Error", wrap: true);
             errorText.Margin = new Thickness(0, 6, 0, 0);
 
             Grid KvRow(string label, UIElement value)
             {
                 var grid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(116) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.Children.Add(Text(label, 13, "Dim"));
                 grid.Children.Add(value);
@@ -1097,14 +1147,11 @@ namespace LettList
                 }
             }
 
-            var topBar = Split(Text("Статус", 13, "Dim"), statusSlot);
-            topBar.Margin = new Thickness(0, 0, 0, 10);
-            panel.Children.Add(topBar);
-            panel.Children.Add(KvRow("Сервер", serverText));
+            panel.Children.Add(KvRow("Сервер LettID", serverText));
             panel.Children.Add(KvRow("Синхронизация", lastSyncText));
             panel.Children.Add(errorText);
 
-            syncBtn = Button("Синхронизировать", async () =>
+            syncBtn = StadiumButton("Синхронизировать", async () =>
             {
                 if (bridgeBusy) return;
                 syncBtn.IsEnabled = false;
@@ -1112,12 +1159,11 @@ namespace LettList
                 RefreshModal();
                 await syncTask;
                 RefreshModal();
-            }, "sync", "Accent", "DarkInk");
+            }, "sync", "Accent", "DarkInk", height: 40);
             syncBtn.Margin = new Thickness(0, 14, 0, 8);
-            syncBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
             panel.Children.Add(syncBtn);
 
-            pairBtn = Button("Подключить устройство", async () =>
+            pairBtn = StadiumButton("Подключить устройство", async () =>
             {
                 if (bridgeBusy)
                 {
@@ -1145,8 +1191,7 @@ namespace LettList
                 {
                     if (!closed) pairBtn.IsEnabled = true;
                 }
-            }, "qr");
-            pairBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
+            }, "qr", background: null, outlined: true, height: 40);
             panel.Children.Add(pairBtn);
 
             RefreshModal();
@@ -1156,7 +1201,7 @@ namespace LettList
         private void ShowLettIdPairOfferDialog(HubPairCode initialOffer)
         {
             var currentOffer = initialOffer;
-            var modal = Dialog("Подключить устройство", 430, 520, out var panel);
+            var modal = LettudioDialog("Подключить устройство", 430, 540, out var panel);
             var closed = false;
             modal.Closed += (_, __) => closed = true;
 
@@ -1172,21 +1217,21 @@ namespace LettList
             {
                 Background = Brushes.White,
                 CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(12),
+                Padding = new Thickness(14),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 4, 0, 14),
+                Margin = new Thickness(0, 6, 0, 16),
                 Child = qrImage
             };
             panel.Children.Add(qrCard);
 
             var codeText = Text("", 30, "Accent", bold: true);
             codeText.HorizontalAlignment = HorizontalAlignment.Center;
-            codeText.Margin = new Thickness(0, 0, 0, 4);
+            codeText.Margin = new Thickness(0, 0, 0, 6);
             panel.Children.Add(codeText);
 
             var expiryText = Text("", 12.5, "Dim");
             expiryText.HorizontalAlignment = HorizontalAlignment.Center;
-            expiryText.Margin = new Thickness(0, 0, 0, 14);
+            expiryText.Margin = new Thickness(0, 0, 0, 16);
             panel.Children.Add(expiryText);
 
             var feedback = FormError(panel);
@@ -1236,7 +1281,7 @@ namespace LettList
                 }
             }
 
-            var copyBtn = Button("Скопировать ссылку", () =>
+            var copyBtn = StadiumButton("Скопировать ссылку", () =>
             {
                 try
                 {
@@ -1249,11 +1294,11 @@ namespace LettList
                     feedback.Text = "Не удалось скопировать ссылку.";
                     feedback.Foreground = Brush("Error");
                 }
-            }, "copy");
+            }, "copy", background: null, outlined: true);
             copyBtn.Margin = new Thickness(0, 0, 8, 0);
 
             Button refreshBtn = null;
-            refreshBtn = Button("Обновить код", async () =>
+            refreshBtn = StadiumButton("Обновить код", async () =>
             {
                 refreshBtn.IsEnabled = false;
                 feedback.Text = "";
@@ -1291,15 +1336,15 @@ namespace LettList
         private void ShowLettIdDevicesDialog()
         {
             if (lettId == null) return;
-            var modal = Dialog("Устройства", 460, 520, out var panel);
+            var modal = LettudioDialog("Устройства", 440, 620, out var panel, titleSize: 16, bodyPadding: new Thickness(8, 2, 8, 12));
             var closed = false;
             modal.Closed += (_, __) => closed = true;
 
             var feedback = FormError(panel);
-            feedback.Margin = new Thickness(0, 0, 0, 6);
+            feedback.Margin = new Thickness(12, 0, 12, 6);
             feedback.Visibility = Visibility.Collapsed;
 
-            var listPanel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var listPanel = new StackPanel();
             panel.Children.Add(listPanel);
 
             var busy = false;
@@ -1319,12 +1364,13 @@ namespace LettList
                 feedback.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
             }
 
-            FrameworkElement DeviceTile(string iconName, string iconColor, string title, string subtitle, Button trailing = null)
+            FrameworkElement DeviceTile(string iconName, string iconColor, double iconOpacity, string title, string subtitle, Button trailing = null)
             {
                 var leading = Ui.Icon(iconName, 22, iconColor);
-                leading.Margin = new Thickness(0, 0, 12, 0);
+                leading.Opacity = iconOpacity;
+                leading.Margin = new Thickness(0, 0, 16, 0);
                 var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                stack.Children.Add(Text(title, 15, bold: true));
+                stack.Children.Add(Text(title, 14.5));
                 var sub = Text(subtitle, 12.5, "Dim");
                 sub.Margin = new Thickness(0, 2, 0, 0);
                 stack.Children.Add(sub);
@@ -1332,7 +1378,8 @@ namespace LettList
                 UIElement row = trailing == null ? (UIElement)left : Split(left, trailing);
                 return new Border
                 {
-                    Margin = new Thickness(4, 6, 4, 6),
+                    MinHeight = 56,
+                    Padding = new Thickness(14, 7, 8, 7),
                     Child = row
                 };
             }
@@ -1348,7 +1395,7 @@ namespace LettList
                 if (others.Length > 1)
                 {
                     Button cleanBtn = null;
-                    cleanBtn = Button("Убрать неактивные", async () =>
+                    cleanBtn = StadiumButton("Убрать неактивные", async () =>
                     {
                         if (busy) return;
                         busy = true;
@@ -1374,20 +1421,19 @@ namespace LettList
                         if (err != null) ShowInfo(err, isError: true);
                         else ShowInfo($"Убрано устройств: {removed}");
                     }, "clean", "Accent", "DarkInk");
-                    cleanBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
-                    cleanBtn.Margin = new Thickness(0, 2, 0, 10);
+                    cleanBtn.Margin = new Thickness(12, 4, 12, 8);
                     cleanBtn.IsEnabled = !busy;
                     listPanel.Children.Add(cleanBtn);
                 }
 
-                listPanel.Children.Add(DeviceTile("computer", "Accent",
+                listPanel.Children.Add(DeviceTile("computer", "Accent", 1.0,
                     !string.IsNullOrWhiteSpace(currentDev?.name) ? currentDev.name : CurrentDeviceName,
                     "Это устройство"));
 
                 if (others.Length == 0)
                 {
                     var empty = Text("Других устройств нет", 13, "Dim");
-                    empty.Margin = new Thickness(4, 10, 4, 6);
+                    empty.Margin = new Thickness(14, 8, 14, 6);
                     listPanel.Children.Add(empty);
                     return;
                 }
@@ -1412,10 +1458,13 @@ namespace LettList
                         Populate();
                         if (page == "settings" && IsVisible) Render(false, animate: false);
                     }, "delete", null, "Dim", iconOnly: true);
+                    delBtn.Width = 36;
+                    delBtn.Height = 36;
+                    delBtn.Content = Ui.Icon("delete", 19, "Dim");
                     delBtn.BorderThickness = new Thickness(0);
                     delBtn.VerticalAlignment = VerticalAlignment.Center;
                     delBtn.IsEnabled = !busy;
-                    listPanel.Children.Add(DeviceTile(icon, "Dim", title, "Был в сети: " + FormatSeen(d.lastSeen), delBtn));
+                    listPanel.Children.Add(DeviceTile(icon, "Ink", 0.85, title, "Был в сети: " + FormatSeen(d.lastSeen), delBtn));
                 }
             }
 

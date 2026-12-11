@@ -24,7 +24,7 @@
                 </Style>
             </Border.Style>
         </Border>
-        <DockPanel Panel.ZIndex="1" Height="47" VerticalAlignment="Top" Margin="10,0,144,0" LastChildFill="True">
+        <DockPanel Panel.ZIndex="1" Height="47" VerticalAlignment="Top" Margin="10,0,260,0" LastChildFill="True">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <ContentControl x:Name="WindowMenuSlot" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
                 <StackPanel x:Name="NavigationButtons" Orientation="Horizontal"

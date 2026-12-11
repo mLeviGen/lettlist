@@ -20,6 +20,8 @@ namespace LettList
         private static readonly Uri Releases = new Uri("https://github.com/mLeviGen/lettlist/releases");
         private static readonly Version Installed = Version.Parse(typeof(App).Assembly.GetName().Version.ToString(3));
         private Button maximizeButton;
+        private Button titleProfileButton;
+        private string openMenuTag;
         private bool captionHookAttached;
         private bool showAllThemes;
 
@@ -159,6 +161,10 @@ namespace LettList
             NavigationButtons.Children.Add(forwardButton);
 
             CaptionButtons.Children.Clear();
+            titleProfileButton = CreateTitleBarProfilePill();
+            titleProfileButton.VerticalAlignment = VerticalAlignment.Center;
+            titleProfileButton.Margin = new Thickness(0, 0, 12, 0);
+            CaptionButtons.Children.Add(titleProfileButton);
             CaptionButtons.Children.Add(CaptionAction("Свернуть", "min", 18, () => SystemCommands.MinimizeWindow(this)));
             maximizeButton = CaptionAction("Развернуть", "max", 16, ToggleMaximized);
             CaptionButtons.Children.Add(maximizeButton);
@@ -209,7 +215,10 @@ namespace LettList
 
         private void ShowWindowMenu(Button anchor)
         {
-            if (CloseWindowMenu(restoreFocus: false)) return;
+            var wasBurger = WindowMenuLayer.Visibility == Visibility.Visible && openMenuTag == "burger";
+            CloseWindowMenu(restoreFocus: false);
+            if (wasBurger) return;
+            openMenuTag = "burger";
             var isMax = WindowState == WindowState.Maximized;
             (string Label, Action Run)[] items =
             {
@@ -279,9 +288,15 @@ namespace LettList
         private bool CloseWindowMenu(bool restoreFocus = false)
         {
             if (WindowMenuLayer.Visibility != Visibility.Visible) return false;
+            var wasProfile = openMenuTag == "profile";
+            openMenuTag = null;
             WindowMenuLayer.Visibility = Visibility.Collapsed;
             WindowMenuLayer.Children.Clear();
-            if (restoreFocus && WindowMenuSlot.Content is Button anchor) anchor.Focus();
+            if (restoreFocus)
+            {
+                if (wasProfile && titleProfileButton != null) titleProfileButton.Focus();
+                else if (WindowMenuSlot.Content is Button anchor) anchor.Focus();
+            }
             return true;
         }
 

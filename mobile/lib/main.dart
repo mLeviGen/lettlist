@@ -738,7 +738,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }) {
     final lt = context.lt;
     final titleId = title['Id'] as String;
-    final count = library.episodes(title).length;
+    final count = library.releasedCount(title);
     final seen = library.seen(title);
     final st = library.status(titleId);
     final statusText = statuses[st] ?? 'В планах';
@@ -881,7 +881,7 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Future<void> _showTitleActions(Fields title) async {
     final titleId = title['Id'] as String;
-    final count = library.episodes(title).length;
+    final count = library.releasedCount(title);
     final seen = library.seen(title);
     final st = statuses[library.status(titleId)] ?? 'В планах';
     final next = library.next(title);
@@ -1546,7 +1546,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
     final lt = context.lt;
     final title = widget.title;
     final next = widget.library.next(title);
-    final count = widget.library.episodes(title).length;
+    final count = widget.library.releasedCount(title);
     final seen = widget.library.seen(title);
     final sequelTicks = title['SequelDate'] as int? ?? 0;
     final sequelDate = sequelTicks > 0 ? fromTicks(sequelTicks) : null;
@@ -1910,7 +1910,10 @@ class _TitlePageState extends State<TitlePage> {
       }
 
       final video = category(title) == 'Тайтлы';
-      final episodes = library.episodes(title);
+      final episodes = library.releasedEpisodes(title);
+      final requiredCount = library.releasedCount(title);
+      final seenCount = library.seen(title);
+      final releaseSummary = library.releaseSummary(title);
       final seasons = episodes
           .map((entry) => entry['Season'] as int)
           .toSet()
@@ -2030,23 +2033,33 @@ class _TitlePageState extends State<TitlePage> {
                                     .join(' · '),
                                 style: TextStyle(color: lt.dim, fontSize: 12.5),
                               ),
-                              if (video && episodes.isNotEmpty) ...[
-                                const SizedBox(height: 10),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(9),
-                                  child: LinearProgressIndicator(
-                                    value:
-                                        library.seen(title) / episodes.length,
-                                    minHeight: 6,
-                                    backgroundColor: lt.raised,
-                                    color: lt.accent,
+                              if (video &&
+                                  (requiredCount > 0 ||
+                                      releaseSummary != null)) ...[
+                                if (requiredCount > 0) ...[
+                                  const SizedBox(height: 10),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(9),
+                                    child: LinearProgressIndicator(
+                                      value: seenCount / requiredCount,
+                                      minHeight: 6,
+                                      backgroundColor: lt.raised,
+                                      color: lt.accent,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  '${library.seen(title)} из ${episodes.length}',
-                                  style: TextStyle(color: lt.dim, fontSize: 12),
-                                ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    '$seenCount из $requiredCount',
+                                    style: TextStyle(color: lt.dim, fontSize: 12),
+                                  ),
+                                ],
+                                if (releaseSummary != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    releaseSummary,
+                                    style: TextStyle(color: lt.dim, fontSize: 12),
+                                  ),
+                                ],
                               ],
                             ],
                           ),
@@ -2224,17 +2237,16 @@ class _TitlePageState extends State<TitlePage> {
                       key: ValueKey(season),
                       initialValue: season,
                       menuMaxHeight: 290,
+                      isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Сезон'),
                       items: [
                         for (final item in seasons)
                           DropdownMenuItem(
                             value: item,
                             child: Text(
-                              item == 0
-                                  ? 'Фильм'
-                                  : item >= 1900
-                                  ? '$item'
-                                  : 'Сезон $item',
+                              library.seasonLabel(title, item),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                       ],
@@ -2376,6 +2388,7 @@ class _TitlePageState extends State<TitlePage> {
         library.replaceTitle({
           ...title,
           'Episodes': episodes,
+          'WatchParts': const <Fields>[],
           'ManualEpisodes': true,
         }, matchEpisodes: true);
         showTopToast(context, 'Сезоны сохранены.');

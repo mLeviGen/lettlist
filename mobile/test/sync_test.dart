@@ -262,4 +262,162 @@ void main() {
       }
     },
   );
+
+  test(
+    'WatchParts filters optional and unreleased episodes and prevents premature done',
+    () async {
+      final folder = Directory.systemTemp.createTempSync(
+        'lettlist-watchparts-',
+      );
+      final library = MobileLibrary(
+        File('${folder.path}/mobile.json'),
+        persist: false,
+      );
+      try {
+        await library.load();
+
+        final airingTitle = {
+          ...newTitle('Свадьба светлячков'),
+          'Id': 't-airing',
+          'Kind': 'Аниме',
+          'Episodes': [
+            for (var n = 1; n <= 12; n++)
+              {
+                'Key': 'manual:1:$n',
+                'Season': 1,
+                'Number': n,
+                'Name': null,
+                'Date': null,
+                'Minutes': 22,
+              },
+            for (var n = 1; n <= 4; n++)
+              {
+                'Key': 'manual:-1:$n',
+                'Season': -1,
+                'Number': n,
+                'Name': null,
+                'Date': null,
+                'Minutes': 1,
+                'PartName': 'Спецвыпуски',
+              },
+          ],
+          'WatchParts': [
+            {
+              'Season': 1,
+              'Name': 'Свадьба светлячков',
+              'Kind': 'Сезон',
+              'Required': true,
+              'Primary': true,
+              'Released': 9,
+              'Total': 12,
+              'Airing': true,
+            },
+            {
+              'Season': -1,
+              'Name': 'Спецвыпуски',
+              'Kind': 'ONA',
+              'Required': false,
+              'Primary': false,
+              'Released': 4,
+              'Total': 4,
+              'Airing': false,
+            },
+          ],
+        };
+        library.putTitle(airingTitle);
+
+        // Unreleased episodes (10..12) are excluded from releasedEpisodes,
+        // while optional specials (-1:1..4) are included in releasedEpisodes
+        // but excluded from required count/next/seen.
+        expect(library.releasedEpisodes(airingTitle).length, 13);
+        expect(library.releasedCount(airingTitle), 9);
+        expect(library.plannedCount(airingTitle), 12);
+        expect(library.seen(airingTitle), 0);
+        expect(library.waitsForRelease(airingTitle), isTrue);
+        expect(library.releaseSummary(airingTitle), 'Вышло 9 из 12');
+        expect(library.seasonLabel(airingTitle, 1), 'Свадьба светлячков');
+        expect(
+          library.seasonLabel(airingTitle, -1),
+          'Спецвыпуски · необязательно',
+        );
+        expect(
+          episodeLabel(library.releasedEpisodes(airingTitle).last),
+          'Спецвыпуски · Серия 4',
+        );
+
+        // Mark specials watched: should not count towards required seen/next.
+        for (final ep in library.releasedEpisodes(airingTitle)) {
+          if (ep['Season'] == -1) library.mark(airingTitle, ep, true);
+        }
+        expect(library.seen(airingTitle), 0);
+        expect(library.next(airingTitle)?['Key'], 'manual:1:1');
+
+        // Mark all 9 released required episodes watched: status stays watching.
+        for (final ep in library.requiredEpisodes(airingTitle)) {
+          library.mark(airingTitle, ep, true);
+        }
+        expect(library.seen(airingTitle), 9);
+        expect(library.next(airingTitle), isNull);
+        expect(library.status('t-airing'), 'watching');
+
+        // Finished title: marking final required episode sets status to done
+        // even when optional specials exist.
+        final finishedTitle = {
+          ...airingTitle,
+          'Id': 't-finished',
+          'WatchParts': [
+            {
+              'Season': 1,
+              'Name': 'Свадьба светлячков',
+              'Kind': 'Сезон',
+              'Required': true,
+              'Primary': true,
+              'Released': 12,
+              'Total': 12,
+              'Airing': false,
+            },
+            {
+              'Season': -1,
+              'Name': 'Спецвыпуски',
+              'Kind': 'ONA',
+              'Required': false,
+              'Primary': false,
+              'Released': 4,
+              'Total': 4,
+              'Airing': false,
+            },
+          ],
+        };
+        library.putTitle(finishedTitle);
+        expect(library.waitsForRelease(finishedTitle), isFalse);
+        expect(library.releaseSummary(finishedTitle), isNull);
+        for (final ep in library.requiredEpisodes(finishedTitle)) {
+          library.mark(finishedTitle, ep, true);
+        }
+        expect(library.seen(finishedTitle), 12);
+        expect(library.status('t-finished'), 'done');
+
+        // Title without WatchParts keeps legacy behavior.
+        final plainTitle = {
+          ...newTitle('Plain Show'),
+          'Id': 't-plain',
+          'Episodes': [
+            {'Key': 'ep1', 'Season': 1, 'Number': 1, 'Minutes': 24},
+            {'Key': 'ep2', 'Season': 1, 'Number': 2, 'Minutes': 24},
+          ],
+        };
+        library.putTitle(plainTitle);
+        expect(library.releasedCount(plainTitle), 2);
+        expect(library.seasonLabel(plainTitle, 1), 'Сезон 1');
+        library.mark(plainTitle, library.episodes(plainTitle)[0], true);
+        expect(library.status('t-plain'), 'watching');
+        library.mark(plainTitle, library.episodes(plainTitle)[1], true);
+        expect(library.status('t-plain'), 'done');
+      } finally {
+        await library.flush();
+        library.dispose();
+        folder.deleteSync(recursive: true);
+      }
+    },
+  );
 }

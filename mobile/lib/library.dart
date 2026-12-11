@@ -1276,14 +1276,103 @@ class MobileLibrary extends ChangeNotifier {
       _records.containsKey('mark/$id/$episode');
   List<Fields> episodes(Fields title) =>
       (title['Episodes'] as List? ?? []).cast<Fields>();
-  int seen(Fields title) =>
-      episodes(title).where((e) => watched(title['Id'], e['Key'])).length;
+
+  List<Fields> watchParts(Fields title) =>
+      (title['WatchParts'] as List?)
+          ?.whereType<Map>()
+          .map((entry) => entry.cast<String, dynamic>())
+          .toList() ??
+      const [];
+
+  Fields? watchPart(Fields title, int season) {
+    for (final part in watchParts(title)) {
+      if ((part['Season'] as num?)?.toInt() == season) return part;
+    }
+    return null;
+  }
+
+  List<Fields> releasedEpisodes(Fields title) => [
+    for (final episode in episodes(title))
+      if (watchPart(title, (episode['Season'] as num).toInt())
+          case final part?)
+        if ((episode['Number'] as num).toInt() <=
+            ((part['Released'] as num?)?.toInt() ?? 0))
+          episode
+        else ...[]
+      else
+        episode,
+  ];
+
+  List<Fields> requiredEpisodes(Fields title) => [
+    for (final episode in releasedEpisodes(title))
+      if (watchPart(title, (episode['Season'] as num).toInt())?['Required'] !=
+          false)
+        episode,
+  ];
+
+  int releasedCount(Fields title) => requiredEpisodes(title).length;
+
+  int seen(Fields title) => requiredEpisodes(
+    title,
+  ).where((e) => watched(title['Id'], e['Key'])).length;
+
+  bool waitsForRelease(Fields title) => watchParts(title).any((part) {
+    if (part['Required'] == false) return false;
+    final total = (part['Total'] as num?)?.toInt() ?? 0;
+    final released = (part['Released'] as num?)?.toInt() ?? 0;
+    final airing = part['Airing'] == true;
+    return total > released || (total == 0 && airing);
+  });
+
+  int plannedCount(Fields title) {
+    var extra = 0;
+    for (final part in watchParts(title)) {
+      if (part['Required'] == false) continue;
+      final total = (part['Total'] as num?)?.toInt() ?? 0;
+      final released = (part['Released'] as num?)?.toInt() ?? 0;
+      extra += max(0, total - released);
+    }
+    return releasedCount(title) + extra;
+  }
+
+  String? releaseSummary(Fields title) {
+    if (!waitsForRelease(title)) return null;
+    final hasUnknownTotal = watchParts(title).any(
+      (part) =>
+          part['Required'] != false &&
+          part['Airing'] == true &&
+          ((part['Total'] as num?)?.toInt() ?? 0) == 0,
+    );
+    if (hasUnknownTotal) {
+      return 'Вышло ${releasedCount(title)} · показ продолжается';
+    }
+    return 'Вышло ${releasedCount(title)} из ${plannedCount(title)}';
+  }
 
   Fields? next(Fields title) {
-    for (final episode in episodes(title)) {
+    for (final episode in requiredEpisodes(title)) {
       if (!watched(title['Id'], episode['Key'])) return episode;
     }
     return null;
+  }
+
+  String seasonLabel(Fields title, int season) {
+    final part = watchPart(title, season);
+    if (part != null) {
+      final name = (part['Name'] as String?)?.trim();
+      final kind = (part['Kind'] as String?)?.trim();
+      final base = (name != null && name.isNotEmpty)
+          ? name
+          : (kind != null && kind.isNotEmpty)
+          ? kind
+          : 'Сезон $season';
+      return part['Required'] == false ? '$base · необязательно' : base;
+    }
+    return season == 0
+        ? 'Фильм'
+        : season >= 1900
+        ? '$season'
+        : 'Сезон $season';
   }
 
   void setTheme(String id) {
@@ -1460,7 +1549,11 @@ class MobileLibrary extends ChangeNotifier {
             entry['EpisodeKey'] == episode['Key'];
       });
     }
-    _records['status/$titleId'] = value && next(title) == null
+    _records['status/$titleId'] =
+        value &&
+            next(title) == null &&
+            !waitsForRelease(title) &&
+            releasedCount(title) > 0
         ? 'done'
         : 'watching';
     _changed();
@@ -1608,8 +1701,12 @@ String category(Fields title) => switch (title['Kind']) {
 };
 
 String episodeLabel(Fields episode) {
-  final season = episode['Season'] as int;
   final number = episode['Number'] as int;
+  final partName = (episode['PartName'] as String?)?.trim();
+  if (partName != null && partName.isNotEmpty) {
+    return '$partName · Серия $number';
+  }
+  final season = episode['Season'] as int;
   if (season == 0) return 'Фильм';
   return season >= 1900
       ? '$season · Серия $number'

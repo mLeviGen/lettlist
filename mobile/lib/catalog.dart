@@ -252,7 +252,10 @@ class _TitlePageState extends State<TitlePage> {
         );
       }
       final video = category(title) == 'Тайтлы';
-      final episodes = library.episodes(title);
+      final episodes = library.releasedEpisodes(title);
+      final requiredCount = library.releasedCount(title);
+      final seenCount = library.seen(title);
+      final releaseSummary = library.releaseSummary(title);
       final seasons = episodes
           .map((entry) => entry['Season'] as int)
           .toSet()
@@ -345,20 +348,34 @@ class _TitlePageState extends State<TitlePage> {
                                   fontSize: 12,
                                 ),
                               ),
-                              if (video && episodes.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                LinearProgressIndicator(
-                                  value: library.seen(title) / episodes.length,
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${library.seen(title)} из ${episodes.length}',
-                                  style: const TextStyle(
-                                    color: dim,
-                                    fontSize: 12,
+                              if (video &&
+                                  (requiredCount > 0 ||
+                                      releaseSummary != null)) ...[
+                                if (requiredCount > 0) ...[
+                                  const SizedBox(height: 8),
+                                  LinearProgressIndicator(
+                                    value: seenCount / requiredCount,
+                                    borderRadius: BorderRadius.circular(9),
                                   ),
-                                ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '$seenCount из $requiredCount',
+                                    style: const TextStyle(
+                                      color: dim,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                                if (releaseSummary != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    releaseSummary,
+                                    style: const TextStyle(
+                                      color: dim,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ],
                           ),
@@ -417,17 +434,16 @@ class _TitlePageState extends State<TitlePage> {
                       key: ValueKey(season),
                       initialValue: season,
                       menuMaxHeight: 290,
+                      isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Сезон'),
                       items: [
                         for (final item in seasons)
                           DropdownMenuItem(
                             value: item,
                             child: Text(
-                              item == 0
-                                  ? 'Фильм'
-                                  : item >= 1900
-                                  ? '$item'
-                                  : 'Сезон $item',
+                              library.seasonLabel(title, item),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                       ],
@@ -543,6 +559,7 @@ class _TitlePageState extends State<TitlePage> {
         library.replaceTitle({
           ...title,
           'Episodes': episodes,
+          'WatchParts': const <Fields>[],
           'ManualEpisodes': true,
         }, matchEpisodes: true);
       case 'delete':
