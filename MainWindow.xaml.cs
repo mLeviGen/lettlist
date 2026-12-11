@@ -55,6 +55,7 @@ namespace LettList
         private int feedbackRevision;
         private TrackerServer trackerServer;
         private readonly Dictionary<string, double> trackedSeconds = new Dictionary<string, double>();
+        private readonly Dictionary<string, double> episodeSeconds = new Dictionary<string, double>();
         private readonly HashSet<string> autoMarkedKeys = new HashSet<string>();
         private string lastTrackedSummary;
 
@@ -790,7 +791,19 @@ namespace LettList
 
             bool validDuration = !double.IsNaN(ev.duration) && !double.IsInfinity(ev.duration) && ev.duration > 0;
             bool validTime = !double.IsNaN(ev.currentTime) && !double.IsInfinity(ev.currentTime) && ev.currentTime >= 0;
-            bool reachedThreshold = ev.ended || (validDuration && validTime && ev.duration >= 120 && ev.currentTime / ev.duration >= 0.85);
+            // Players that hide their real position never reach 85%, so also count the
+            // episode once 85% of its runtime has actually been played.
+            string epTimeKey = ep != null ? $"{title.Id}/{ep.Key}" : null;
+            double epPlayed = 0;
+            if (epTimeKey != null)
+            {
+                episodeSeconds.TryGetValue(epTimeKey, out epPlayed);
+                epPlayed += delta;
+                episodeSeconds[epTimeKey] = epPlayed;
+            }
+            double epRuntime = ep != null && ep.Minutes > 0 ? ep.Minutes * 60.0 : (validDuration ? ev.duration : 0);
+            bool reachedByTime = ep != null && epRuntime >= 120 && epPlayed >= epRuntime * 0.85;
+            bool reachedThreshold = ev.ended || (validDuration && validTime && ev.duration >= 120 && ev.currentTime / ev.duration >= 0.85) || reachedByTime;
             string markKey = $"{title.Id}:{ep?.Key ?? ev.pageUrl ?? ""}";
             bool marked = false;
 
@@ -800,6 +813,7 @@ namespace LettList
                 double fallbackMin = ep.Minutes > 0 ? ep.Minutes : (validDuration ? ev.duration / 60.0 : 0);
                 int mins = alreadyLoggedTime ? 0 : Math.Max(1, (int)Math.Round(acc >= 30 ? acc / 60.0 : fallbackMin));
                 trackedSeconds[title.Id] = 0;
+                episodeSeconds.Remove(epTimeKey);
                 title.SetWatched(ep, true);
                 library.History.Add(new WatchEvent
                 {

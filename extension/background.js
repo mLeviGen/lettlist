@@ -26,7 +26,7 @@
   var settingsReadyPromise = null;
   var tabHints = new Map();
   var hubDocCache = { version: 0, records: null, fetchedAt: 0 };
-  var trackerRuntime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  var trackerRuntime = { trackedSeconds: {}, episodeSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
   var syncChain = Promise.resolve();
 
   var lastState = {
@@ -718,7 +718,7 @@
         var prev = settings.hubSession;
         settings.hubSession = null;
         hubDocCache = { version: 0, records: null, fetchedAt: 0 };
-        trackerRuntime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+        trackerRuntime = { trackedSeconds: {}, episodeSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
         lastState.status = "disconnected";
         lastState.connected = false;
         lastState.lastError = null;

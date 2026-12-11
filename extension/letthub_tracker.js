@@ -349,8 +349,32 @@
     return null;
   }
 
+  // Titles synced with a watch plan but never opened in the desktop app carry
+  // WatchParts without an Episodes list. Derive the same episodes the desktop
+  // plan would create (Episode.Manual keys), so tracking can still mark them.
+  function titleEpisodes(title) {
+    if (title && Array.isArray(title.Episodes) && title.Episodes.length > 0) return title.Episodes;
+    var parts = (title && Array.isArray(title.WatchParts)) ? title.WatchParts : [];
+    var eps = [];
+    for (var i = 0; i < parts.length; i++) {
+      var part = parts[i];
+      if (!part || !Number.isInteger(part.Season)) continue;
+      var released = Number(part.Released) || 0;
+      for (var n = 1; n <= released; n++) {
+        eps.push({
+          Key: "manual:" + part.Season + ":" + n,
+          Season: part.Season,
+          Number: n,
+          Minutes: Number(part.Minutes) || 0,
+          PartName: part.Season < 0 ? part.Name || null : null
+        });
+      }
+    }
+    return eps;
+  }
+
   function requiredEpisodesFor(title) {
-    var eps = (title && Array.isArray(title.Episodes) ? title.Episodes : []);
+    var eps = titleEpisodes(title);
     return eps.filter(function (ep) {
       if (!ep) return false;
       var part = watchPartFor(title, ep.Season);
@@ -563,7 +587,7 @@
       shouldFlush = true;
     }
 
-    var eps = Array.isArray(title.Episodes) ? title.Episodes : [];
+    var eps = titleEpisodes(title);
     var ep = null;
     var evEp = Number(ev.episode);
     var evSeason = ev.season != null ? Number(ev.season) : null;
@@ -676,9 +700,22 @@
     var currentTime = Number(ev.currentTime);
     var validDuration = Number.isFinite(duration) && duration > 0;
     var validTime = Number.isFinite(currentTime) && currentTime >= 0;
+    // Time actually played for this episode. Players that hide their real
+    // position (iframes, HLS with ads, skipped seeks) never hit the 85% mark,
+    // so also count the episode once 85% of its runtime has been watched.
+    var episodeSeconds = trackerState.episodeSeconds || (trackerState.episodeSeconds = {});
+    var epTimeKey = ep ? title.Id + "/" + ep.Key : null;
+    var epPlayed = 0;
+    if (epTimeKey) {
+      epPlayed = (episodeSeconds[epTimeKey] || 0) + delta;
+      episodeSeconds[epTimeKey] = epPlayed;
+    }
+    var epRuntime = ep && ep.Minutes > 0 ? ep.Minutes * 60 : validDuration ? duration : 0;
+    var reachedByTime = Boolean(ep) && epRuntime >= 120 && epPlayed >= epRuntime * 0.85;
     var reachedThreshold =
       Boolean(ev.ended) ||
-      (validDuration && validTime && duration >= 120 && currentTime / duration >= 0.85);
+      (validDuration && validTime && duration >= 120 && currentTime / duration >= 0.85) ||
+      reachedByTime;
 
     var autoMarkedKeys = trackerState.autoMarkedKeys || (trackerState.autoMarkedKeys = new Set());
     var markKey = title.Id + ":" + (ep ? ep.Key : ev.pageUrl || "");
@@ -690,6 +727,7 @@
       var fallbackMin = ep.Minutes > 0 ? ep.Minutes : validDuration ? duration / 60 : 0;
       var mins = alreadyTime ? 0 : Math.max(1, Math.round(acc >= 30 ? acc / 60 : fallbackMin));
       trackedSeconds[title.Id] = 0;
+      delete episodeSeconds[epTimeKey];
 
       watchedSet.add(ep.Key);
       patch["mark/" + title.Id + "/" + ep.Key] = "1";
