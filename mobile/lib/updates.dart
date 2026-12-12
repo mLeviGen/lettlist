@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
@@ -39,23 +42,44 @@ final class AppVersion implements Comparable<AppVersion> {
   String toString() => '$major.$minor.$patch';
 }
 
+// Set in the pilot APK only. Production builds follow the stable feed.
+const _testReleaseTag = String.fromEnvironment('LETTLIST_UPDATE_TEST_TAG');
+
 final class AndroidRelease {
-  const AndroidRelease._(this.version, this.page, this.apk);
+  const AndroidRelease._(
+    this.version,
+    this.page,
+    this.apk,
+    this.size,
+    this.sha256,
+  );
 
   final AppVersion version;
   final Uri page;
   final Uri? apk;
+  final int? size;
+  final String? sha256;
+
+  bool get canInstall => apk != null && size != null && sha256 != null;
 
   factory AndroidRelease.fromJson(
     Map<String, dynamic> data,
-    List<String> abis,
-  ) {
+    List<String> abis, {
+    String testTag = '',
+  }) {
     final tag = data['tag_name'];
-    if (tag is! String || data['draft'] == true || data['prerelease'] == true) {
+    final useTestRelease =
+        testTag.isNotEmpty && tag == testTag && data['prerelease'] == true;
+    if (tag is! String ||
+        data['draft'] == true ||
+        (testTag.isNotEmpty && !useTestRelease) ||
+        (data['prerelease'] == true && !useTestRelease)) {
       throw const FormatException('Не удалось прочитать опубликованный релиз.');
     }
 
-    final version = AppVersion.parse(tag);
+    final version = AppVersion.parse(
+      useTestRelease ? tag.split('-').first : tag,
+    );
     final path = ['mLeviGen', 'lettlist', 'releases'];
     Uri releaseUri(List<String> tail) => Uri(
       scheme: 'https',
@@ -65,15 +89,16 @@ final class AndroidRelease {
 
     final assets = data['assets'];
     final namePattern = RegExp(r'^LettList[\w.-]*\.apk$', caseSensitive: false);
-    final names = <String>[
+    final files = <String, Map>{
       if (assets is List)
         for (final asset in assets)
           if (asset is Map &&
               asset['state'] == 'uploaded' &&
               asset['name'] is String &&
               namePattern.hasMatch(asset['name'] as String))
-            asset['name'] as String,
-    ];
+            asset['name'] as String: asset,
+    };
+    final names = files.keys;
     final abiPattern = RegExp(
       r'[-_](arm64-v8a|armeabi-v7a|x86_64|x86)(?=[-_.])',
       caseSensitive: false,
@@ -99,10 +124,16 @@ final class AndroidRelease {
     }
 
     final apk = compatibleApk();
+    final digest = files[apk]?['digest'];
+    final bytes = files[apk]?['size'];
     return AndroidRelease._(
       version,
       releaseUri(['tag', tag.trim()]),
       apk == null ? null : releaseUri(['download', tag.trim(), apk]),
+      bytes is int && bytes > 0 && bytes <= 200 * 1024 * 1024 ? bytes : null,
+      digest is String && RegExp(r'^sha256:[0-9a-fA-F]{64}$').hasMatch(digest)
+          ? digest.substring(7).toLowerCase()
+          : null,
     );
   }
 }
@@ -115,7 +146,9 @@ Future<AndroidRelease> fetchAndroidRelease(List<String> abis) async {
         .getUrl(
           Uri.https(
             'api.github.com',
-            '/repos/mLeviGen/lettlist/releases/latest',
+            _testReleaseTag.isEmpty
+                ? '/repos/mLeviGen/lettlist/releases/latest'
+                : '/repos/mLeviGen/lettlist/releases/tags/$_testReleaseTag',
           ),
         )
         .timeout(timeout);
@@ -133,16 +166,103 @@ Future<AndroidRelease> fetchAndroidRelease(List<String> abis) async {
     if (body is! Map<String, dynamic>) {
       throw const FormatException('GitHub вернул некорректный релиз.');
     }
-    return AndroidRelease.fromJson(body, abis);
+    return AndroidRelease.fromJson(body, abis, testTag: _testReleaseTag);
   } finally {
     client.close(force: true);
   }
 }
 
+Future<void> downloadAndroidUpdate(
+  AndroidRelease release,
+  Directory directory,
+  void Function(double) onProgress, {
+  http.Client? client,
+}) async {
+  if (!release.canInstall) throw const FormatException('APK нельзя проверить.');
+  await directory.create(recursive: true);
+  final target = File('${directory.path}/LettList-update.apk');
+  final expectedSize = release.size!;
+  final expectedHash = release.sha256!;
+  Future<bool> matches(File file) async =>
+      await file.exists() &&
+      await file.length() == expectedSize &&
+      (await sha256.bind(file.openRead()).first).toString() == expectedHash;
+
+  if (await matches(target)) {
+    onProgress(1);
+    return;
+  }
+  final workspace = await directory.createTemp('download-');
+  final staged = File('${workspace.path}/update.part');
+  final httpClient = client ?? http.Client();
+  const timeout = Duration(seconds: 25);
+  try {
+    var url = release.apk!;
+    for (var redirects = 0; redirects < 4; redirects++) {
+      final request = http.Request('GET', url)..followRedirects = false;
+      final response = await httpClient.send(request).timeout(timeout);
+      if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        final next = Uri.tryParse(response.headers['location'] ?? '');
+        if (next == null ||
+            next.scheme != 'https' ||
+            next.userInfo.isNotEmpty ||
+            next.port != 443 ||
+            !const {
+              'release-assets.githubusercontent.com',
+              'objects.githubusercontent.com',
+            }.contains(next.host)) {
+          throw const FormatException('Недопустимый адрес для скачивания APK.');
+        }
+        await response.stream.drain<void>().timeout(timeout);
+        url = next;
+        continue;
+      }
+      if (response.statusCode != HttpStatus.ok ||
+          (response.contentLength != null &&
+              response.contentLength != expectedSize)) {
+        throw const HttpException('Не удалось скачать APK с GitHub.');
+      }
+      final output = await staged.open(mode: FileMode.writeOnly);
+      try {
+        var received = 0;
+        await for (final chunk in response.stream.timeout(timeout)) {
+          received += chunk.length;
+          if (received > expectedSize) {
+            throw const FormatException('Неверный размер APK.');
+          }
+          await output.writeFrom(chunk);
+          onProgress(received / expectedSize);
+        }
+      } finally {
+        await output.close();
+      }
+      if (!await matches(staged)) {
+        throw const FormatException('APK не прошёл проверку.');
+      }
+      await staged.rename(target.path);
+      return;
+    }
+    throw const HttpException('Слишком много перенаправлений.');
+  } finally {
+    if (client == null) httpClient.close();
+    try {
+      await workspace.delete(recursive: true);
+    } on FileSystemException {
+      // Android can clear unfinished downloads from the app cache.
+    }
+  }
+}
+
 class UpdatesPage extends StatefulWidget {
-  const UpdatesPage({super.key, this.loadRelease = fetchAndroidRelease});
+  const UpdatesPage({
+    super.key,
+    this.loadRelease = fetchAndroidRelease,
+    this.download = downloadAndroidUpdate,
+  });
 
   final Future<AndroidRelease> Function(List<String>) loadRelease;
+  final Future<void> Function(AndroidRelease, Directory, void Function(double))
+  download;
 
   @override
   State<UpdatesPage> createState() => _UpdatesPageState();
@@ -151,6 +271,9 @@ class UpdatesPage extends StatefulWidget {
 class _UpdatesPageState extends State<UpdatesPage> {
   late final _installed = _readInstalled();
   bool _checking = false;
+  bool _installing = false;
+  bool _downloaded = false;
+  double? _progress;
   AndroidRelease? _available;
   String? _status;
 
@@ -172,6 +295,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
       _checking = true;
       _status = null;
       _available = null;
+      _downloaded = false;
     });
     try {
       final installed = await _installed;
@@ -209,6 +333,62 @@ class _UpdatesPageState extends State<UpdatesPage> {
     }
   }
 
+  Future<void> _install(AndroidRelease release) async {
+    setState(() {
+      _installing = true;
+      _status = 'Скачиваю обновление…';
+      _progress = 0;
+    });
+    try {
+      final path = await device.invokeMethod<String>('updateDirectory');
+      if (path == null) {
+        throw const FileSystemException('Не удалось открыть папку загрузок.');
+      }
+      await widget.download(release, Directory(path), (progress) {
+        if (mounted) setState(() => _progress = progress);
+      });
+      if (!mounted) return;
+      setState(() {
+        _downloaded = true;
+        _status = 'Проверяю установку…';
+        _progress = null;
+      });
+      final opened = await device.invokeMethod<bool>(
+        'installUpdate',
+        release.version.toString(),
+      );
+      if (mounted) {
+        setState(
+          () => _status = opened == true
+              ? 'Подтверди обновление в установщике Android.'
+              : 'Разреши установку для LettList в настройках Android, вернись и нажми «Установить».',
+        );
+      }
+    } on PlatformException catch (error) {
+      if (mounted) {
+        setState(
+          () => _status = error.code == 'invalid_update'
+              ? 'APK не подходит для обновления LettList.'
+              : 'Не удалось открыть установщик Android.',
+        );
+      }
+    } on Exception {
+      if (mounted) {
+        setState(
+          () => _status =
+              'Не удалось скачать или проверить APK. Попробуй ещё раз.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _installing = false;
+          _progress = null;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: ScrolledHeaderColumn(
@@ -236,7 +416,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: withHaptic(_checking ? null : _check),
+              onPressed: withHaptic(_checking || _installing ? null : _check),
               icon: const Icon(Icons.system_update_rounded),
               label: Text(_checking ? 'Проверяю…' : 'Проверить обновления'),
             ),
@@ -244,17 +424,34 @@ class _UpdatesPageState extends State<UpdatesPage> {
               const SizedBox(height: 12),
               Text(status),
             ],
+            if (_progress case final progress?) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: progress,
+                semanticsLabel: 'Загрузка обновления',
+              ),
+            ],
             if (_available case final release?) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: withHaptic(() => _open(release)),
+                onPressed: withHaptic(
+                  _installing
+                      ? null
+                      : () => release.canInstall
+                            ? _install(release)
+                            : _open(release),
+                ),
                 icon: Icon(
-                  release.apk == null
-                      ? Icons.open_in_new_rounded
-                      : Icons.download_rounded,
+                  release.canInstall
+                      ? Icons.system_update_rounded
+                      : Icons.open_in_new_rounded,
                 ),
                 label: Text(
-                  release.apk == null ? 'Открыть релиз' : 'Скачать APK',
+                  release.canInstall
+                      ? (_downloaded ? 'Установить' : 'Скачать и установить')
+                      : (release.apk == null
+                            ? 'Открыть релиз'
+                            : 'Скачать APK в браузере'),
                 ),
               ),
             ],
