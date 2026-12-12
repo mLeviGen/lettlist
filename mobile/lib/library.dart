@@ -1479,6 +1479,69 @@ class MobileLibrary extends ChangeNotifier {
     _changed(alerts: true);
   }
 
+  ({int total, int remaining, bool incomplete}) queueMinutes() {
+    var total = 0;
+    var remaining = 0;
+    var incomplete = false;
+    for (final title in titles) {
+      if (category(title) != 'Тайтлы' || title['Demo'] == true) continue;
+      final id = title['Id'] as String;
+      final done = status(id) == 'done';
+      final parts = watchParts(title);
+      final bySeason = {for (final part in parts) part['Season']: part};
+      final releasedBySeason = <int, int>{};
+      final upcomingBySeason = <int, int>{};
+      final entries = episodes(title);
+      if (entries.isEmpty && parts.isEmpty) incomplete = true;
+
+      for (final episode in entries) {
+        final season = (episode['Season'] as num).toInt();
+        final part = bySeason[season];
+        if (part?['Required'] == false) continue;
+        final number = (episode['Number'] as num).toInt();
+        final upcoming =
+            part != null && number > ((part['Released'] as num?)?.toInt() ?? 0);
+        if (upcoming && number > ((part['Total'] as num?)?.toInt() ?? 0)) {
+          continue;
+        }
+        final counts = upcoming ? upcomingBySeason : releasedBySeason;
+        counts.update(season, (count) => count + 1, ifAbsent: () => 1);
+        final episodeMinutes = (episode['Minutes'] as num?)?.toInt() ?? 0;
+        final partMinutes = (part?['Minutes'] as num?)?.toInt() ?? 0;
+        final minutes = episodeMinutes > 0 ? episodeMinutes : partMinutes;
+        if (minutes > 0) {
+          total += minutes;
+          if (upcoming || (!done && !watched(id, episode['Key']))) {
+            remaining += minutes;
+          }
+        } else {
+          incomplete = true;
+        }
+      }
+
+      for (final part in parts) {
+        if (part['Required'] == false) continue;
+        final planned = (part['Total'] as num?)?.toInt() ?? 0;
+        final releasedCount = (part['Released'] as num?)?.toInt() ?? 0;
+        final upcoming = max(
+          0,
+          planned - releasedCount - (upcomingBySeason[part['Season']] ?? 0),
+        );
+        final minutes = (part['Minutes'] as num?)?.toInt() ?? 0;
+        if ((planned == 0 && part['Airing'] == true) ||
+            (upcoming > 0 && minutes <= 0) ||
+            releasedCount > (releasedBySeason[part['Season']] ?? 0)) {
+          incomplete = true;
+        }
+        if (upcoming > 0 && minutes > 0) {
+          total += upcoming * minutes;
+          remaining += upcoming * minutes;
+        }
+      }
+    }
+    return (total: total, remaining: remaining, incomplete: incomplete);
+  }
+
   int totalWatchedMinutes() {
     var total = 0;
     for (final e in history) {

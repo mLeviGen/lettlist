@@ -80,11 +80,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<LettListTabs>(tabs).selectedIndex, 2);
       expect(find.text('История просмотра'), findsOneWidget);
+      expect(find.text('В очереди просмотра'), findsOneWidget);
+      expect(find.text('0 мин'), findsNWidgets(2));
+      expect(
+        tester
+            .widget<LettSubpageHeader>(find.byType(LettSubpageHeader))
+            .alwaysRaised,
+        isTrue,
+      );
 
       await tester.tap(find.text('Очередь'));
       await tester.pumpAndSettle();
       expect(tester.widget<LettListTabs>(tabs).selectedIndex, 0);
       expect(find.text('Очередь просмотра'), findsOneWidget);
+      expect(
+        tester
+            .widget<LettSubpageHeader>(find.byType(LettSubpageHeader))
+            .alwaysRaised,
+        isTrue,
+      );
+      await tester.tap(find.text('Дела'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<LettSubpageHeader>(find.byType(LettSubpageHeader))
+            .alwaysRaised,
+        isTrue,
+      );
+      expect(find.byTooltip('Добавить дело'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox());

@@ -194,7 +194,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
                 ],
               ),
-              const StatusBarFade(),
+              if (tab == 3 || error != null) const StatusBarFade(),
             ],
           ),
         ),
@@ -299,215 +299,226 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
     }
 
-    final topPad = MediaQuery.paddingOf(context).top;
     return Stack(
       children: [
-        RefreshIndicator(
-          edgeOffset: topPad,
-          onRefresh: () {
-            hapticLight();
-            return library.sync();
-          },
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(17, 8 + topPad, 17, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _heading(
-                              context,
-                              'Очередь просмотра',
-                              '${watching.length} смотрю  ·  $planned в планах',
-                            ),
-                          ),
-                          PressScale(
-                            child: IconButton.filled(
-                              tooltip: 'Добавить тайтл',
-                              onPressed: withHaptic(_addTitle),
-                              icon: const Icon(Icons.add_rounded),
-                            ),
-                          ),
-                        ],
+        ScrolledHeaderColumn(
+          header: (scrolled) => LettSubpageHeader(
+            title: 'Очередь просмотра',
+            scrolled: scrolled,
+            back: false,
+            alwaysRaised: true,
+            actions: [
+              IconButton(
+                tooltip: 'Добавить тайтл',
+                color: lt.accent,
+                onPressed: withHaptic(_addTitle),
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ],
+          ),
+          body: Builder(
+            builder: (context) => RefreshIndicator(
+              edgeOffset: HeaderInset.of(context),
+              onRefresh: () {
+                hapticLight();
+                return library.sync();
+              },
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        17,
+                        8 + HeaderInset.of(context),
+                        17,
+                        8,
                       ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: _searchController,
-                        onChanged: (value) => setState(() => query = value),
-                        decoration: InputDecoration(
-                          hintText: 'Найти в списке',
-                          prefixIcon: Icon(Icons.search_rounded, color: lt.dim),
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Очистить поиск',
-                                  onPressed: withHaptic(() {
-                                    _searchController.clear();
-                                    setState(() => query = '');
-                                  }),
-                                  icon: Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
-                                    color: lt.dim,
-                                  ),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 7,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _modeChip(
-                            context,
-                            label: 'Все',
-                            selected: !showCollections,
-                            onTap: tapHaptic(
-                              () => setState(() => showCollections = false),
-                            ),
+                          Text(
+                            '${watching.length} смотрю  ·  $planned в планах',
+                            style: TextStyle(color: lt.dim, fontSize: 13),
                           ),
-                          _modeChip(
-                            context,
-                            label: 'Подборки',
-                            selected: showCollections,
-                            onTap: tapHaptic(
-                              () => setState(() => showCollections = true),
-                            ),
-                          ),
-                          _choices(
-                            context,
-                            'Раздел',
-                            section,
-                            const ['Тайтлы', 'Чтение', 'Ссылки'],
-                            (value) => setState(() {
-                              section = value;
-                              filter = 'all';
-                              collection = null;
-                            }),
-                          ),
-                          if (!showCollections && collections.isNotEmpty)
-                            _choices(
-                              context,
-                              'Подборка',
-                              selectedGroup ?? 'Все подборки',
-                              ['Все подборки', ...collections],
-                              (value) => setState(
-                                () => collection = value == 'Все подборки'
-                                    ? null
-                                    : value,
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _searchController,
+                            onChanged: (value) => setState(() => query = value),
+                            decoration: InputDecoration(
+                              hintText: 'Найти в списке',
+                              prefixIcon: Icon(
+                                Icons.search_rounded,
+                                color: lt.dim,
                               ),
+                              suffixIcon: query.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Очистить поиск',
+                                      onPressed: withHaptic(() {
+                                        _searchController.clear();
+                                        setState(() => query = '');
+                                      }),
+                                      icon: Icon(
+                                        Icons.close_rounded,
+                                        size: 18,
+                                        color: lt.dim,
+                                      ),
+                                    ),
                             ),
-                        ],
-                      ),
-                      if (section == 'Тайтлы') ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final item in {
-                              'all': 'Все статусы',
-                              ...statuses,
-                            }.entries)
-                              _statusFilterChip(
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _modeChip(
                                 context,
-                                label: item.value,
-                                selected: filter == item.key,
+                                label: 'Все',
+                                selected: !showCollections,
                                 onTap: tapHaptic(
-                                  () => setState(() => filter = item.key),
+                                  () => setState(() => showCollections = false),
                                 ),
                               ),
-                          ],
-                        ),
-                      ],
-                      if (titles.isEmpty) ...[
-                        const SizedBox(height: 16),
-                        Card(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(22),
-                            side: BorderSide(color: lt.edge),
+                              _modeChip(
+                                context,
+                                label: 'Подборки',
+                                selected: showCollections,
+                                onTap: tapHaptic(
+                                  () => setState(() => showCollections = true),
+                                ),
+                              ),
+                              _choices(
+                                context,
+                                'Раздел',
+                                section,
+                                const ['Тайтлы', 'Чтение', 'Ссылки'],
+                                (value) => setState(() {
+                                  section = value;
+                                  filter = 'all';
+                                  collection = null;
+                                }),
+                              ),
+                              if (!showCollections && collections.isNotEmpty)
+                                _choices(
+                                  context,
+                                  'Подборка',
+                                  selectedGroup ?? 'Все подборки',
+                                  ['Все подборки', ...collections],
+                                  (value) => setState(
+                                    () => collection = value == 'Все подборки'
+                                        ? null
+                                        : value,
+                                  ),
+                                ),
+                            ],
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(17),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          if (section == 'Тайтлы') ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
                               children: [
-                                Text(
-                                  'Перенеси свою очередь с компьютера',
-                                  style: TextStyle(
-                                    color: lt.ink,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
+                                for (final item in {
+                                  'all': 'Все статусы',
+                                  ...statuses,
+                                }.entries)
+                                  _statusFilterChip(
+                                    context,
+                                    label: item.value,
+                                    selected: filter == item.key,
+                                    onTap: tapHaptic(
+                                      () => setState(() => filter = item.key),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Укажи адрес и ключ моста или добавь первый тайтл.',
-                                  style: TextStyle(color: lt.dim),
-                                ),
-                                const SizedBox(height: 11),
-                                PressScale(
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: withHaptic(_openBridge),
-                                    icon: const Icon(Icons.cloud_outlined),
-                                    label: const Text('Подключить мост'),
-                                  ),
-                                ),
                               ],
                             ),
-                          ),
-                        ),
-                      ] else if (shown.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 20),
-                          child: Text(
-                            term.isNotEmpty
-                                ? 'Ничего не найдено.'
-                                : 'В этом списке пока пусто.',
-                            style: TextStyle(color: lt.dim),
-                          ),
-                        ),
-                    ],
+                          ],
+                          if (titles.isEmpty) ...[
+                            const SizedBox(height: 16),
+                            Card(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(22),
+                                side: BorderSide(color: lt.edge),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(17),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Перенеси свою очередь с компьютера',
+                                      style: TextStyle(
+                                        color: lt.ink,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Укажи адрес и ключ моста или добавь первый тайтл.',
+                                      style: TextStyle(color: lt.dim),
+                                    ),
+                                    const SizedBox(height: 11),
+                                    PressScale(
+                                      child: FilledButton.tonalIcon(
+                                        onPressed: withHaptic(_openBridge),
+                                        icon: const Icon(Icons.cloud_outlined),
+                                        label: const Text('Подключить мост'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ] else if (shown.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 20),
+                              child: Text(
+                                term.isNotEmpty
+                                    ? 'Ничего не найдено.'
+                                    : 'В этом списке пока пусто.',
+                                style: TextStyle(color: lt.dim),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  if (shown.isNotEmpty)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        13,
+                        2,
+                        13,
+                        featured != null ? 108 : 20,
+                      ),
+                      sliver: showCollections
+                          ? SliverList.builder(
+                              itemCount: grouped.length,
+                              itemBuilder: (context, index) {
+                                final group = grouped[index];
+                                return _collectionCard(
+                                  context,
+                                  group.key,
+                                  group.value,
+                                  forceExpanded: term.isNotEmpty,
+                                );
+                              },
+                            )
+                          : SliverList.builder(
+                              itemCount: shown.length,
+                              itemBuilder: (context, index) => _titleRow(
+                                context,
+                                shown[index],
+                                insideFolder: false,
+                              ),
+                            ),
+                    ),
+                ],
               ),
-              if (shown.isNotEmpty)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    13,
-                    2,
-                    13,
-                    featured != null ? 108 : 20,
-                  ),
-                  sliver: showCollections
-                      ? SliverList.builder(
-                          itemCount: grouped.length,
-                          itemBuilder: (context, index) {
-                            final group = grouped[index];
-                            return _collectionCard(
-                              context,
-                              group.key,
-                              group.value,
-                              forceExpanded: term.isNotEmpty,
-                            );
-                          },
-                        )
-                      : SliverList.builder(
-                          itemCount: shown.length,
-                          itemBuilder: (context, index) => _titleRow(
-                            context,
-                            shown[index],
-                            insideFolder: false,
-                          ),
-                        ),
-                ),
-            ],
+            ),
           ),
         ),
         if (featured != null)
@@ -1113,54 +1124,54 @@ class _LibraryScreenState extends State<LibraryScreen>
       });
     final done = tasks.where((task) => task['Done'] == true).toList();
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        17,
-        8 + MediaQuery.paddingOf(context).top,
-        17,
-        20,
+    return ScrolledHeaderColumn(
+      key: const ValueKey('tasks-header'),
+      header: (scrolled) => LettSubpageHeader(
+        title: 'Дела',
+        scrolled: scrolled,
+        back: false,
+        alwaysRaised: true,
+        actions: [
+          IconButton(
+            tooltip: 'Добавить дело',
+            color: lt.accent,
+            onPressed: withHaptic(() => _editTask()),
+            icon: const Icon(Icons.add_rounded),
+          ),
+        ],
       ),
-      children: [
-        Row(
+      body: Builder(
+        builder: (context) => ListView(
+          padding: EdgeInsets.fromLTRB(17, 8 + HeaderInset.of(context), 17, 20),
           children: [
-            Expanded(
-              child: _heading(
-                context,
-                'Дела',
-                '${open.length} открыто  ·  ${done.length} выполнено',
-              ),
+            Text(
+              '${open.length} открыто  ·  ${done.length} выполнено',
+              style: TextStyle(color: lt.dim, fontSize: 13),
             ),
-            PressScale(
-              child: IconButton.filled(
-                tooltip: 'Добавить дело',
-                onPressed: withHaptic(() => _editTask()),
-                icon: const Icon(Icons.add_rounded),
+            const SizedBox(height: 12),
+            if (tasks.isEmpty)
+              Text(
+                'Добавь первое дело и время напоминания.',
+                style: TextStyle(color: lt.dim),
               ),
-            ),
+            for (final task in open) _taskCard(context, task),
+            if (done.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(2, 14, 0, 8),
+                child: Text(
+                  'Выполнено',
+                  style: TextStyle(
+                    color: lt.dim,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final task in done) _taskCard(context, task),
+            ],
           ],
         ),
-        const SizedBox(height: 16),
-        if (tasks.isEmpty)
-          Text(
-            'Добавь первое дело и время напоминания.',
-            style: TextStyle(color: lt.dim),
-          ),
-        for (final task in open) _taskCard(context, task),
-        if (done.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(2, 14, 0, 8),
-            child: Text(
-              'Выполнено',
-              style: TextStyle(
-                color: lt.dim,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          for (final task in done) _taskCard(context, task),
-        ],
-      ],
+      ),
     );
   }
 
@@ -1291,93 +1302,128 @@ class _LibraryScreenState extends State<LibraryScreen>
         ? '${minutes ~/ 60}ч ${(minutes % 60).toString().padLeft(2, '0')}м'
         : '$minutes';
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        17,
-        8 + MediaQuery.paddingOf(context).top,
-        17,
-        20,
+    final queueTime = library.queueMinutes();
+    return ScrolledHeaderColumn(
+      key: const ValueKey('stats-header'),
+      header: (scrolled) => LettSubpageHeader(
+        title: 'Статистика',
+        scrolled: scrolled,
+        back: false,
+        alwaysRaised: true,
       ),
-      children: [
-        _heading(context, 'Статистика', 'История просмотра'),
-        const SizedBox(height: 16),
-        Row(
+      body: Builder(
+        builder: (context) => ListView(
+          padding: EdgeInsets.fromLTRB(17, 8 + HeaderInset.of(context), 17, 20),
           children: [
-            _metric(context, '$watchedCount', 'Серий'),
-            const SizedBox(width: 8),
-            _metric(
-              context,
-              timeDisplay,
-              minutes >= 60 ? 'Просмотрено' : 'Минут',
+            Text(
+              'История просмотра',
+              style: TextStyle(color: lt.dim, fontSize: 13),
             ),
-            const SizedBox(width: 8),
-            _metric(context, '$opens', 'Открытий'),
-          ],
-        ),
-        const SizedBox(height: 18),
-        Text(
-          'Последние 7 дней',
-          style: TextStyle(
-            color: lt.ink,
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: lt.edge),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            const SizedBox(height: 12),
+            Row(
               children: [
-                for (var i = 0; i < 7; i++)
-                  Expanded(
-                    child: _dayBar(
-                      context,
-                      label:
-                          weekdays[today
-                                  .subtract(Duration(days: 6 - i))
-                                  .weekday -
-                              1],
-                      valueLabel: useMinutesAxis
-                          ? (dayMinutes[i] > 0
-                                ? '${dayMinutes[i]}м'
-                                : dayWatched[i] > 0
-                                ? '${dayWatched[i]}с'
-                                : '0')
-                          : '${dayWatched[i]}',
-                      ratio: dayValues[i] / maxValue,
-                      active: dayValues[i] > 0,
-                      isToday: i == 6,
-                    ),
-                  ),
+                _metric(context, '$watchedCount', 'Серий'),
+                const SizedBox(width: 8),
+                _metric(
+                  context,
+                  timeDisplay,
+                  minutes >= 60 ? 'Просмотрено' : 'Минут',
+                ),
+                const SizedBox(width: 8),
+                _metric(context, '$opens', 'Открытий'),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          'Недавнее',
-          style: TextStyle(
-            color: lt.ink,
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        if (history.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              'История появится после открытия тайтла.',
-              style: TextStyle(color: lt.dim),
+            const SizedBox(height: 18),
+            Text(
+              'В очереди просмотра',
+              style: TextStyle(
+                color: lt.ink,
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-        for (final entry in history.take(30)) _recentRow(context, entry),
-      ],
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _metric(context, '${queueTime.total} мин', 'Всего'),
+                const SizedBox(width: 8),
+                _metric(context, '${queueTime.remaining} мин', 'Осталось'),
+              ],
+            ),
+            if (queueTime.incomplete)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'По известному хронометражу и числу серий.',
+                  style: TextStyle(color: lt.dim, fontSize: 12),
+                ),
+              ),
+            const SizedBox(height: 18),
+            Text(
+              'Последние 7 дней',
+              style: TextStyle(
+                color: lt.ink,
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Card(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(color: lt.edge),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (var i = 0; i < 7; i++)
+                      Expanded(
+                        child: _dayBar(
+                          context,
+                          label:
+                              weekdays[today
+                                      .subtract(Duration(days: 6 - i))
+                                      .weekday -
+                                  1],
+                          valueLabel: useMinutesAxis
+                              ? (dayMinutes[i] > 0
+                                    ? '${dayMinutes[i]}м'
+                                    : dayWatched[i] > 0
+                                    ? '${dayWatched[i]}с'
+                                    : '0')
+                              : '${dayWatched[i]}',
+                          ratio: dayValues[i] / maxValue,
+                          active: dayValues[i] > 0,
+                          isToday: i == 6,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Недавнее',
+              style: TextStyle(
+                color: lt.ink,
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (history.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  'История появится после открытия тайтла.',
+                  style: TextStyle(color: lt.dim),
+                ),
+              ),
+            for (final entry in history.take(30)) _recentRow(context, entry),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1911,8 +1957,11 @@ class _TitlePageState extends State<TitlePage> {
       if (title == null) {
         return Scaffold(
           body: ScrolledHeaderColumn(
-            header: (scrolled) =>
-                LettSubpageHeader(title: 'Тайтл', scrolled: scrolled),
+            header: (scrolled) => LettSubpageHeader(
+              title: 'Тайтл',
+              scrolled: scrolled,
+              alwaysRaised: true,
+            ),
             body: Center(
               child: Text(
                 'Тайтл удалён из очереди.',
@@ -1966,6 +2015,7 @@ class _TitlePageState extends State<TitlePage> {
           header: (scrolled) => LettSubpageHeader(
             title: title['Kind'] as String? ?? 'Тайтл',
             scrolled: scrolled,
+            alwaysRaised: true,
             actions: [
               IconButton(
                 tooltip: 'Редактировать тайтл',
@@ -2526,26 +2576,6 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
       ],
     );
   }
-}
-
-Widget _heading(BuildContext context, String name, String caption) {
-  final lt = context.lt;
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        name,
-        style: TextStyle(
-          color: lt.ink,
-          fontSize: 27,
-          height: 1.12,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-      const SizedBox(height: 5),
-      Text(caption, style: TextStyle(color: lt.dim, fontSize: 13)),
-    ],
-  );
 }
 
 Widget _choices(

@@ -171,10 +171,60 @@ namespace LettList
 
         private bool? showDemoStats;
 
+        private (long Total, long Remaining, bool Incomplete) QueueMinutes()
+        {
+            long total = 0, remaining = 0;
+            bool incomplete = false;
+            foreach (var title in library.Titles.Where(t => t.IsWatchTitle && !t.Demo))
+            {
+                var parts = title.WatchParts;
+                var releasedBySeason = new Dictionary<int, int>();
+                var upcomingBySeason = new Dictionary<int, int>();
+                if (title.Episodes.Count == 0 && (parts == null || parts.Count == 0)) incomplete = true;
+
+                foreach (var episode in title.Episodes)
+                {
+                    var part = title.Part(episode.Season);
+                    if (part?.Required == false) continue;
+                    bool upcoming = part != null && episode.Number > part.Released;
+                    if (upcoming && episode.Number > part.Total) continue;
+                    var counts = upcoming ? upcomingBySeason : releasedBySeason;
+                    counts.TryGetValue(episode.Season, out var count);
+                    counts[episode.Season] = count + 1;
+                    var minutes = episode.Minutes > 0 ? episode.Minutes : part?.Minutes ?? 0;
+                    if (minutes <= 0)
+                    {
+                        incomplete = true;
+                        continue;
+                    }
+                    total += minutes;
+                    if (upcoming || (title.Status != "done" && !title.Watched.Contains(episode.Key))) remaining += minutes;
+                }
+
+                if (parts == null) continue;
+                foreach (var part in parts.Where(p => p.Required))
+                {
+                    upcomingBySeason.TryGetValue(part.Season, out var listedUpcoming);
+                    int upcoming = Math.Max(0, part.Total - part.Released - listedUpcoming);
+                    releasedBySeason.TryGetValue(part.Season, out var listed);
+                    if ((part.Total == 0 && part.Airing) || (upcoming > 0 && part.Minutes <= 0) ||
+                        part.Released > listed) incomplete = true;
+                    if (upcoming > 0 && part.Minutes > 0)
+                    {
+                        long duration = (long)upcoming * part.Minutes;
+                        total += duration;
+                        remaining += duration;
+                    }
+                }
+            }
+            return (total, remaining, incomplete);
+        }
+
         private async Task RenderStatsAsync(CancellationToken token)
         {
             var history = library.History.Select(e => (e.TitleId, e.TitleName, e.Action, e.Description, e.Minutes, e.At, e.Demo)).ToArray();
             var demoPreference = showDemoStats;
+            var queueTime = QueueMinutes();
             var today = DateTime.Today;
             var stats = await Task.Run(() =>
             {
@@ -208,13 +258,25 @@ namespace LettList
             if (stats.HasDemo) display.Add(Button(stats.Demo ? "Мои данные" : "Демо", () => { showDemoStats = !stats.Demo; Render(false); }));
             Header("Статистика", subtitle, display.ToArray());
             var metrics = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 18) };
-            Metric(stats.Watched.ToString(Russian), "Просмотрено");
+            Metric(metrics, stats.Watched.ToString(Russian), "Просмотрено");
             long minutes = stats.Minutes;
-            Metric(minutes >= 60 ? $"{minutes / 60} ч {minutes % 60:00} мин" : minutes + " мин", "По данным серий");
-            Metric(stats.Starts.ToString(Russian), "Открытий тайтлов");
+            Metric(metrics, minutes >= 60 ? $"{minutes / 60} ч {minutes % 60:00} мин" : minutes + " мин", "По данным серий");
+            Metric(metrics, stats.Starts.ToString(Russian), "Открытий тайтлов");
             Page.Children.Add(metrics);
 
-            Section("Последние 7 дней");
+            Section("В очереди просмотра");
+            var queueMetrics = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+            Metric(queueMetrics, queueTime.Total.ToString("N0", Russian) + " мин", "Всего");
+            Metric(queueMetrics, queueTime.Remaining.ToString("N0", Russian) + " мин", "Осталось");
+            Page.Children.Add(queueMetrics);
+            if (queueTime.Incomplete)
+            {
+                var note = Text("По известному хронометражу и числу серий.", 12, "Dim", wrap: true);
+                note.Margin = new Thickness(0, 7, 0, 0);
+                Page.Children.Add(note);
+            }
+
+            Section("Последние 7 дней", 18);
             var days = new System.Windows.Controls.Primitives.UniformGrid { Columns = 7 };
             var maximum = Math.Max(1, stats.Days.Max());
             for (int i = 0; i < stats.Days.Length; i++)
@@ -274,14 +336,14 @@ namespace LettList
                 return row;
             }
 
-            void Metric(string value, string label)
+            void Metric(System.Windows.Controls.Primitives.UniformGrid grid, string value, string label)
             {
                 var box = new StackPanel();
                 box.Children.Add(Text(value, compact ? 23 : 31, bold: true));
                 box.Children.Add(Text(label, 12, "Dim", wrap: true));
                 var tile = Card(box, padding: new Thickness(compact ? 12 : 16), outlined: true);
-                tile.Margin = new Thickness(0, 0, metrics.Children.Count == 2 ? 0 : 7, 0);
-                metrics.Children.Add(tile);
+                tile.Margin = new Thickness(0, 0, grid.Children.Count == grid.Columns - 1 ? 0 : 7, 0);
+                grid.Children.Add(tile);
             }
         }
     }
