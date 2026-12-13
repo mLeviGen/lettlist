@@ -29,6 +29,65 @@ function makeSampleRecords() {
   };
 }
 
+test("tracked episode advances a stale plan and retains catalogue changes during sync", async () => {
+  const title = JSON.parse(makeSampleRecords()["title/t1"]);
+  title.WatchParts[0] = { Season: 1, Released: 9, Total: 12, Airing: true, Minutes: 23 };
+  title.Episodes = [];
+  const records = { "title/t1": JSON.stringify(title), "status/t1": "watching" };
+  const runtime = {};
+  const viewing = {
+    pageUrl: title.SourceUrl, season: null, episode: 10,
+    currentTime: 20, duration: 1380, deltaSeconds: 20
+  };
+  assert.equal(tracker.applyTrackerEvent(runtime, records, viewing).autoWatched, false);
+  assert.equal(runtime.pendingRecords["mark/t1/manual:1:10"], undefined);
+  const completed = tracker.applyTrackerEvent(runtime, records, { ...viewing, currentTime: 1250 });
+  assert.equal(completed.autoWatched, true);
+  assert.equal(runtime.pendingRecords["mark/t1/manual:1:10"], "1");
+  assert.equal(runtime.pendingRecords["status/t1"], "watching");
+  const fresh = { ...title, Notes: "Обновлено на телефоне", Episodes: [
+    { Key: "catalog-10", Season: 1, Number: 10, Minutes: 24 }
+  ] };
+  let put = 0;
+  let sent;
+  const result = await tracker.syncLibrary({
+    session: { accessToken: "test" },
+    pendingRecords: runtime.pendingRecords,
+    fetchImpl: async (_, request) => {
+      if (request.method === "GET") {
+        const available = put === 0 ? records : {
+          ...records,
+          "title/t1": JSON.stringify(fresh).replace(/}$/, ',"WatchPlanChecked":638999999999999999}')
+        };
+        return Response.json({ version: put + 1, doc: { records: available } });
+      }
+      put++;
+      sent = JSON.parse(request.body).doc.records;
+      if (put === 1) {
+        assert.equal(JSON.parse(sent["title/t1"]).WatchParts[0].Released, 10);
+        return new Response("{}", { status: 409 });
+      }
+      return Response.json({ version: 3 });
+    }
+  });
+  assert.equal(result.flushed, true);
+  assert.equal(sent["mark/t1/manual:1:10"], undefined);
+  assert.equal(sent["mark/t1/catalog-10"], "1");
+  assert.equal(sent["tracker-observed/t1/1/10"], undefined);
+  assert.match(sent["title/t1"], /638999999999999999/);
+  const updated = JSON.parse(sent["title/t1"]);
+  assert.equal(updated.Notes, fresh.Notes);
+  assert.equal(updated.WatchParts[0].Released, 10);
+  assert.equal(updated.Episodes.length, 10);
+  const history = Object.entries(sent).filter(([key]) => key.startsWith("event/"));
+  assert.equal(JSON.parse(history[0][1]).EpisodeKey, "catalog-10");
+
+  const ambiguous = { ...title, WatchParts: [...title.WatchParts, { ...title.WatchParts[0], Season: 2 }] };
+  const unknown = tracker.applyTrackerEvent({}, { ...records, "title/t1": JSON.stringify(ambiguous) },
+    { ...viewing, currentTime: 1250 });
+  assert.equal(unknown.autoWatched, false);
+});
+
 test("parsePairInput handles 6-digit codes, secrets, lettudio://pair URIs, and invalid input", () => {
   assert.deepEqual(tracker.parsePairInput(" 482 917 "), {
     code: "482917",

@@ -7,6 +7,49 @@ import 'package:lettlist/library.dart';
 import '../../bridge/bin/bridge.dart';
 
 void main() {
+  test('late catalogue episodes survive simultaneous local edits and show synced marks', () async {
+    final folder = Directory.systemTemp.createTempSync(
+      'lettlist-watchparts-marks-',
+    );
+    Fields title(int released, {String? notes}) => {
+      ...newTitle('Новинка'),
+      'Id': 't1',
+      'Notes': notes,
+      'Episodes': [
+        {'Key': 'catalog-1', 'Season': 1, 'Number': 1, 'Minutes': 23},
+      ],
+      'WatchParts': [
+        {
+          'Season': 1,
+          'Released': released,
+          'Total': 12,
+          'Required': true,
+          'Minutes': 23,
+        },
+      ],
+    };
+    final records = merge(
+      {'title/t1': pack(title(9))},
+      {'title/t1': pack(title(9, notes: 'Заметка с телефона'))},
+      {'title/t1': pack(title(10)), 'mark/t1/manual:1:10': '1'},
+    );
+    final file = File('${folder.path}/library.json');
+    await file.writeAsString(jsonEncode({'records': records}));
+    final library = MobileLibrary(file, persist: false);
+    try {
+      await library.load();
+      final loaded = library.title('t1')!;
+      expect(loaded['Notes'], 'Заметка с телефона');
+      expect(library.releasedCount(loaded), 10);
+      expect(library.seen(loaded), 1);
+      expect(library.releasedEpisodes(loaded).first['Key'], 'catalog-1');
+      expect(library.releaseSummary(loaded), 'Вышло 10 из 12');
+    } finally {
+      library.dispose();
+      folder.deleteSync(recursive: true);
+    }
+  });
+
   test(
     'profile fields migrate, sync independently, and can be cleared',
     () async {

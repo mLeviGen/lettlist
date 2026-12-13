@@ -61,12 +61,86 @@ Records normalize(Records source) => {
         : entry.value,
 };
 
+String _mergeReleasedEpisodes(String? baseline, String local, String remote) {
+  final localTitle = fields(local);
+  final incoming = fields(remote);
+  final previous = baseline == null ? null : fields(baseline);
+
+  Map<int, Fields> partsBySeason(Fields? title) => {
+    for (final part in (title?['WatchParts'] as List? ?? []).whereType<Map>())
+      if (part['Season'] is int)
+        part['Season'] as int: part.cast<String, dynamic>(),
+  };
+  final localParts = partsBySeason(localTitle);
+  final remoteParts = partsBySeason(incoming);
+  final oldParts = partsBySeason(previous);
+  final episodes = (localTitle['Episodes'] as List? ?? []).cast<Fields>();
+  final remoteEpisodes = (incoming['Episodes'] as List? ?? []).cast<Fields>();
+  var changed = false;
+  for (final entry in localParts.entries) {
+    final part = entry.value;
+    final other = remoteParts[entry.key];
+    final released = (part['Released'] as num?)?.toInt() ?? 0;
+    final newCount = (other?['Released'] as num?)?.toInt() ?? 0;
+    final oldCount = (oldParts[entry.key]?['Released'] as num?)?.toInt() ?? 0;
+    final localKey = part['CatalogKey'] as String?;
+    final otherKey = other?['CatalogKey'] as String?;
+    if (newCount <= max(released, oldCount) ||
+        (localKey?.isNotEmpty == true &&
+            otherKey?.isNotEmpty == true &&
+            localKey != otherKey)) {
+      continue;
+    }
+    part['Released'] = newCount;
+    final total = (part['Total'] as num?)?.toInt() ?? 0;
+    if (total > 0) part['Total'] = max(total, newCount);
+    final fresh = remoteEpisodes.where((episode) {
+      final number = (episode['Number'] as num?)?.toInt() ?? 0;
+      return episode['Season'] == entry.key &&
+          number > released &&
+          number <= newCount;
+    }).toList();
+    final numbers = fresh.map((episode) => episode['Number']).toSet();
+    episodes.removeWhere(
+      (episode) =>
+          episode['Season'] == entry.key && numbers.contains(episode['Number']),
+    );
+    episodes.addAll(fresh);
+    changed = true;
+  }
+  if (!changed) return local;
+  final parts = localParts.keys.toList();
+  int rank(Object? season) {
+    final index = parts.indexOf(season is int ? season : 0);
+    return index < 0 ? parts.length : index;
+  }
+
+  episodes.sort((a, b) {
+    final byPart = rank(a['Season']).compareTo(rank(b['Season']));
+    if (byPart != 0) return byPart;
+    final bySeason = (a['Season'] as num).compareTo(b['Season'] as num);
+    return bySeason != 0
+        ? bySeason
+        : (a['Number'] as num).compareTo(b['Number'] as num);
+  });
+  localTitle['Episodes'] = episodes;
+  return pack(localTitle);
+}
+
 Records merge(Records baseline, Records local, Records remote) {
   final result = Map<String, String>.of(remote);
   for (final entry in local.entries) {
     if (baseline[entry.key] != entry.value ||
         (_isProfileField(entry.key) && !remote.containsKey(entry.key))) {
-      result[entry.key] = entry.value;
+      final incoming = remote[entry.key];
+      final previous = baseline[entry.key];
+      result[entry.key] =
+          entry.key.startsWith('title/') &&
+              incoming != null &&
+              incoming != previous &&
+              incoming != entry.value
+          ? _mergeReleasedEpisodes(previous, entry.value, incoming)
+          : entry.value;
     }
   }
   for (final key in baseline.keys) {
@@ -1278,8 +1352,46 @@ class MobileLibrary extends ChangeNotifier {
   String status(String id) => _records['status/$id'] ?? 'planned';
   bool watched(String id, String episode) =>
       _records.containsKey('mark/$id/$episode');
-  List<Fields> episodes(Fields title) =>
-      (title['Episodes'] as List? ?? []).cast<Fields>();
+  List<Fields> episodes(Fields title) {
+    final stored = (title['Episodes'] as List? ?? []).cast<Fields>();
+    final parts = watchParts(title);
+    if (parts.isEmpty) return stored;
+    final positions = {
+      for (final episode in stored) (episode['Season'], episode['Number']),
+    };
+    final missing = <Fields>[];
+    final order = <int, int>{};
+    for (final part in parts) {
+      final season = (part['Season'] as num?)?.toInt();
+      if (season == null) continue;
+      order.putIfAbsent(season, () => order.length);
+      final released = ((part['Released'] as num?)?.toInt() ?? 0).clamp(
+        0,
+        2000,
+      );
+      for (var number = 1; number <= released; number++) {
+        if (!positions.add((season, number))) continue;
+        missing.add({
+          'Key': 'manual:$season:$number',
+          'Season': season,
+          'Number': number,
+          'Minutes': part['Minutes'] ?? 0,
+          if (season < 0) 'PartName': part['Name'],
+        });
+      }
+    }
+    if (missing.isEmpty) return stored;
+    return [...stored, ...missing]..sort((a, b) {
+      final aOrder = order[a['Season']] ?? order.length;
+      final bOrder = order[b['Season']] ?? order.length;
+      final byPart = aOrder.compareTo(bOrder);
+      if (byPart != 0) return byPart;
+      final bySeason = (a['Season'] as num).compareTo(b['Season'] as num);
+      return bySeason != 0
+          ? bySeason
+          : (a['Number'] as num).compareTo(b['Number'] as num);
+    });
+  }
 
   List<Fields> watchParts(Fields title) =>
       (title['WatchParts'] as List?)

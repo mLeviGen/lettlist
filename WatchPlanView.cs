@@ -216,6 +216,18 @@ namespace LettList
             }
         }
 
+        private static WatchPart FindObservedWatchPart(Title title, int? season, int number)
+        {
+            if (!title.IsWatchTitle || number < 1 || number > 2000 || title.WatchParts == null) return null;
+            var parts = title.WatchParts.Where(part => season == null ? part.Season > 0 : part.Season == season)
+                .Take(2).ToArray();
+            if (parts.Length != 1) return null;
+            var match = parts[0];
+            bool withinPlan = number <= match.Released ||
+                (match.Total > 0 ? number <= match.Total : match.Airing && number == match.Released + 1);
+            return withinPlan ? match : null;
+        }
+
         private static void ApplyWatchPlan(Title title, List<WatchPart> parts)
         {
             var positions = new HashSet<(int Season, int Number)>(title.Episodes.Select(e => (e.Season, e.Number)));

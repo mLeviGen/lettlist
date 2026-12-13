@@ -15,7 +15,7 @@ namespace LettList
         private static readonly CultureInfo Russian = CultureInfo.GetCultureInfo("ru-RU");
         private const string DatePattern = "dd.MM.yyyy HH:mm";
 
-        private async Task RenderTasksAsync(CancellationToken token)
+        private async Task RenderTasksAsync(CancellationToken token, bool replaceContent)
         {
             var tasks = library.Tasks.Select(t => (Task: t, t.Done, t.Due)).ToArray();
             var result = await Task.Run(() =>
@@ -26,6 +26,7 @@ namespace LettList
                 return (Open: open, Done: done);
             }, token);
             token.ThrowIfCancellationRequested();
+            if (replaceContent) Page.Children.Clear();
             Header("Дела", $"Открыто: {result.Open.Length}  ·  Выполнено: {result.Done.Length}",
                 Button("Добавить дело", () => EditTask(), "plus", "Accent", "DarkInk", compact));
             Section("Предстоит");
@@ -220,7 +221,7 @@ namespace LettList
             return (total, remaining, incomplete);
         }
 
-        private async Task RenderStatsAsync(CancellationToken token)
+        private async Task RenderStatsAsync(CancellationToken token, bool replaceContent)
         {
             var history = library.History.Select(e => (e.TitleId, e.TitleName, e.Action, e.Description, e.Minutes, e.At, e.Demo)).ToArray();
             var demoPreference = showDemoStats;
@@ -253,6 +254,7 @@ namespace LettList
                 return (HasDemo: hasDemo, Demo: demo, Watched: watched, Starts: starts, Minutes: minutes, Days: days, Recent: recent);
             }, token);
             token.ThrowIfCancellationRequested();
+            if (replaceContent) Page.Children.Clear();
             var subtitle = stats.Demo ? "Демонстрационная история" : "Ваша история просмотра";
             var display = new List<Button>();
             if (stats.HasDemo) display.Add(Button(stats.Demo ? "Мои данные" : "Демо", () => { showDemoStats = !stats.Demo; Render(false); }));

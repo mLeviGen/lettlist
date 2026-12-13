@@ -325,8 +325,10 @@ namespace LettList
             selectedQueueRow = null;
             selectedQueueTitleId = null;
             collectionGrid = null;
-            if (!continueDismissing) ShowContinueCard(null);
-            Page.Children.Clear();
+            var target = page;
+            bool keepContent = !top && !animate && (target == "stats" || target == "tasks");
+            if (!continueDismissing && (target != "queue" || top || animate)) ShowContinueCard(null);
+            if (!keepContent) Page.Children.Clear();
             if (PageHeader.ColumnDefinitions.Count == 0)
             {
                 PageHeader.ColumnDefinitions.Add(new ColumnDefinition());
@@ -347,10 +349,9 @@ namespace LettList
                 PageHeader.Opacity = 1;
                 Page.Opacity = 1;
             }
-            var target = page;
             if (target == "settings")
                 PageHeader.Children.Clear();
-            else
+            else if (!keepContent)
                 Header(target switch
                 {
                     "detail" => selected?.Name,
@@ -366,8 +367,8 @@ namespace LettList
                 switch (target)
                 {
                     case "detail": RenderDetail(); break;
-                    case "tasks": await RenderTasksAsync(token); break;
-                    case "stats": await RenderStatsAsync(token); break;
+                    case "tasks": await RenderTasksAsync(token, keepContent); break;
+                    case "stats": await RenderStatsAsync(token, keepContent); break;
                     case "settings": RenderSettings(); break;
                     default: await RenderQueueAsync(token); break;
                 }
@@ -764,10 +765,27 @@ namespace LettList
             }
 
             Episode ep = null;
+            WatchPart observedPart = null;
             if (ev.episode is int epNum && epNum > 0)
             {
-                ep = title.Episodes.FirstOrDefault(e => (ev.season == null || e.Season == ev.season) && e.Number == epNum)
-                    ?? title.Episodes.FirstOrDefault(e => e.Number == epNum);
+                var matches = title.Episodes.Where(e => (ev.season == null || e.Season == ev.season) && e.Number == epNum).Take(2).ToArray();
+                if (matches.Length == 1) ep = matches[0];
+                var part = FindObservedWatchPart(title, ev.season, epNum);
+                if (part != null && (ep == null || ep.Season == part.Season))
+                {
+                    ep ??= title.Episodes.FirstOrDefault(e => e.Season == part.Season && e.Number == epNum);
+                    if (ep == null || epNum > part.Released) observedPart = part;
+                    if (ep == null)
+                    {
+                        ep = Episode.Manual(part.Season, epNum);
+                        ep.Minutes = part.Minutes;
+                        if (part.Season < 0) ep.PartName = part.Name;
+                    }
+                }
+                else if (ep != null && title.Part(ep.Season) is WatchPart known && epNum > known.Released)
+                {
+                    ep = null;
+                }
             }
             else
             {
@@ -814,6 +832,14 @@ namespace LettList
                 int mins = alreadyLoggedTime ? 0 : Math.Max(1, (int)Math.Round(acc >= 30 ? acc / 60.0 : fallbackMin));
                 trackedSeconds[title.Id] = 0;
                 episodeSeconds.Remove(epTimeKey);
+                if (observedPart != null)
+                {
+                    var parts = title.WatchParts.Select(part => part.Copy()).ToList();
+                    var updated = parts.Find(part => part.Season == observedPart.Season);
+                    updated.Released = Math.Max(updated.Released, ep.Number);
+                    ApplyWatchPlan(title, parts);
+                    ep = title.Episodes.Find(e => e.Season == ep.Season && e.Number == ep.Number);
+                }
                 title.SetWatched(ep, true);
                 library.History.Add(new WatchEvent
                 {
@@ -833,7 +859,8 @@ namespace LettList
                 Message($"Автоотметка: {title.Name} · {ep.Short}");
                 RefreshAfterTracker(title);
             }
-            else if (reachedThreshold && title.Episodes.Count == 0 && title.IsWatchTitle && autoMarkedKeys.Add(markKey))
+            else if (reachedThreshold && title.Episodes.Count == 0 && (title.WatchParts?.Count ?? 0) == 0 &&
+                title.IsWatchTitle && autoMarkedKeys.Add(markKey))
             {
                 bool alreadyLoggedTime = HasRecentTimeEntry(title.Id, null);
                 double fallbackMin = validDuration ? ev.duration / 60.0 : 0;

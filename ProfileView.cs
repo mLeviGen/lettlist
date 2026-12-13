@@ -177,8 +177,23 @@ namespace LettList
             };
         }
 
+        private ContentControl profileSyncStatus;
+        private TextBlock profileDeviceCount;
+
+        private int ProfileDeviceCount =>
+            (hubDevices?.Count(d => !d.current && d.id != CurrentProfile.DeviceId) ?? 0) + 1;
+
+        private void UpdateProfileSyncIndicators()
+        {
+            if (page != "settings" || !IsVisible || profileSyncStatus == null) return;
+            profileSyncStatus.Content = ProfileStatusPill();
+            profileDeviceCount.Text = ProfileDeviceCount.ToString(CultureInfo.InvariantCulture);
+        }
+
         private void RenderProfile()
         {
+            profileSyncStatus = null;
+            profileDeviceCount = null;
             SettingsSection("Профиль и синхронизация");
             var user = lettId?.user;
             if (user == null)
@@ -234,18 +249,15 @@ namespace LettList
             var profileCard = Card(headerGrid, radius: 20, padding: new Thickness(16), outlined: false);
             Page.Children.Add(profileCard);
 
-            var othersCount = hubDevices?.Count(d => !d.current && d.id != CurrentProfile.DeviceId) ?? 0;
-            var deviceCount = hubDevices != null ? othersCount + 1 : 1;
-
-            var countAndChevron = Row(
-                Text(deviceCount.ToString(CultureInfo.InvariantCulture), 13.5, "Dim"),
-                Ui.Icon("chevron", 20, "Dim"));
+            profileSyncStatus = new ContentControl { Content = ProfileStatusPill() };
+            profileDeviceCount = Text(ProfileDeviceCount.ToString(CultureInfo.InvariantCulture), 13.5, "Dim");
+            var countAndChevron = Row(profileDeviceCount, Ui.Icon("chevron", 20, "Dim"));
             ((FrameworkElement)countAndChevron.Children[0]).Margin = new Thickness(0, 0, 4, 0);
 
             var actionsPanel = new StackPanel();
             actionsPanel.SizeChanged += (_, __) =>
                 actionsPanel.Clip = new RectangleGeometry(new Rect(0, 0, actionsPanel.ActualWidth, actionsPanel.ActualHeight), 20, 20);
-            actionsPanel.Children.Add(ProfileRow("Подключение", "connection", ProfileStatusPill(), ShowConnectionDialog));
+            actionsPanel.Children.Add(ProfileRow("Подключение", "connection", profileSyncStatus, ShowConnectionDialog));
             actionsPanel.Children.Add(ProfileDivider());
             actionsPanel.Children.Add(ProfileRow("Устройства", "devices", countAndChevron, ShowLettIdDevicesDialog));
             actionsPanel.Children.Add(ProfileDivider());

@@ -429,8 +429,11 @@ namespace LettList
             var session = lettId;
             if (session == null) { if (report) ShowSignInModal(); return; }
             if (bridgeBusy || !CanApplyBridge()) return;
+            var wasOnline = lettIdLastSync != null && string.IsNullOrEmpty(lettIdSyncError);
+            int deviceCount = ProfileDeviceCount;
+            bool profileChanged = false, avatarChanged = false;
             bridgeBusy = true;
-            if (page == "settings" && IsVisible) Render(false, animate: false);
+            if (report) UpdateProfileSyncIndicators();
             try
             {
                 if (!await EnsureValidLettIdToken(session)) return;
@@ -438,8 +441,6 @@ namespace LettList
                 using var profile = pendingName == null
                     ? await HubRequest(HttpMethod.Get, "/api/me", token: session.accessToken)
                     : await HubRequest(new HttpMethod("PATCH"), "/api/me", new { displayName = pendingName }, session.accessToken);
-                bool profileChanged = false;
-                bool avatarChanged = false;
                 if (profile.IsSuccessStatusCode)
                 {
                     var user = await ReadHub<HubUser>(profile);
@@ -499,6 +500,8 @@ namespace LettList
                     var now = BridgeSync.Capture(library);
                     var visible = BridgeSync.Merge(sent, now, normalized);
                     bool changed = !BridgeSync.Same(now, visible);
+                    var visiblePage = page;
+                    bool refreshPage = changed && SyncChangesVisiblePage(now, visible);
                     if (changed)
                     {
                         var titleId = selected?.Id;
@@ -520,7 +523,8 @@ namespace LettList
                     lettIdSyncError = null;
                     SavePending();
                     await FetchLettIdDevices(session);
-                    if (changed && IsVisible) Render(false);
+                    if (refreshPage && IsVisible && (page == visiblePage || page == "queue" && selected == null))
+                        Render(false);
                     if (!BridgeSync.Same(visible, normalized)) ScheduleBridge();
                     if (report) Message("Синхронизировано через LettID.");
                     return;
@@ -536,9 +540,41 @@ namespace LettList
             finally
             {
                 bridgeBusy = false;
-                UpdateTitleBarProfilePill();
-                if (page == "settings" && IsVisible && CanApplyBridge()) Render(false, animate: false);
+                bool profileUpdated = profileChanged || avatarChanged;
+                if (profileUpdated) UpdateTitleBarProfilePill();
+                if (page == "settings" && IsVisible && CanApplyBridge())
+                {
+                    bool isOnline = lettIdLastSync != null && string.IsNullOrEmpty(lettIdSyncError);
+                    if (profileUpdated && session == lettId) Render(false);
+                    else if (report || wasOnline != isOnline || deviceCount != ProfileDeviceCount)
+                        UpdateProfileSyncIndicators();
+                }
             }
+        }
+
+        private bool SyncChangesVisiblePage(Dictionary<string, string> before, Dictionary<string, string> after)
+        {
+            var title = selected?.Id;
+            bool Relevant(string key) => page switch
+            {
+                "detail" => title != null && (key == "title/" + title || key == "status/" + title ||
+                    key.StartsWith("mark/" + title + "/", StringComparison.Ordinal)),
+                "tasks" => key.StartsWith("task/", StringComparison.Ordinal),
+                "stats" => key.StartsWith("event/", StringComparison.Ordinal) || IsQueueRecord(key),
+                "queue" => IsQueueRecord(key),
+                _ => false
+            };
+
+            bool IsQueueRecord(string key) => key.StartsWith("title/", StringComparison.Ordinal) ||
+                key.StartsWith("status/", StringComparison.Ordinal) || key.StartsWith("mark/", StringComparison.Ordinal);
+
+            return before.Keys.Concat(after.Keys).Distinct().Any(key =>
+            {
+                if (!Relevant(key)) return false;
+                before.TryGetValue(key, out var previous);
+                after.TryGetValue(key, out var next);
+                return previous != next;
+            });
         }
 
         private async Task<HubPairCode> CreateLettIdPairCode()

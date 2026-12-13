@@ -373,6 +373,44 @@
     return eps;
   }
 
+  function observedPart(title, season, number) {
+    var parts = (title.WatchParts || []).filter(function (part) {
+      return part && (season == null ? part.Season > 0 : part.Season === season);
+    });
+    if (!isWatchTitle(title) || parts.length !== 1 || !Number.isInteger(number) || number < 1 || number > 2000) return null;
+    var part = parts[0];
+    return number <= part.Released || (part.Total > 0
+      ? number <= part.Total
+      : part.Airing && number === (Number(part.Released) || 0) + 1) ? part : null;
+  }
+
+  function observedEpisode(part, number) {
+    return {
+      Key: "manual:" + part.Season + ":" + number,
+      Season: part.Season,
+      Number: number,
+      Minutes: Number(part.Minutes) || 0,
+      PartName: part.Season < 0 ? part.Name || null : null
+    };
+  }
+
+  function publishObservedEpisode(title, part, number) {
+    var episodes = Array.isArray(title.Episodes) ? title.Episodes : (title.Episodes = []);
+    part.Released = Math.max(Number(part.Released) || 0, number);
+    var positions = new Set(episodes.filter(function (ep) {
+      return ep && ep.Season === part.Season;
+    }).map(function (ep) { return ep.Number; }));
+    for (var n = 1; n <= part.Released; n++) {
+      if (!positions.has(n)) episodes.push(observedEpisode(part, n));
+    }
+    var order = title.WatchParts.map(function (entry) { return entry && entry.Season; });
+    function rank(season) {
+      var index = order.indexOf(season);
+      return index < 0 ? order.length : index;
+    }
+    episodes.sort(function (a, b) { return rank(a.Season) - rank(b.Season) || a.Number - b.Number; });
+  }
+
   function requiredEpisodesFor(title) {
     var eps = titleEpisodes(title);
     return eps.filter(function (ep) {
@@ -589,17 +627,23 @@
 
     var eps = titleEpisodes(title);
     var ep = null;
+    var observation = null;
     var evEp = Number(ev.episode);
     var evSeason = ev.season != null ? Number(ev.season) : null;
     if (Number.isInteger(evEp) && evEp > 0) {
-      ep =
-        eps.find(function (e) {
-          return (evSeason == null || e.Season === evSeason) && e.Number === evEp;
-        }) ||
-        eps.find(function (e) {
-          return e.Number === evEp;
-        }) ||
-        null;
+      var matches = eps.filter(function (e) {
+        return e && (evSeason == null || e.Season === evSeason) && e.Number === evEp;
+      });
+      var part = observedPart(title, evSeason, evEp);
+      ep = matches.length === 1 ? matches[0] : null;
+      if (part && (!ep || ep.Season === part.Season)) {
+        ep = ep || matches.find(function (item) { return item.Season === part.Season; });
+        if (!ep || evEp > part.Released) observation = part;
+        ep = ep || observedEpisode(part, evEp);
+      } else if (ep) {
+        var known = watchPartFor(title, ep.Season);
+        if (known && evEp > known.Released) ep = null;
+      }
     } else {
       ep = nextUnwatchedEpisode(title, watchedSet);
     }
@@ -729,6 +773,10 @@
       trackedSeconds[title.Id] = 0;
       delete episodeSeconds[epTimeKey];
 
+      if (observation) {
+        publishObservedEpisode(title, observation, evEp);
+        patch["tracker-observed/" + title.Id + "/" + observation.Season + "/" + evEp] = ep.Key;
+      }
       watchedSet.add(ep.Key);
       patch["mark/" + title.Id + "/" + ep.Key] = "1";
       var reqEps = requiredEpisodesFor(title);
@@ -758,6 +806,7 @@
     } else if (
       reachedThreshold &&
       eps.length === 0 &&
+      !(title.WatchParts || []).length &&
       isWatchTitle(title) &&
       !autoMarkedKeys.has(markKey)
     ) {
@@ -808,6 +857,57 @@
       if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) return false;
     }
     return true;
+  }
+
+  function mergeTrackerPatch(records, pending) {
+    var merged = Object.assign({}, records);
+    Object.keys(pending).forEach(function (key) {
+      if (!key.startsWith("tracker-observed/")) merged[key] = pending[key];
+    });
+    Object.keys(pending).forEach(function (key) {
+      if (!key.startsWith("tracker-observed/")) return;
+      var fields = key.split("/");
+      var titleKey = "title/" + fields[1];
+      var raw = merged[titleKey];
+      if (!raw) return;
+      var title = JSON.parse(raw);
+      var season = Number(fields[2]);
+      var number = Number(fields[3]);
+      var part = observedPart(title, season, number);
+      if (!part) return;
+      publishObservedEpisode(title, part, number);
+      var actual = title.Episodes.find(function (episode) {
+        return episode.Season === season && episode.Number === number;
+      });
+      var previousKey = pending[key];
+      if (actual.Key !== previousKey) {
+        var prefix = "mark/" + title.Id + "/";
+        if (pending[prefix + previousKey] === "1") {
+          if (!Object.prototype.hasOwnProperty.call(records, prefix + previousKey)) {
+            delete merged[prefix + previousKey];
+          }
+          merged[prefix + actual.Key] = "1";
+        }
+        Object.keys(pending).forEach(function (eventKey) {
+          if (!eventKey.startsWith("event/")) return;
+          var event = JSON.parse(merged[eventKey]);
+          if (event.TitleId === title.Id && event.EpisodeKey === previousKey) {
+            event.EpisodeKey = actual.Key;
+            event.Description = episodeShort(actual);
+            merged[eventKey] = serializeWatchEvent(event, extractAtTicks(pending[eventKey]).toString());
+          }
+        });
+      }
+      // Preserve precise .NET ticks from the remote title when serializing in JS.
+      var ticks = /"(WatchPlanChecked|SequelDate|LastOpened|CatalogChecked|PosterChecked)"\s*:\s*(\d+)/g;
+      var exact = {};
+      var match;
+      while ((match = ticks.exec(raw))) exact[match[1]] = match[2];
+      merged[titleKey] = JSON.stringify(title).replace(ticks, function (full, prop) {
+        return exact[prop] ? '"' + prop + '":' + exact[prop] : full;
+      });
+    });
+    return merged;
   }
 
   function syncLibrary(opts) {
@@ -871,7 +971,7 @@
         if (!hasPending) {
           return loaded;
         }
-        var merged = Object.assign({}, loaded.records, pending);
+        var merged = mergeTrackerPatch(loaded.records, pending);
         if (recordsEqual(merged, loaded.records)) {
           return { version: loaded.version, records: loaded.records, flushed: true };
         }

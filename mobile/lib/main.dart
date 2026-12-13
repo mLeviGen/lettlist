@@ -329,9 +329,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(
-                        17,
+                        lettPageGutter,
                         8 + HeaderInset.of(context),
-                        17,
+                        lettPageGutter,
                         8,
                       ),
                       child: Column(
@@ -489,9 +489,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                   if (shown.isNotEmpty)
                     SliverPadding(
                       padding: EdgeInsets.fromLTRB(
-                        13,
+                        lettPageGutter,
                         2,
-                        13,
+                        lettPageGutter,
                         featured != null ? 108 : 20,
                       ),
                       sliver: showCollections
@@ -523,8 +523,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
         if (featured != null)
           Positioned(
-            left: 12,
-            right: 12,
+            left: lettPageGutter,
+            right: lettPageGutter,
             bottom: 10,
             child: _FloatingContinueCard(
               key: ValueKey('continue-${featured['Id']}'),
@@ -1333,7 +1333,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 _metric(context, '$opens', 'Открытий'),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: lettSectionGap),
             Text(
               'В очереди просмотра',
               style: TextStyle(
@@ -1358,7 +1358,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                   style: TextStyle(color: lt.dim, fontSize: 12),
                 ),
               ),
-            const SizedBox(height: 18),
+            const SizedBox(height: lettSectionGap),
             Text(
               'Последние 7 дней',
               style: TextStyle(
@@ -1403,7 +1403,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: lettSectionGap),
             Text(
               'Недавнее',
               style: TextStyle(

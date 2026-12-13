@@ -448,6 +448,38 @@ namespace LettList
             return result;
         }
 
+        private static string MergeReleasedEpisodes(string baseline, string local, string remote)
+        {
+            var localTitle = Json.Deserialize<Title>(local);
+            var remoteTitle = Json.Deserialize<Title>(remote);
+            var previous = baseline == null ? null : Json.Deserialize<Title>(baseline);
+            bool updated = false;
+            foreach (var part in localTitle.WatchParts ?? new List<WatchPart>())
+            {
+                var incoming = remoteTitle.Part(part.Season);
+                var old = previous?.Part(part.Season);
+                if (incoming == null || incoming.Released <= Math.Max(part.Released, old?.Released ?? 0) ||
+                    (!string.IsNullOrEmpty(part.CatalogKey) && !string.IsNullOrEmpty(incoming.CatalogKey) &&
+                        !string.Equals(part.CatalogKey, incoming.CatalogKey, StringComparison.Ordinal))) continue;
+
+                var count = part.Released;
+                part.Released = incoming.Released;
+                if (part.Total > 0) part.Total = Math.Max(part.Total, part.Released);
+                var incomingEpisodes = remoteTitle.Episodes.Where(e => e.Season == part.Season &&
+                    e.Number > count && e.Number <= part.Released).ToArray();
+                var numbers = new HashSet<int>(incomingEpisodes.Select(e => e.Number));
+                localTitle.Episodes.RemoveAll(e => e.Season == part.Season && numbers.Contains(e.Number));
+                localTitle.Episodes.AddRange(incomingEpisodes);
+                updated = true;
+            }
+            if (!updated) return local;
+            var order = localTitle.WatchParts.Select((part, index) => (part.Season, index))
+                .GroupBy(p => p.Season).ToDictionary(g => g.Key, g => g.First().index);
+            localTitle.Episodes = localTitle.Episodes.OrderBy(e => order.TryGetValue(e.Season, out var index) ? index : int.MaxValue)
+                .ThenBy(e => e.Season).ThenBy(e => e.Number).ToList();
+            return TitleEntry(localTitle);
+        }
+
         public static Dictionary<string, string> Merge(Dictionary<string, string> baseline,
             Dictionary<string, string> local, Dictionary<string, string> remote)
         {
@@ -456,7 +488,9 @@ namespace LettList
             {
                 if (!baseline.TryGetValue(entry.Key, out var previous) || previous != entry.Value ||
                     (IsProfileField(entry.Key) && !remote.ContainsKey(entry.Key)))
-                    result[entry.Key] = entry.Value;
+                    result[entry.Key] = Type(entry.Key) == "title" &&
+                        remote.TryGetValue(entry.Key, out var incoming) && incoming != previous && incoming != entry.Value
+                        ? MergeReleasedEpisodes(previous, entry.Value, incoming) : entry.Value;
             }
             foreach (var key in baseline.Keys)
             {

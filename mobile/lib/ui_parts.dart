@@ -53,6 +53,10 @@ class _PressScaleState extends State<PressScale> {
   );
 }
 
+const double lettPageGutter = 16;
+const double lettTextInset = 4;
+const double lettSectionGap = 24;
+
 class LettListTabs extends StatelessWidget {
   const LettListTabs({
     required this.selectedIndex,
@@ -80,7 +84,7 @@ class LettListTabs extends StatelessWidget {
     final indicator = Color.lerp(theme.raised, theme.ink, 0.08)!;
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.symmetric(horizontal: 16),
+      minimum: const EdgeInsets.symmetric(horizontal: lettPageGutter),
       child: Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Material(
@@ -478,14 +482,14 @@ class MoreMenu extends StatelessWidget {
         : (library.profileHandle.isNotEmpty ? library.profileHandle : 'LL');
     return ListView(
       padding: EdgeInsets.fromLTRB(
-        17,
+        lettPageGutter,
         8 + MediaQuery.paddingOf(context).top,
-        17,
+        lettPageGutter,
         18,
       ),
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
+          padding: const EdgeInsets.symmetric(horizontal: lettTextInset),
           child: Text('ЕЩЁ', style: lt.sectionLabelStyle),
         ),
         const SizedBox(height: 10),
@@ -1926,7 +1930,7 @@ class LettSubpageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+    padding: const EdgeInsets.fromLTRB(lettPageGutter, 8, lettPageGutter, 0),
     child: LettPageHeader(
       title: title,
       scrolled: scrolled,
