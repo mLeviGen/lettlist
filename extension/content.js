@@ -406,6 +406,8 @@
 
       var currentTime = Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 10) / 10 : 0;
       var duration = Number.isFinite(video.duration) ? Math.round(video.duration * 10) / 10 : 0;
+      var rawRate = Number(video.playbackRate);
+      var rate = Number.isFinite(rawRate) && rawRate > 0 ? Math.max(0.25, Math.min(4, rawRate)) : 1;
       var ep = detectEpisode();
       var frameUrl = "";
       try {
@@ -418,6 +420,7 @@
         currentTime: currentTime,
         duration: duration,
         deltaSeconds: delta,
+        playbackRate: rate,
         ended: Boolean(video.ended || eventName === "ended"),
         event: eventName,
         season: ep.season,

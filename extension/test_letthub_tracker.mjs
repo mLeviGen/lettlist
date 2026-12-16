@@ -29,6 +29,65 @@ function makeSampleRecords() {
   };
 }
 
+test("tracked episode advances a stale plan and retains catalogue changes during sync", async () => {
+  const title = JSON.parse(makeSampleRecords()["title/t1"]);
+  title.WatchParts[0] = { Season: 1, Released: 9, Total: 12, Airing: true, Minutes: 23 };
+  title.Episodes = [];
+  const records = { "title/t1": JSON.stringify(title), "status/t1": "watching" };
+  const runtime = {};
+  const viewing = {
+    pageUrl: title.SourceUrl, season: null, episode: 10,
+    currentTime: 20, duration: 1380, deltaSeconds: 20
+  };
+  assert.equal(tracker.applyTrackerEvent(runtime, records, viewing).autoWatched, false);
+  assert.equal(runtime.pendingRecords["mark/t1/manual:1:10"], undefined);
+  const completed = tracker.applyTrackerEvent(runtime, records, { ...viewing, currentTime: 1250 });
+  assert.equal(completed.autoWatched, true);
+  assert.equal(runtime.pendingRecords["mark/t1/manual:1:10"], "1");
+  assert.equal(runtime.pendingRecords["status/t1"], "watching");
+  const fresh = { ...title, Notes: "Обновлено на телефоне", Episodes: [
+    { Key: "catalog-10", Season: 1, Number: 10, Minutes: 24 }
+  ] };
+  let put = 0;
+  let sent;
+  const result = await tracker.syncLibrary({
+    session: { accessToken: "test" },
+    pendingRecords: runtime.pendingRecords,
+    fetchImpl: async (_, request) => {
+      if (request.method === "GET") {
+        const available = put === 0 ? records : {
+          ...records,
+          "title/t1": JSON.stringify(fresh).replace(/}$/, ',"WatchPlanChecked":638999999999999999}')
+        };
+        return Response.json({ version: put + 1, doc: { records: available } });
+      }
+      put++;
+      sent = JSON.parse(request.body).doc.records;
+      if (put === 1) {
+        assert.equal(JSON.parse(sent["title/t1"]).WatchParts[0].Released, 10);
+        return new Response("{}", { status: 409 });
+      }
+      return Response.json({ version: 3 });
+    }
+  });
+  assert.equal(result.flushed, true);
+  assert.equal(sent["mark/t1/manual:1:10"], undefined);
+  assert.equal(sent["mark/t1/catalog-10"], "1");
+  assert.equal(sent["tracker-observed/t1/1/10"], undefined);
+  assert.match(sent["title/t1"], /638999999999999999/);
+  const updated = JSON.parse(sent["title/t1"]);
+  assert.equal(updated.Notes, fresh.Notes);
+  assert.equal(updated.WatchParts[0].Released, 10);
+  assert.equal(updated.Episodes.length, 10);
+  const history = Object.entries(sent).filter(([key]) => key.startsWith("event/"));
+  assert.equal(JSON.parse(history[0][1]).EpisodeKey, "catalog-10");
+
+  const ambiguous = { ...title, WatchParts: [...title.WatchParts, { ...title.WatchParts[0], Season: 2 }] };
+  const unknown = tracker.applyTrackerEvent({}, { ...records, "title/t1": JSON.stringify(ambiguous) },
+    { ...viewing, currentTime: 1250 });
+  assert.equal(unknown.autoWatched, false);
+});
+
 test("parsePairInput handles 6-digit codes, secrets, lettudio://pair URIs, and invalid input", () => {
   assert.deepEqual(tracker.parsePairInput(" 482 917 "), {
     code: "482917",
@@ -193,6 +252,181 @@ test("hasRecentTimeEntry prevents double counting when time was logged before ep
   );
   assert.equal(completed.autoWatched, true);
   assert.equal(completed.minutesAdded, 0);
+});
+
+function heartbeat(runtime, records, ev, at) {
+  return tracker.applyTrackerEvent(runtime, { ...records, ...runtime.pendingRecords }, ev, at);
+}
+
+test("episode is marked by played time when the player never reports the 85% position", () => {
+  const records = makeSampleRecords();
+  const runtime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  let at = 1700000000000;
+  let last = null;
+  // 24-min episode, iframe player reports no duration; 15 s heartbeats.
+  for (let i = 0; i < 81; i++) {
+    at += 15000;
+    last = heartbeat(runtime, records, {
+      pageUrl: "https://anime.example/watch/jujutsu-kaisen",
+      pageTitle: "Магическая битва",
+      deltaSeconds: 15,
+      currentTime: 0,
+      duration: 0
+    }, at);
+    assert.equal(last.autoWatched, false, `marked too early at heartbeat ${i}`);
+  }
+  // 82 * 15 s = 20.5 min >= 85% of 24 min (20.4 min).
+  at += 15000;
+  last = heartbeat(runtime, records, {
+    pageUrl: "https://anime.example/watch/jujutsu-kaisen",
+    pageTitle: "Магическая битва",
+    deltaSeconds: 15,
+    currentTime: 0,
+    duration: 0
+  }, at);
+  assert.equal(last.autoWatched, true);
+  assert.equal(runtime.pendingRecords["mark/t1/s1e1"], "1");
+  assert.equal(runtime.pendingRecords["mark/t1/s1e2"], undefined);
+
+  // Further playback goes to the next episode, not to the one already marked.
+  at += 15000;
+  const next = heartbeat(runtime, records, {
+    pageUrl: "https://anime.example/watch/jujutsu-kaisen",
+    pageTitle: "Магическая битва",
+    deltaSeconds: 15,
+    currentTime: 0,
+    duration: 0
+  }, at);
+  assert.equal(next.episode, 2);
+  assert.equal(next.autoWatched, false);
+});
+
+test("titles with a watch plan but no Episodes list get episodes derived from WatchParts", () => {
+  const title = {
+    Id: "fable",
+    Name: "Басня",
+    Kind: "Аниме",
+    SourceUrl: "https://old.yummyani.me/catalog/item/basnya",
+    Link: null,
+    Episodes: [],
+    WatchParts: [
+      { Season: 1, Name: "Басня", Released: 25, Total: 25, Required: true, Airing: false, Minutes: 22 },
+      { Season: 2, Name: "Басня 2", Released: 0, Total: 0, Required: false, Airing: true, Minutes: 0 }
+    ]
+  };
+  const records = { "title/fable": JSON.stringify(title), "status/fable": "watching" };
+  const runtime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  let at = 1700000000000;
+  let marked = null;
+  // 28.5 minutes of playback, as in the bug report.
+  for (let i = 0; i < 114; i++) {
+    at += 15000;
+    const res = heartbeat(runtime, records, {
+      pageUrl: "https://old.yummyani.me/catalog/item/basnya",
+      pageTitle: "Басня",
+      deltaSeconds: 15,
+      currentTime: 0,
+      duration: 0
+    }, at);
+    if (res.autoWatched && !marked) marked = res;
+  }
+  assert.ok(marked, "episode 1 was never marked");
+  assert.equal(marked.season, 1);
+  assert.equal(marked.episode, 1);
+  assert.equal(runtime.pendingRecords["mark/fable/manual:1:1"], "1");
+  assert.equal(runtime.pendingRecords["mark/fable/manual:1:2"], undefined);
+  assert.equal(runtime.pendingRecords["status/fable"], "watching");
+  const watchedEvents = Object.keys(runtime.pendingRecords)
+    .filter((k) => k.startsWith("event/"))
+    .map((k) => JSON.parse(runtime.pendingRecords[k]))
+    .filter((e) => e.Action === "watched");
+  assert.equal(watchedEvents.length, 1);
+  assert.equal(watchedEvents[0].EpisodeKey, "manual:1:1");
+});
+
+test("playbackRate: 2 scales episodeSeconds by 2x for 85% completion while time events count wall-clock deltaSeconds", () => {
+  const records = makeSampleRecords();
+  const baseTitle = JSON.parse(records["title/t1"]);
+  records["title/t1"] = JSON.stringify(baseTitle).replace(
+    /}$/,
+    ',"WatchPlanChecked":638999999999999999}'
+  );
+  const runtime = { trackedSeconds: {}, episodeSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  let at = 1700000000000;
+  let last = null;
+  // 24-min episode (85% = 1224 media sec); iframe reports no duration.
+  // At 2x playback, 15 s wall-clock = 30 s media time.
+  // 40 heartbeats = 600 s wall-clock (10 min), 1200 s media time (< 1224 s).
+  for (let i = 0; i < 40; i++) {
+    at += 15000;
+    last = heartbeat(
+      runtime,
+      records,
+      {
+        pageUrl: "https://anime.example/watch/jujutsu-kaisen",
+        pageTitle: "Магическая битва",
+        deltaSeconds: 15,
+        playbackRate: 2,
+        currentTime: 0,
+        duration: 0
+      },
+      at
+    );
+    assert.equal(last.autoWatched, false, `marked too early at heartbeat ${i}`);
+  }
+  assert.equal(runtime.episodeSeconds["t1/s1e1"], 1200);
+  assert.equal(runtime.trackedSeconds["t1"], 0);
+
+  // 41st heartbeat: 615 s wall-clock, 1230 s media time (>= 1224 s) -> marks episode 1.
+  at += 15000;
+  last = heartbeat(
+    runtime,
+    records,
+    {
+      pageUrl: "https://anime.example/watch/jujutsu-kaisen",
+      pageTitle: "Магическая битва",
+      deltaSeconds: 15,
+      playbackRate: 2,
+      currentTime: 0,
+      duration: 0
+    },
+    at
+  );
+  assert.equal(last.autoWatched, true);
+  assert.equal(runtime.pendingRecords["mark/t1/s1e1"], "1");
+
+  const events = Object.keys(runtime.pendingRecords)
+    .filter((k) => k.startsWith("event/"))
+    .map((k) => JSON.parse(runtime.pendingRecords[k]));
+  const timeEvents = events.filter((e) => e.Action === "time");
+  const watchedEvents = events.filter((e) => e.Action === "watched");
+  assert.equal(timeEvents.length, 1);
+  assert.equal(timeEvents[0].Minutes, 10);
+  assert.equal(watchedEvents.length, 1);
+  assert.equal(watchedEvents[0].Minutes, 0);
+
+  // Completing the last episode fills WatchedDate while preserving .NET ticks.
+  at += 15000;
+  const done = heartbeat(
+    runtime,
+    records,
+    {
+      pageUrl: "https://anime.example/watch/jujutsu-kaisen",
+      pageTitle: "Магическая битва",
+      season: 1,
+      episode: 2,
+      deltaSeconds: 15,
+      playbackRate: 2,
+      currentTime: 0,
+      duration: 0,
+      ended: true
+    },
+    at
+  );
+  assert.equal(done.autoWatched, true);
+  assert.equal(runtime.pendingRecords["status/t1"], "done");
+  assert.match(runtime.pendingRecords["title/t1"], /"WatchPlanChecked":638999999999999999/);
+  assert.match(JSON.parse(runtime.pendingRecords["title/t1"]).WatchedDate, /^\d{2}\.\d{2}\.\d{4}$/);
 });
 
 function pickFreePort() {

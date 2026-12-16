@@ -24,7 +24,7 @@
   var settingsReadyPromise = null;
   var tabHints = new Map();
   var hubDocCache = { version: 0, records: null, fetchedAt: 0 };
-  var trackerRuntime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  var trackerRuntime = { trackedSeconds: {}, episodeSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
   var syncChain = Promise.resolve();
 
   var lastState = {
@@ -570,6 +570,7 @@
       var deltaSeconds = Number(msg.deltaSeconds);
       var currentTime = Number(msg.currentTime);
       var duration = Number(msg.duration);
+      var rawRate = Number(msg.playbackRate);
 
       var payload = {
         pageUrl: pageUrl,
@@ -578,6 +579,7 @@
         season: season,
         episode: episode,
         deltaSeconds: Number.isFinite(deltaSeconds) && deltaSeconds > 0 ? Math.round(deltaSeconds * 100) / 100 : 0,
+        playbackRate: Number.isFinite(rawRate) && rawRate > 0 ? Math.max(0.25, Math.min(4, rawRate)) : 1,
         currentTime: Number.isFinite(currentTime) && currentTime >= 0 ? Math.round(currentTime * 10) / 10 : 0,
         duration: Number.isFinite(duration) && duration >= 0 ? Math.round(duration * 10) / 10 : 0,
         ended: Boolean(msg.ended),
@@ -716,7 +718,7 @@
         var prev = settings.hubSession;
         settings.hubSession = null;
         hubDocCache = { version: 0, records: null, fetchedAt: 0 };
-        trackerRuntime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+        trackerRuntime = { trackedSeconds: {}, episodeSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
         lastState.status = "disconnected";
         lastState.connected = false;
         lastState.lastError = null;
