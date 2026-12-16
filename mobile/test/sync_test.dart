@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lettlist/library.dart';
@@ -758,6 +759,72 @@ void main() {
         await library.flush();
         library.dispose();
         root.deleteSync(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'Ukrainian localization has full key parity, translates helpers, and persists across reload',
+    () async {
+      addTearDown(() => LettL10n.setLanguageMode('ru'));
+
+      expect(LettL10n.missingUkKeys, isEmpty);
+
+      LettL10n.setLanguageMode('uk');
+      expect(LettL10n.lang, 'uk');
+      expect(LettL10n.isUk, isTrue);
+      expect(LettL10n.isEn, isFalse);
+      expect(LettL10n.locale, const Locale('uk'));
+
+      expect(tr('Очередь просмотра'), 'Черга перегляду');
+      expect(tr('Дела'), 'Справи');
+      expect(tr('Статистика'), 'Статистика');
+      expect(tr('Ещё'), 'Ще');
+      expect(tr('Настройки'), 'Налаштування');
+      expect(tr('Язык'), 'Мова');
+
+      final queueSubtitle = trQueueSubtitle(2, 5);
+      expect(queueSubtitle, isNotEmpty);
+      expect(queueSubtitle, contains('дивлюся'));
+      expect(queueSubtitle, contains('у планах'));
+
+      final tasksSubtitle = trTasksSubtitle(1, 3);
+      expect(tasksSubtitle, isNotEmpty);
+      expect(tasksSubtitle, contains('відкрито'));
+      expect(tasksSubtitle, contains('виконано'));
+
+      expect(trDurationMinutes(90), '1 год 30 хв');
+      expect(trOptionalPart('OVA'), 'OVA · необов’язково');
+
+      final syncToast = trSyncToast(2, 1);
+      expect(syncToast, isNotEmpty);
+      expect(syncToast, contains('Синхронізацію завершено'));
+
+      expect(trLanguageModeName('uk'), 'Українська');
+
+      final dir = Directory.systemTemp.createTempSync('lettlist-uk-l10n-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      final file = File('${dir.path}/library.json');
+      final lib = MobileLibrary(file);
+      try {
+        await lib.load();
+        lib.setLanguage('uk');
+        expect(lib.effectiveLocale, const Locale('uk'));
+      } finally {
+        await lib.flush();
+        lib.dispose();
+      }
+
+      LettL10n.setLanguageMode('ru');
+      final reloaded = MobileLibrary(file);
+      try {
+        await reloaded.load();
+        expect(reloaded.language, 'uk');
+        expect(LettL10n.isUk, isTrue);
+      } finally {
+        await reloaded.flush();
+        reloaded.dispose();
       }
     },
   );

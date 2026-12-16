@@ -391,7 +391,7 @@ class _DesktopShellState extends State<DesktopShell>
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'LettList 1.0.0-pre.1',
+                    'LettList 1.0.1',
                     style: TextStyle(
                       color: lt.ink,
                       fontSize: 18,
@@ -1792,6 +1792,18 @@ class _DesktopSettingsViewState extends State<_DesktopSettingsView> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: _RailChoiceTile(
+                            label: 'Українська',
+                            selected: library.language == 'uk',
+                            onTap: () => library.setLanguage('uk'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _RailChoiceTile(
                             label: 'English',
                             selected: library.language == 'en',
                             onTap: () => library.setLanguage('en'),
@@ -1960,6 +1972,7 @@ class _RailChoiceTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           child: Container(
             height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             alignment: Alignment.center,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
@@ -1967,6 +1980,8 @@ class _RailChoiceTile extends StatelessWidget {
             ),
             child: Text(
               label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: selected ? lt.darkInk : lt.ink,
                 fontWeight: FontWeight.w600,

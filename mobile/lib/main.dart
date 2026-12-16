@@ -82,7 +82,7 @@ class LettListApp extends StatelessWidget {
           debugShowCheckedModeBanner: false,
           theme: buildLettThemeData(lt),
           locale: library.effectiveLocale,
-          supportedLocales: const [Locale('ru'), Locale('en')],
+          supportedLocales: const [Locale('ru'), Locale('uk'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: LibraryScreen(library: library, forceDesktop: forceDesktop),
           onGenerateRoute: (settings) {
@@ -235,43 +235,37 @@ class _LibraryScreenState extends State<LibraryScreen>
       return Scaffold(
         body: SafeArea(
           top: false,
-          child: Stack(
-            fit: StackFit.expand,
+          child: Column(
             children: [
-              Column(
-                children: [
-                  if (error != null)
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        kPageGutter,
-                        6 + MediaQuery.paddingOf(context).top,
-                        kPageGutter,
-                        6,
-                      ),
-                      child: Text(error, style: TextStyle(color: lt.error)),
-                    ),
-                  Expanded(
+              if (error != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    kPageGutter,
+                    6 + MediaQuery.paddingOf(context).top,
+                    kPageGutter,
+                    6,
+                  ),
+                  child: Text(error, style: TextStyle(color: lt.error)),
+                ),
+              Expanded(
+                child: Builder(
+                  builder: (innerContext) => MediaQuery.removePadding(
+                    context: innerContext,
+                    removeTop: error != null,
                     child: Builder(
-                      builder: (innerContext) => MediaQuery.removePadding(
-                        context: innerContext,
-                        removeTop: error != null,
-                        child: Builder(
-                          builder: (tabContext) => switch (tab) {
-                            1 => _tasks(tabContext),
-                            2 => _stats(tabContext),
-                            3 => MoreMenu(
-                              library: library,
-                              onOpenBridge: _openBridge,
-                            ),
-                            _ => _queue(tabContext),
-                          },
+                      builder: (tabContext) => switch (tab) {
+                        1 => _tasks(tabContext),
+                        2 => _stats(tabContext),
+                        3 => MoreMenu(
+                          library: library,
+                          onOpenBridge: _openBridge,
                         ),
-                      ),
+                        _ => _queue(tabContext),
+                      },
                     ),
                   ),
-                ],
+                ),
               ),
-              const StatusBarFade(),
             ],
           ),
         ),
@@ -522,7 +516,6 @@ class _LibraryScreenState extends State<LibraryScreen>
     final visibleFolders = [for (final entry in grouped) entry.key];
 
     final desktop = DesktopScope.isDesktop(context);
-    final topPad = desktop ? 0.0 : MediaQuery.paddingOf(context).top;
     final sectionTitle = switch (section) {
       'Чтение' => tr('Чтение'),
       'Ссылки' => tr('Сохранённые ссылки'),
@@ -552,7 +545,6 @@ class _LibraryScreenState extends State<LibraryScreen>
           controller: _searchController,
           onChanged: (value) => setState(() => query = value),
           decoration: InputDecoration(
-            labelText: tr('Поиск в списке'),
             hintText: tr('Название или ссылка'),
             prefixIcon: Icon(Icons.search_rounded, color: lt.dim),
             suffixIcon: query.isEmpty
@@ -698,7 +690,92 @@ class _LibraryScreenState extends State<LibraryScreen>
             onContinue: () => _detail(context, featured),
           );
 
-    return Stack(
+    final filterControls = <Widget>[
+      _modeChip(
+        context,
+        label: tr('Все'),
+        selected: !showCollections,
+        onTap: () => setState(() => showCollections = false),
+      ),
+      _modeChip(
+        context,
+        label: tr('Подборки'),
+        selected: showCollections,
+        onTap: () => setState(() => showCollections = true),
+      ),
+      LettFrostedDropdown<String>(
+        label: tr('Раздел'),
+        selectedValue: section,
+        selectedLabel: tr(section),
+        options: [
+          for (final name in const ['Тайтлы', 'Чтение', 'Ссылки'])
+            LettDropdownOption(value: name, label: tr(name)),
+        ],
+        onSelected: (value) => setState(() {
+          section = value;
+          filter = 'all';
+          collection = null;
+          if (value != 'Тайтлы') {
+            _doneSort = 'default';
+            _doneLengthFilter = 'all';
+          }
+        }),
+      ),
+      if (!showCollections && collections.isNotEmpty)
+        LettFrostedDropdown<String>(
+          label: tr('Подборка'),
+          selectedValue: selectedGroup ?? '',
+          selectedLabel: selectedGroup ?? tr('Все подборки'),
+          options: [
+            LettDropdownOption(value: '', label: tr('Все подборки')),
+            for (final group in collections)
+              LettDropdownOption(value: group, label: group),
+          ],
+          onSelected: (value) =>
+              setState(() => collection = value.isEmpty ? null : value),
+        ),
+      if (desktop && section == 'Тайтлы')
+        LettFrostedDropdown<String>(
+          label: tr('Статус'),
+          selectedValue: filter,
+          selectedLabel: filter == 'all'
+              ? tr('Все статусы')
+              : tr(statuses[filter] ?? 'Все статусы'),
+          options: [
+            LettDropdownOption(value: 'all', label: tr('Все статусы')),
+            for (final entry in statuses.entries)
+              LettDropdownOption(value: entry.key, label: tr(entry.value)),
+          ],
+          onSelected: (value) => setState(() => filter = value),
+        ),
+      if (isDoneView) ...[
+        LettFrostedDropdown<String>(
+          label: tr('Сортировка'),
+          selectedValue: _doneSort,
+          selectedLabel: tr(doneSortLabels[_doneSort] ?? 'По порядку'),
+          options: [
+            for (final entry in doneSortLabels.entries)
+              LettDropdownOption(value: entry.key, label: tr(entry.value)),
+          ],
+          onSelected: (value) => setState(() => _doneSort = value),
+        ),
+        LettFrostedDropdown<String>(
+          label: tr('Длительность'),
+          selectedValue: _doneLengthFilter,
+          selectedLabel: tr(
+            doneLengthLabels[_doneLengthFilter] ?? 'Любая длит.',
+          ),
+          options: [
+            for (final entry in doneLengthLabels.entries)
+              LettDropdownOption(value: entry.key, label: tr(entry.value)),
+          ],
+          onSelected: (value) => setState(() => _doneLengthFilter = value),
+        ),
+      ],
+    ];
+    final statusEntries = {'all': 'Все статусы', ...statuses}.entries.toList();
+
+    Widget buildBody(double topPad) => Stack(
       children: [
         RefreshIndicator(
           edgeOffset: topPad,
@@ -711,25 +788,20 @@ class _LibraryScreenState extends State<LibraryScreen>
                 child: Padding(
                   padding: desktop
                       ? const EdgeInsets.fromLTRB(16, 6, 24, 8)
-                      : EdgeInsets.fromLTRB(
-                          kPageGutter,
-                          8 + topPad,
-                          kPageGutter,
-                          8,
-                        ),
+                      : EdgeInsets.fromLTRB(0, 6 + topPad, 0, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _heading(
-                              context,
-                              tr('Очередь просмотра'),
-                              trQueueSubtitle(watching.length, planned),
+                      if (desktop) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _heading(
+                                context,
+                                tr('Очередь просмотра'),
+                                trQueueSubtitle(watching.length, planned),
+                              ),
                             ),
-                          ),
-                          if (desktop) ...[
                             PressScale(
                               child: FilledButton.icon(
                                 onPressed: () => _addTitle(context),
@@ -764,33 +836,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                                 ),
                               ),
                             ),
-                          ] else
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                PressScale(
-                                  child: IconButton(
-                                    tooltip: tr('Добавить просмотренный'),
-                                    onPressed: () => unawaited(
-                                      showAddWatchedTitleSheet(context, library),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.check_circle_outline_rounded,
-                                    ),
-                                  ),
-                                ),
-                                PressScale(
-                                  child: IconButton.filled(
-                                    tooltip: tr('Добавить тайтл'),
-                                    onPressed: () => _addTitle(context),
-                                    icon: const Icon(Icons.add_rounded),
-                                  ),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                      if (desktop) ...[
+                          ],
+                        ),
                         const SizedBox(height: 12),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
@@ -826,147 +873,70 @@ class _LibraryScreenState extends State<LibraryScreen>
                             buildSearchField(),
                           ],
                         ),
-                      ] else ...[
-                        const SizedBox(height: 14),
-                        buildSearchField(),
-                      ],
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 7,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          _modeChip(
-                            context,
-                            label: tr('Все'),
-                            selected: !showCollections,
-                            onTap: () =>
-                                setState(() => showCollections = false),
+                      ] else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: kPageGutter,
                           ),
-                          _modeChip(
-                            context,
-                            label: tr('Подборки'),
-                            selected: showCollections,
-                            onTap: () => setState(() => showCollections = true),
-                          ),
-                          LettFrostedDropdown<String>(
-                            label: tr('Раздел'),
-                            selectedValue: section,
-                            selectedLabel: tr(section),
-                            options: [
-                              for (final name in const [
-                                'Тайтлы',
-                                'Чтение',
-                                'Ссылки',
-                              ])
-                                LettDropdownOption(
-                                  value: name,
-                                  label: tr(name),
-                                ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                trQueueSubtitle(watching.length, planned),
+                                style: TextStyle(color: lt.dim, fontSize: 13),
+                              ),
+                              const SizedBox(height: 12),
+                              buildSearchField(),
                             ],
-                            onSelected: (value) => setState(() {
-                              section = value;
-                              filter = 'all';
-                              collection = null;
-                              if (value != 'Тайтлы') {
-                                _doneSort = 'default';
-                                _doneLengthFilter = 'all';
-                              }
-                            }),
                           ),
-                          if (!showCollections && collections.isNotEmpty)
-                            LettFrostedDropdown<String>(
-                              label: tr('Подборка'),
-                              selectedValue: selectedGroup ?? '',
-                              selectedLabel:
-                                  selectedGroup ?? tr('Все подборки'),
-                              options: [
-                                LettDropdownOption(
-                                  value: '',
-                                  label: tr('Все подборки'),
-                                ),
-                                for (final group in collections)
-                                  LettDropdownOption(value: group, label: group),
+                        ),
+                      const SizedBox(height: 10),
+                      if (desktop)
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: filterControls,
+                        )
+                      else
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: kPageGutter,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < filterControls.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 7),
+                                filterControls[i],
                               ],
-                              onSelected: (value) => setState(
-                                () => collection = value.isEmpty ? null : value,
-                              ),
-                            ),
-                          if (desktop && section == 'Тайтлы')
-                            LettFrostedDropdown<String>(
-                              label: tr('Статус'),
-                              selectedValue: filter,
-                              selectedLabel: filter == 'all'
-                                  ? tr('Все статусы')
-                                  : tr(statuses[filter] ?? 'Все статусы'),
-                              options: [
-                                LettDropdownOption(
-                                  value: 'all',
-                                  label: tr('Все статусы'),
-                                ),
-                                for (final entry in statuses.entries)
-                                  LettDropdownOption(
-                                    value: entry.key,
-                                    label: tr(entry.value),
-                                  ),
-                              ],
-                              onSelected: (value) =>
-                                  setState(() => filter = value),
-                            ),
-                          if (isDoneView) ...[
-                            LettFrostedDropdown<String>(
-                              label: tr('Сортировка'),
-                              selectedValue: _doneSort,
-                              selectedLabel: tr(
-                                doneSortLabels[_doneSort] ?? 'По порядку',
-                              ),
-                              options: [
-                                for (final entry in doneSortLabels.entries)
-                                  LettDropdownOption(
-                                    value: entry.key,
-                                    label: tr(entry.value),
-                                  ),
-                              ],
-                              onSelected: (value) =>
-                                  setState(() => _doneSort = value),
-                            ),
-                            LettFrostedDropdown<String>(
-                              label: tr('Длительность'),
-                              selectedValue: _doneLengthFilter,
-                              selectedLabel: tr(
-                                doneLengthLabels[_doneLengthFilter] ??
-                                    'Любая длит.',
-                              ),
-                              options: [
-                                for (final entry in doneLengthLabels.entries)
-                                  LettDropdownOption(
-                                    value: entry.key,
-                                    label: tr(entry.value),
-                                  ),
-                              ],
-                              onSelected: (value) =>
-                                  setState(() => _doneLengthFilter = value),
-                            ),
-                          ],
-                        ],
-                      ),
+                            ],
+                          ),
+                        ),
                       if (!desktop && section == 'Тайтлы') ...[
                         const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final item in {
-                              'all': 'Все статусы',
-                              ...statuses,
-                            }.entries)
-                              _statusFilterChip(
-                                context,
-                                label: tr(item.value),
-                                selected: filter == item.key,
-                                onTap: () => setState(() => filter = item.key),
-                              ),
-                          ],
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: kPageGutter,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < statusEntries.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 6),
+                                _statusFilterChip(
+                                  context,
+                                  label: tr(statusEntries[i].value),
+                                  selected: filter == statusEntries[i].key,
+                                  onTap: () => setState(
+                                    () => filter = statusEntries[i].key,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                       if (titles.isEmpty) ...[
@@ -1036,45 +1006,51 @@ class _LibraryScreenState extends State<LibraryScreen>
                             ),
                           )
                         else
-                          Card(
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(22),
-                              side: BorderSide(color: lt.edge),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: kPageGutter,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(17),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    tr('Перенеси свою очередь с компьютера'),
-                                    style: TextStyle(
-                                      color: lt.ink,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 15,
+                            child: Card(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(22),
+                                side: BorderSide(color: lt.edge),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(17),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      tr('Перенеси свою очередь с компьютера'),
+                                      style: TextStyle(
+                                        color: lt.ink,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 15,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    tr('Укажи адрес и ключ моста или добавь первый тайтл.'),
-                                    style: TextStyle(color: lt.dim),
-                                  ),
-                                  const SizedBox(height: 11),
-                                  PressScale(
-                                    child: FilledButton.tonalIcon(
-                                      onPressed: _openBridge,
-                                      icon: const Icon(Icons.cloud_outlined),
-                                      label: Text(tr('Подключить мост')),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      tr('Укажи адрес и ключ моста или добавь первый тайтл.'),
+                                      style: TextStyle(color: lt.dim),
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 11),
+                                    PressScale(
+                                      child: FilledButton.tonalIcon(
+                                        onPressed: _openBridge,
+                                        icon: const Icon(Icons.cloud_outlined),
+                                        label: Text(tr('Подключить мост')),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                       ] else if (shown.isEmpty)
                         Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: kTextInset,
+                          padding: EdgeInsets.symmetric(
+                            horizontal:
+                                (desktop ? 0 : kPageGutter) + kTextInset,
                             vertical: 8,
                           ),
                           child: Text(
@@ -1141,6 +1117,42 @@ class _LibraryScreenState extends State<LibraryScreen>
             child: continueCard,
           ),
       ],
+    );
+
+    if (desktop) return buildBody(0);
+
+    return ScrolledHeaderColumn(
+      key: const ValueKey('mobile-tab-queue'),
+      header: (scrolled) => LettSubpageHeader(
+        title: tr('Очередь просмотра'),
+        scrolled: scrolled,
+        back: false,
+        actions: [
+          PressScale(
+            child: IconButton(
+              tooltip: tr('Добавить просмотренный'),
+              color: lt.ink,
+              onPressed: () =>
+                  unawaited(showAddWatchedTitleSheet(context, library)),
+              icon: const Icon(Icons.check_circle_outline_rounded),
+            ),
+          ),
+          PressScale(
+            child: IconButton(
+              tooltip: tr('Добавить тайтл'),
+              color: lt.ink,
+              onPressed: () => _addTitle(context),
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ),
+        ],
+      ),
+      body: Builder(
+        builder: (scrollContext) {
+          final headerTop = HeaderInset.of(scrollContext);
+          return buildBody(headerTop);
+        },
+      ),
     );
   }
 
@@ -2235,59 +2247,87 @@ class _LibraryScreenState extends State<LibraryScreen>
       });
     final done = tasks.where((task) => task['Done'] == true).toList();
 
-    return ListView(
-      padding: desktop
-          ? const EdgeInsets.fromLTRB(16, 6, 24, 24)
-          : EdgeInsets.fromLTRB(
-              kPageGutter,
-              8 + MediaQuery.paddingOf(context).top,
-              kPageGutter,
-              20,
-            ),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: _heading(
-                context,
-                tr('Дела'),
-                trTasksSubtitle(open.length, done.length),
+    final taskItems = <Widget>[
+      if (tasks.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: kTextInset),
+          child: Text(
+            tr('Добавьте первое дело и при необходимости назначьте напоминание.'),
+            style: TextStyle(color: lt.dim, fontSize: 12.5),
+          ),
+        ),
+      for (final task in open) _taskCard(context, task),
+      if (done.isNotEmpty) ...[
+        const SizedBox(height: kSectionGap),
+        LettSectionLabel(tr('Выполнено')),
+        for (final task in done) _taskCard(context, task),
+      ],
+    ];
+
+    if (desktop) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 24, 24),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _heading(
+                  context,
+                  tr('Дела'),
+                  trTasksSubtitle(open.length, done.length),
+                ),
               ),
-            ),
-            if (desktop)
               PressScale(
                 child: FilledButton.icon(
                   onPressed: () => _editTask(context),
                   icon: const Icon(Icons.add_rounded, size: 18),
                   label: Text(tr('Добавить дело')),
                 ),
-              )
-            else
-              PressScale(
-                child: IconButton.filled(
-                  tooltip: tr('Добавить дело'),
-                  onPressed: () => _editTask(context),
-                  icon: const Icon(Icons.add_rounded),
-                ),
               ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (tasks.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: kTextInset),
-            child: Text(
-              tr('Добавьте первое дело и при необходимости назначьте напоминание.'),
-              style: TextStyle(color: lt.dim, fontSize: 12.5),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ...taskItems,
+        ],
+      );
+    }
+
+    return ScrolledHeaderColumn(
+      key: const ValueKey('mobile-tab-tasks'),
+      header: (scrolled) => LettSubpageHeader(
+        title: tr('Дела'),
+        scrolled: scrolled,
+        back: false,
+        actions: [
+          PressScale(
+            child: IconButton(
+              tooltip: tr('Добавить дело'),
+              color: lt.ink,
+              onPressed: () => _editTask(context),
+              icon: const Icon(Icons.add_rounded),
             ),
           ),
-        for (final task in open) _taskCard(context, task),
-        if (done.isNotEmpty) ...[
-          const SizedBox(height: kSectionGap),
-          LettSectionLabel(tr('Выполнено')),
-          for (final task in done) _taskCard(context, task),
         ],
-      ],
+      ),
+      body: Builder(
+        builder: (scrollContext) => ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            kPageGutter,
+            6 + HeaderInset.of(scrollContext),
+            kPageGutter,
+            20,
+          ),
+          children: [
+            Text(
+              trTasksSubtitle(open.length, done.length),
+              style: TextStyle(color: lt.dim, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            ...taskItems,
+          ],
+        ),
+      ),
     );
   }
 
@@ -3345,7 +3385,7 @@ class _LibraryScreenState extends State<LibraryScreen>
 
     final recentEntries = history.take(30).toList();
 
-    return LayoutBuilder(
+    Widget buildStatsBody(double topPad) => LayoutBuilder(
       builder: (context, constraints) {
         final wide = desktop && constraints.maxWidth >= 900;
         final tasksSection = Column(
@@ -3403,14 +3443,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
 
         return ListView(
+          physics: desktop ? null : const AlwaysScrollableScrollPhysics(),
           padding: desktop
               ? const EdgeInsets.fromLTRB(16, 6, 24, 24)
-              : EdgeInsets.fromLTRB(
-                  kPageGutter,
-                  8 + MediaQuery.paddingOf(context).top,
-                  kPageGutter,
-                  20,
-                ),
+              : EdgeInsets.fromLTRB(kPageGutter, 6 + topPad, kPageGutter, 20),
           children: [
             if (desktop)
               Wrap(
@@ -3428,12 +3464,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ],
               )
             else ...[
-              _heading(
-                context,
-                tr('Статистика'),
+              Text(
                 tr('История просмотра и дела'),
+                style: TextStyle(color: lt.dim, fontSize: 13),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               periodChips,
             ],
             hint(
@@ -3463,6 +3498,21 @@ class _LibraryScreenState extends State<LibraryScreen>
           ],
         );
       },
+    );
+
+    if (desktop) return buildStatsBody(0);
+
+    return ScrolledHeaderColumn(
+      key: const ValueKey('mobile-tab-stats'),
+      header: (scrolled) => LettSubpageHeader(
+        title: tr('Статистика'),
+        scrolled: scrolled,
+        back: false,
+      ),
+      body: Builder(
+        builder: (scrollContext) =>
+            buildStatsBody(HeaderInset.of(scrollContext)),
+      ),
     );
   }
 

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:letthub_sdk/letthub_sdk.dart';
 
 import 'l10n.dart';
+import 'local_images.dart';
 
 class LettListSecureStorage implements SessionStorage {
   LettListSecureStorage({
@@ -244,6 +245,65 @@ class LettHubSyncAdapter {
       _client.updateCurrentDevice(name: name);
 
   Future<PairCode> createPairCode() => _client.createPairCode();
+
+  Future<List<DocInfo>> listDocs() => _client.listDocs();
+
+  Future<Uint8List?> downloadLocalImage(String docName) async {
+    late final DocPayload fetched;
+    try {
+      fetched = await _client.getDoc(docName);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) return null;
+      rethrow;
+    }
+    final doc = fetched.doc;
+    if (doc is! Map) return null;
+    final rawData = doc['data'];
+    if (rawData is! String || rawData.isEmpty) return null;
+    final Uint8List bytes;
+    try {
+      bytes = base64Decode(rawData);
+    } on FormatException {
+      return null;
+    }
+    if (LocalImageStore.detectExtension(bytes) == null) return null;
+    return bytes;
+  }
+
+  Future<bool> uploadLocalImage({
+    required String docName,
+    required String uri,
+    required Uint8List bytes,
+    required String mime,
+  }) async {
+    try {
+      await _client.putDoc(
+        name: docName,
+        doc: {
+          'v': 1,
+          'uri': uri,
+          'mime': mime,
+          'data': base64Encode(bytes),
+        },
+        ifMatchVersion: 0,
+        gzipBody: true,
+      );
+      return true;
+    } on ApiException catch (e) {
+      if (e.statusCode == 409) return true;
+      if (e.statusCode == 413) return false;
+      rethrow;
+    }
+  }
+
+  Future<void> deleteDocQuietly(String docName, int version) async {
+    try {
+      await _client.deleteDoc(name: docName, ifMatchVersion: version);
+    } on ApiException catch (e) {
+      if (e.statusCode == 404 || e.statusCode == 409) return;
+      rethrow;
+    }
+  }
 
   Future<LettHubSyncOutcome> syncRecords({
     required int? cachedVersion,

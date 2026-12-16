@@ -69,7 +69,13 @@ void main() {
       await tester.tapAt(last.bottomRight - const Offset(14, 14));
       await tester.pumpAndSettle();
       expect(tester.widget<LettListTabs>(tabs).selectedIndex, 3);
-      expect(find.text('ЕЩЁ'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(LettSubpageHeader),
+          matching: find.text('Ещё'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Сервер'), findsNothing);
       expect(find.text('Профиль'), findsOneWidget);
       await tester.tap(find.text('Профиль'));
@@ -235,6 +241,10 @@ void main() {
         everyElement(theme.ground),
       );
       expect(tester.getRect(find.byType(BackButton)).left, kPageGutter);
+      expect(
+        tester.widget<AnimatedContainer>(pills.last).padding?.horizontal,
+        kTextInset * 2,
+      );
       await tester.drag(find.byType(ListView), const Offset(0, -36));
       await tester.pumpAndSettle();
       final midColor = (tester.widget<AnimatedContainer>(pills.first).decoration
@@ -252,6 +262,10 @@ void main() {
             .widgetList<AnimatedContainer>(pills)
             .map((pill) => (pill.decoration as BoxDecoration).color),
         everyElement(isNot(theme.ground)),
+      );
+      expect(
+        tester.widget<AnimatedContainer>(pills.last).padding?.horizontal,
+        greaterThan(24.0),
       );
       await tester.drag(find.byType(ListView), const Offset(0, 340));
       await tester.pumpAndSettle();
@@ -936,6 +950,8 @@ void main() {
       await tester.pumpWidget(LettListApp(library: library, forceDesktop: false));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('Просмотрено').first);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Просмотрено').first);
       await tester.pumpAndSettle();
       expect(find.text('По порядку'), findsOneWidget);
@@ -1032,6 +1048,164 @@ void main() {
         library.titleRatingCriteria(library.title('en-t1')!)['plot'],
         isNotNull,
       );
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      library.dispose();
+      folder.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets(
+    'mobile tabs use floating scroll headers and edge-to-edge horizontal queue filters',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final folder = Directory.systemTemp.createTempSync(
+        'lettlist-mobile-headers-',
+      );
+      final file = File('${folder.path}/library.json');
+      final library = _ScreenLibrary(file);
+      await tester.runAsync(library.load);
+      for (var i = 1; i <= 14; i++) {
+        library.putTitle({
+          ...newTitle('Аниме $i'),
+          'Id': 'mob-scroll-$i',
+          'Kind': 'Аниме',
+        });
+      }
+      library.putTask({'Id': 'mob-task-1', 'Name': 'Задача для проверки'});
+
+      await tester.pumpWidget(LettListApp(library: library, forceDesktop: false));
+      await tester.pumpAndSettle();
+
+      final ground = themeById(library.themeId).ground;
+      final headerFinder = find.byType(LettSubpageHeader);
+      final pillsFinder = find.descendant(
+        of: headerFinder,
+        matching: find.byType(AnimatedContainer),
+      );
+
+      void expectHeaderAtRest() {
+        expect(headerFinder, findsOneWidget);
+        expect(
+          find.descendant(of: headerFinder, matching: find.byType(BackButton)),
+          findsNothing,
+        );
+        final pills = tester.widgetList<AnimatedContainer>(pillsFinder);
+        expect(pills, isNotEmpty);
+        for (final widget in pills) {
+          expect((widget.decoration as BoxDecoration?)?.color, ground);
+        }
+      }
+
+      expect(find.byType(ScrolledHeaderColumn), findsOneWidget);
+      expectHeaderAtRest();
+      final titlePillFinder = find.ancestor(
+        of: find.descendant(
+          of: headerFinder,
+          matching: find.text('Очередь просмотра'),
+        ),
+        matching: find.byType(AnimatedContainer),
+      );
+      expect(
+        tester.widget<AnimatedContainer>(titlePillFinder).padding?.horizontal,
+        kTextInset * 2,
+      );
+
+      final horizontalScrolls = find.byWidgetPredicate(
+        (w) =>
+            w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+      );
+      final scrollCount = horizontalScrolls.evaluate().length;
+      expect(scrollCount, greaterThanOrEqualTo(2));
+      for (var i = 0; i < scrollCount; i++) {
+        final rect = tester.getRect(horizontalScrolls.at(i));
+        expect(rect.left, 0);
+        expect(rect.right, 360);
+      }
+
+      await tester.ensureVisible(find.text('Просмотрено').first);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.text('Просмотрено').first).right,
+        lessThanOrEqualTo(360),
+      );
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
+      await tester.pumpAndSettle();
+      final scrolledPills = tester.widgetList<AnimatedContainer>(pillsFinder);
+      expect(scrolledPills, isNotEmpty);
+      for (final widget in scrolledPills) {
+        expect((widget.decoration as BoxDecoration?)?.color, isNot(ground));
+      }
+      expect(
+        tester.widget<AnimatedContainer>(titlePillFinder).padding?.horizontal,
+        greaterThan(24.0),
+      );
+
+      for (final label in const ['Дела', 'Статистика', 'Ещё']) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(LettListTabs),
+            matching: find.text(label),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expectHeaderAtRest();
+      }
+
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox());
+      library.dispose();
+      folder.deleteSync(recursive: true);
+    },
+  );
+
+  testWidgets(
+    'Ukrainian localization switches Settings and DesktopShell UI cleanly',
+    (tester) async {
+      addTearDown(() => LettL10n.setLanguageMode('ru'));
+      tester.view.physicalSize = const Size(1180, 840);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final folder = Directory.systemTemp.createTempSync('lettlist-l10n-uk-');
+      final file = File('${folder.path}/library.json');
+      final library = _ScreenLibrary(file);
+      await tester.runAsync(library.load);
+      library.putTitle({
+        ...newTitle('Тест української'),
+        'Id': 'uk-t1',
+        'Kind': 'Аниме',
+      });
+
+      await tester.pumpWidget(LettListApp(library: library, forceDesktop: true));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Меню'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Настройки'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Українська'));
+      await tester.tap(find.text('Українська'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Налаштування'), findsOneWidget);
+      expect(find.text('МОВА'), findsOneWidget);
+      expect(find.text('Черга'), findsOneWidget);
+      expect(find.text('Справи'), findsOneWidget);
+      expect(find.text('Статистика'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Назад'));
+      await tester.pumpAndSettle();
+      expect(find.text('Черга перегляду'), findsOneWidget);
+      expect(find.text('Додати тайтл'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox());

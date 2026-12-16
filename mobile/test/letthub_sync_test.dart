@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:letthub_sdk/letthub_sdk.dart';
 import 'package:lettlist/letthub_sheet.dart';
 import 'package:lettlist/library.dart';
+import 'package:lettlist/local_images.dart';
 import 'package:lettlist/main.dart';
 import 'package:lettlist/profile_section.dart';
 import 'package:lettlist/themes.dart';
@@ -895,4 +896,747 @@ void main() {
       dir.deleteSync(recursive: true);
     },
   );
+
+  group('Local image sync over LettHub', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+    });
+
+    Uint8List build2x2Bmp() {
+      // 2x2 24-bit uncompressed BMP: 14-byte file header + 40-byte DIB header + 16-byte pixel data = 70 bytes.
+      return Uint8List.fromList([
+        // BITMAPFILEHEADER (14 bytes)
+        0x42, 0x4D, // 'BM'
+        70, 0, 0, 0, // bfSize = 70
+        0, 0, 0, 0, // bfReserved1, bfReserved2
+        54, 0, 0, 0, // bfOffBits = 54
+        // BITMAPINFOHEADER (40 bytes)
+        40, 0, 0, 0, // biSize = 40
+        2, 0, 0, 0, // biWidth = 2
+        2, 0, 0, 0, // biHeight = 2
+        1, 0, // biPlanes = 1
+        24, 0, // biBitCount = 24
+        0, 0, 0, 0, // biCompression = BI_RGB (0)
+        16, 0, 0, 0, // biSizeImage = 16
+        0x13, 0x0B, 0, 0, // biXPelsPerMeter
+        0x13, 0x0B, 0, 0, // biYPelsPerMeter
+        0, 0, 0, 0, // biClrUsed
+        0, 0, 0, 0, // biClrImportant
+        // Pixel data: 2 rows * (2 * 3 bytes + 2 padding bytes) = 16 bytes
+        0xFF, 0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00,
+      ]);
+    }
+
+    Map<String, dynamic> decodeRequestBody(http.Request req) {
+      final encoding =
+          req.headers['Content-Encoding'] ?? req.headers['content-encoding'];
+      final raw = encoding == 'gzip'
+          ? utf8.decode(gzip.decode(req.bodyBytes))
+          : req.body;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    }
+
+    test(
+      'banner sync PC -> Mobile including BMP compression & 304 Not Modified',
+      () async {
+        final dirA = Directory.systemTemp.createTempSync('lettlist-img-pc-');
+        final dirB = Directory.systemTemp.createTempSync('lettlist-img-mob-');
+        addTearDown(() {
+          if (dirA.existsSync()) dirA.deleteSync(recursive: true);
+          if (dirB.existsSync()) dirB.deleteSync(recursive: true);
+        });
+
+        final remoteDocs =
+            <String, ({int version, int updatedAt, Map<String, dynamic> doc})>{};
+        var libraryVersion = 0;
+        var sawLibraryNotModified = false;
+
+        final mock = MockClient((req) async {
+          if (req.method == 'GET' && req.url.path == '/api/me') {
+            return _jsonResp({
+              'id': 'u1',
+              'username': 'alice',
+              'displayName': 'Алиса',
+              'avatarRev': 0,
+              'localSyncKey': 'sync1',
+              'createdAt': 1_700_000_000_000,
+            });
+          }
+          if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+            return _jsonResp({
+              'accessToken': 'lh_at_img_test',
+              'accessExpiresAt':
+                  DateTime.now().millisecondsSinceEpoch + 900_000,
+              'refreshToken': 'lh_rt_img_test',
+              'refreshExpiresAt':
+                  DateTime.now().millisecondsSinceEpoch + 3_600_000,
+              'user': {
+                'id': 'u1',
+                'username': 'alice',
+                'displayName': 'Алиса',
+                'avatarRev': 0,
+                'localSyncKey': 'sync1',
+                'createdAt': 1_700_000_000_000,
+              },
+              'device': {
+                'id': 'd1',
+                'name': 'LettList',
+                'platform': 'windows',
+                'lastSeen': 1_700_000_000_000,
+              },
+            });
+          }
+          if (req.method == 'GET' && req.url.path == '/api/devices') {
+            return _jsonResp(<Object>[]);
+          }
+          if (req.method == 'GET' &&
+              req.url.path == '/api/data/lettlist/docs') {
+            return _jsonResp({
+              'docs': [
+                for (final e in remoteDocs.entries)
+                  {
+                    'name': e.key,
+                    'version': e.value.version,
+                    'size': jsonEncode(e.value.doc).length,
+                    'updatedAt': e.value.updatedAt,
+                  },
+              ],
+            });
+          }
+          const docsPrefix = '/api/data/lettlist/docs/';
+          if (req.url.path.startsWith(docsPrefix)) {
+            final name = Uri.decodeComponent(
+              req.url.path.substring(docsPrefix.length),
+            );
+            if (req.method == 'GET') {
+              final existing = remoteDocs[name];
+              if (name == 'library' &&
+                  existing != null &&
+                  existing.version > 0 &&
+                  req.headers['If-None-Match'] == '"${existing.version}"') {
+                sawLibraryNotModified = true;
+                return http.Response('', 304);
+              }
+              if (existing == null) {
+                return _jsonResp({'error': 'not_found'}, 404);
+              }
+              return _jsonResp({
+                'version': existing.version,
+                'updatedAt': existing.updatedAt,
+                'doc': existing.doc,
+              });
+            }
+            if (req.method == 'PUT') {
+              final payload = decodeRequestBody(req);
+              final existing = remoteDocs[name];
+              final expectedMatch = existing == null
+                  ? '"0"'
+                  : '"${existing.version}"';
+              if (req.headers['If-Match'] != expectedMatch) {
+                return _jsonResp({
+                  'error': 'conflict',
+                  'version': existing?.version ?? 0,
+                }, 409);
+              }
+              final nextVersion = (existing?.version ?? 0) + 1;
+              remoteDocs[name] = (
+                version: nextVersion,
+                updatedAt: DateTime.now().millisecondsSinceEpoch,
+                doc: (payload['doc'] as Map).cast<String, dynamic>(),
+              );
+              if (name == 'library') {
+                libraryVersion = nextVersion;
+              }
+              return _jsonResp({'version': nextVersion});
+            }
+            if (req.method == 'DELETE') {
+              final existing = remoteDocs[name];
+              if (existing == null) {
+                return _jsonResp({'error': 'not_found'}, 404);
+              }
+              if (req.headers['If-Match'] != '"${existing.version}"') {
+                return _jsonResp({
+                  'error': 'conflict',
+                  'version': existing.version,
+                }, 409);
+              }
+              remoteDocs.remove(name);
+              return http.Response('', 204);
+            }
+          }
+          return _jsonResp({'error': 'not_found'}, 404);
+        });
+
+        // Part 1: PC saves BMP (converted to PNG locally) + legacy BMP on disk and uploads.
+        LocalImageStore.configure(dirA);
+        final libA = MobileLibrary(
+          File('${dirA.path}/library.json'),
+          hubStorage: MemorySessionStorage(),
+          hubHttpClient: mock,
+          persist: false,
+        );
+        await libA.load();
+
+        final bmpBytes = build2x2Bmp();
+        final savedUri = await LocalImageStore.saveBytes(
+          bmpBytes,
+          bucket: 'banners',
+        );
+        expect(savedUri, isNotNull);
+        expect(savedUri, startsWith('local://banners/'));
+        expect(savedUri, endsWith('.png'));
+
+        const legacyBmpUri = 'local://banners/107a592c2b8e2aaf.bmp';
+        final legacyFile = File(
+          '${dirA.path}/banners/107a592c2b8e2aaf.bmp',
+        );
+        legacyFile.parent.createSync(recursive: true);
+        legacyFile.writeAsBytesSync(bmpBytes);
+
+        libA.putTask({
+          'Id': 't_bmp',
+          'Name': 'Banner Task',
+          'Done': false,
+          'Due': 0,
+          'FocusMinutes': 25,
+          'CoverUrl': legacyBmpUri,
+        });
+
+        await libA.loginLettHub(
+          username: 'alice',
+          password: 'StrongPassword123',
+          serverUrl: 'https://hub.lettcups.top',
+        );
+        expect(libraryVersion, 1);
+
+        final remoteImg = remoteDocs['img.banners.107a592c2b8e2aaf.bmp'];
+        expect(remoteImg, isNotNull);
+        final encodedData = remoteImg!.doc['data'] as String?;
+        expect(encodedData, isNotNull);
+        expect(encodedData, isNotEmpty);
+        final uploadedBytes = base64Decode(encodedData!);
+        expect(LocalImageStore.detectExtension(uploadedBytes), 'png');
+
+        // Part 2: Mobile downloads banner on login, then re-downloads even on 304 Not Modified.
+        final libB = MobileLibrary(
+          File('${dirB.path}/library.json'),
+          hubStorage: MemorySessionStorage(),
+          hubHttpClient: mock,
+          persist: false,
+        );
+        await libB.load();
+
+        final changesBeforeDownload = LocalImageStore.changes.value;
+        await libB.loginLettHub(
+          username: 'alice',
+          password: 'StrongPassword123',
+          serverUrl: 'https://hub.lettcups.top',
+        );
+        final downloadedFile = LocalImageStore.resolveExisting(
+          legacyBmpUri,
+          root: dirB,
+        );
+        expect(downloadedFile, isNotNull);
+        expect(
+          LocalImageStore.changes.value,
+          greaterThan(changesBeforeDownload),
+        );
+
+        // Delete local file on Mobile and sync again -> library returns 304, banner still re-downloads.
+        downloadedFile!.deleteSync();
+        expect(
+          LocalImageStore.resolveExisting(legacyBmpUri, root: dirB),
+          isNull,
+        );
+        final changesBefore304 = LocalImageStore.changes.value;
+        await libB.sync();
+        expect(sawLibraryNotModified, isTrue);
+        expect(
+          LocalImageStore.resolveExisting(legacyBmpUri, root: dirB),
+          isNotNull,
+        );
+        expect(LocalImageStore.changes.value, greaterThan(changesBefore304));
+
+        libB.dispose();
+        libA.dispose();
+      },
+    );
+
+    test('banner quota 413 does not break main library sync', () async {
+      final dir = Directory.systemTemp.createTempSync('lettlist-img-413-');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      const bannerUri = 'local://banners/1111222233334444.png';
+      final bannerFile = File('${dir.path}/banners/1111222233334444.png');
+      bannerFile.parent.createSync(recursive: true);
+      bannerFile.writeAsBytesSync(samplePng);
+
+      var imgPutAttempted = false;
+      var libraryUploaded = false;
+
+      final mock = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path == '/api/me') {
+          return _jsonResp({
+            'id': 'u1',
+            'username': 'alice',
+            'displayName': 'Алиса',
+            'avatarRev': 0,
+            'localSyncKey': 'sync1',
+            'createdAt': 1_700_000_000_000,
+          });
+        }
+        if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+          return _jsonResp({
+            'accessToken': 'lh_at_413_test',
+            'accessExpiresAt': DateTime.now().millisecondsSinceEpoch + 900_000,
+            'refreshToken': 'lh_rt_413_test',
+            'refreshExpiresAt':
+                DateTime.now().millisecondsSinceEpoch + 3_600_000,
+            'user': {
+              'id': 'u1',
+              'username': 'alice',
+              'displayName': 'Алиса',
+              'avatarRev': 0,
+              'localSyncKey': 'sync1',
+              'createdAt': 1_700_000_000_000,
+            },
+            'device': {
+              'id': 'd1',
+              'name': 'LettList',
+              'platform': 'android',
+              'lastSeen': 1_700_000_000_000,
+            },
+          });
+        }
+        if (req.method == 'GET' && req.url.path == '/api/devices') {
+          return _jsonResp(<Object>[]);
+        }
+        if (req.method == 'GET' && req.url.path == '/api/data/lettlist/docs') {
+          return _jsonResp({'docs': <Object>[]});
+        }
+        if (req.method == 'GET' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          return _jsonResp({'error': 'not_found'}, 404);
+        }
+        if (req.method == 'PUT' &&
+            req.url.path == '/api/data/lettlist/docs/library') {
+          libraryUploaded = true;
+          return _jsonResp({'version': 1});
+        }
+        if (req.method == 'PUT' &&
+            req.url.path.startsWith('/api/data/lettlist/docs/img.banners.')) {
+          imgPutAttempted = true;
+          return _jsonResp({'error': 'quota_exceeded'}, 413);
+        }
+        return _jsonResp({'error': 'not_found'}, 404);
+      });
+
+      final lib = MobileLibrary(
+        File('${dir.path}/library.json'),
+        hubStorage: MemorySessionStorage(),
+        hubHttpClient: mock,
+        persist: false,
+      );
+      await lib.load();
+      lib.putTask({
+        'Id': 't_quota',
+        'Name': 'Quota Task',
+        'Done': false,
+        'Due': 0,
+        'FocusMinutes': 25,
+        'CoverUrl': bannerUri,
+      });
+
+      await lib.loginLettHub(
+        username: 'alice',
+        password: 'StrongPassword123',
+        serverUrl: 'https://hub.lettcups.top',
+      );
+
+      expect(imgPutAttempted, isTrue);
+      expect(libraryUploaded, isTrue);
+      expect(lib.online, isTrue);
+      expect(lib.syncError, isNull);
+      lib.dispose();
+    });
+
+    test(
+      'safe orphan GC deletes only old unreferenced img.* docs (> 10 min)',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('lettlist-img-gc-');
+        addTearDown(() {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+
+        const activeUri = 'local://banners/5555666677778888.png';
+        const activeDoc = 'img.banners.5555666677778888.png';
+        const oldOrphanDoc = 'img.banners.aaaa1111bbbb2222.png';
+        const recentOrphanDoc = 'img.banners.cccc3333dddd4444.png';
+
+        final activeFile = File('${dir.path}/banners/5555666677778888.png');
+        activeFile.parent.createSync(recursive: true);
+        activeFile.writeAsBytesSync(samplePng);
+
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final deletedDocs = <String>[];
+        var remoteLibrary = <String, dynamic>{'records': <String, String>{}};
+        var libraryVersion = 1;
+
+        final mock = MockClient((req) async {
+          if (req.method == 'GET' && req.url.path == '/api/me') {
+            return _jsonResp({
+              'id': 'u1',
+              'username': 'alice',
+              'displayName': 'Алиса',
+              'avatarRev': 0,
+              'localSyncKey': 'sync1',
+              'createdAt': 1_700_000_000_000,
+            });
+          }
+          if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+            return _jsonResp({
+              'accessToken': 'lh_at_gc_test',
+              'accessExpiresAt':
+                  DateTime.now().millisecondsSinceEpoch + 900_000,
+              'refreshToken': 'lh_rt_gc_test',
+              'refreshExpiresAt':
+                  DateTime.now().millisecondsSinceEpoch + 3_600_000,
+              'user': {
+                'id': 'u1',
+                'username': 'alice',
+                'displayName': 'Алиса',
+                'avatarRev': 0,
+                'localSyncKey': 'sync1',
+                'createdAt': 1_700_000_000_000,
+              },
+              'device': {
+                'id': 'd1',
+                'name': 'LettList',
+                'platform': 'android',
+                'lastSeen': 1_700_000_000_000,
+              },
+            });
+          }
+          if (req.method == 'GET' && req.url.path == '/api/devices') {
+            return _jsonResp(<Object>[]);
+          }
+          if (req.method == 'GET' &&
+              req.url.path == '/api/data/lettlist/docs') {
+            return _jsonResp({
+              'docs': [
+                {
+                  'name': activeDoc,
+                  'version': 1,
+                  'size': 256,
+                  'updatedAt': nowMs - 60 * 1000,
+                },
+                {
+                  'name': oldOrphanDoc,
+                  'version': 1,
+                  'size': 256,
+                  'updatedAt': nowMs - 30 * 60 * 1000,
+                },
+                {
+                  'name': recentOrphanDoc,
+                  'version': 1,
+                  'size': 256,
+                  'updatedAt': nowMs - 60 * 1000,
+                },
+                {
+                  'name': 'library',
+                  'version': libraryVersion,
+                  'size': 512,
+                  'updatedAt': nowMs - 60 * 60 * 1000,
+                },
+              ],
+            });
+          }
+          if (req.method == 'GET' &&
+              req.url.path == '/api/data/lettlist/docs/library') {
+            return _jsonResp({
+              'version': libraryVersion,
+              'updatedAt': nowMs,
+              'doc': remoteLibrary,
+            });
+          }
+          if (req.method == 'PUT' &&
+              req.url.path == '/api/data/lettlist/docs/library') {
+            final payload = decodeRequestBody(req);
+            remoteLibrary = (payload['doc'] as Map).cast<String, dynamic>();
+            libraryVersion++;
+            return _jsonResp({'version': libraryVersion});
+          }
+          const docsPrefix = '/api/data/lettlist/docs/';
+          if (req.method == 'DELETE' && req.url.path.startsWith(docsPrefix)) {
+            final name = Uri.decodeComponent(
+              req.url.path.substring(docsPrefix.length),
+            );
+            deletedDocs.add(name);
+            return http.Response('', 204);
+          }
+          return _jsonResp({'error': 'not_found'}, 404);
+        });
+
+        final lib = MobileLibrary(
+          File('${dir.path}/library.json'),
+          hubStorage: MemorySessionStorage(),
+          hubHttpClient: mock,
+          persist: false,
+        );
+        await lib.load();
+        lib.putTask({
+          'Id': 't_active',
+          'Name': 'Active Task',
+          'Done': false,
+          'Due': 0,
+          'FocusMinutes': 25,
+          'CoverUrl': activeUri,
+        });
+
+        await lib.loginLettHub(
+          username: 'alice',
+          password: 'StrongPassword123',
+          serverUrl: 'https://hub.lettcups.top',
+        );
+
+        expect(deletedDocs, [oldOrphanDoc]);
+        expect(deletedDocs, isNot(contains(recentOrphanDoc)));
+        expect(deletedDocs, isNot(contains('library')));
+        expect(deletedDocs, isNot(contains(activeDoc)));
+        lib.dispose();
+      },
+    );
+
+    test(
+      'active queue covers sync ahead of archive cover throttle',
+      () async {
+        final dirA = Directory.systemTemp.createTempSync('lettlist-prio-a-');
+        final dirB = Directory.systemTemp.createTempSync('lettlist-prio-b-');
+        addTearDown(() {
+          if (dirA.existsSync()) dirA.deleteSync(recursive: true);
+          if (dirB.existsSync()) dirB.deleteSync(recursive: true);
+        });
+
+        final remoteDocs =
+            <String, ({int version, int updatedAt, Map<String, dynamic> doc})>{};
+        final uploadedDocs = <String>[];
+
+        final mock = MockClient((req) async {
+          if (req.method == 'GET' && req.url.path == '/api/me') {
+            return _jsonResp({
+              'id': 'u1',
+              'username': 'alice',
+              'displayName': 'Алиса',
+              'avatarRev': 0,
+              'localSyncKey': 'sync1',
+              'createdAt': 1_700_000_000_000,
+            });
+          }
+          if (req.method == 'POST' && req.url.path == '/api/auth/login') {
+            return _jsonResp({
+              'accessToken': 'lh_at_prio_test',
+              'accessExpiresAt':
+                  DateTime.now().millisecondsSinceEpoch + 900_000,
+              'refreshToken': 'lh_rt_prio_test',
+              'refreshExpiresAt':
+                  DateTime.now().millisecondsSinceEpoch + 3_600_000,
+              'user': {
+                'id': 'u1',
+                'username': 'alice',
+                'displayName': 'Алиса',
+                'avatarRev': 0,
+                'localSyncKey': 'sync1',
+                'createdAt': 1_700_000_000_000,
+              },
+              'device': {
+                'id': 'd1',
+                'name': 'LettList',
+                'platform': 'windows',
+                'lastSeen': 1_700_000_000_000,
+              },
+            });
+          }
+          if (req.method == 'GET' && req.url.path == '/api/devices') {
+            return _jsonResp(<Object>[]);
+          }
+          if (req.method == 'GET' &&
+              req.url.path == '/api/data/lettlist/docs') {
+            return _jsonResp({
+              'docs': [
+                for (final e in remoteDocs.entries)
+                  {
+                    'name': e.key,
+                    'version': e.value.version,
+                    'size': jsonEncode(e.value.doc).length,
+                    'updatedAt': e.value.updatedAt,
+                  },
+              ],
+            });
+          }
+          const docsPrefix = '/api/data/lettlist/docs/';
+          if (req.url.path.startsWith(docsPrefix)) {
+            final name = Uri.decodeComponent(
+              req.url.path.substring(docsPrefix.length),
+            );
+            if (req.method == 'GET') {
+              final existing = remoteDocs[name];
+              if (existing == null) {
+                return _jsonResp({'error': 'not_found'}, 404);
+              }
+              return _jsonResp({
+                'version': existing.version,
+                'updatedAt': existing.updatedAt,
+                'doc': existing.doc,
+              });
+            }
+            if (req.method == 'PUT') {
+              final payload = decodeRequestBody(req);
+              final existing = remoteDocs[name];
+              final expectedMatch = existing == null
+                  ? '"0"'
+                  : '"${existing.version}"';
+              if (req.headers['If-Match'] != expectedMatch) {
+                return _jsonResp({
+                  'error': 'conflict',
+                  'version': existing?.version ?? 0,
+                }, 409);
+              }
+              final nextVersion = (existing?.version ?? 0) + 1;
+              remoteDocs[name] = (
+                version: nextVersion,
+                updatedAt: DateTime.now().millisecondsSinceEpoch,
+                doc: (payload['doc'] as Map).cast<String, dynamic>(),
+              );
+              uploadedDocs.add(name);
+              return _jsonResp({'version': nextVersion});
+            }
+            if (req.method == 'DELETE') {
+              final existing = remoteDocs[name];
+              if (existing == null) {
+                return _jsonResp({'error': 'not_found'}, 404);
+              }
+              if (req.headers['If-Match'] != '"${existing.version}"') {
+                return _jsonResp({
+                  'error': 'conflict',
+                  'version': existing.version,
+                }, 409);
+              }
+              remoteDocs.remove(name);
+              return http.Response('', 204);
+            }
+          }
+          return _jsonResp({'error': 'not_found'}, 404);
+        });
+
+        LocalImageStore.configure(dirA);
+        final libA = MobileLibrary(
+          File('${dirA.path}/library.json'),
+          hubStorage: MemorySessionStorage(),
+          hubHttpClient: mock,
+          persist: false,
+        );
+        await libA.load();
+
+        final archiveUris = <String>[];
+        for (var i = 0; i < 30; i++) {
+          final hex = i.toRadixString(16).padLeft(16, '0');
+          final uri = 'local://covers/$hex.png';
+          archiveUris.add(uri);
+          final coverFile = File('${dirA.path}/covers/$hex.png');
+          coverFile.parent.createSync(recursive: true);
+          coverFile.writeAsBytesSync(samplePng);
+          final id = 'done-${i.toString().padLeft(2, '0')}';
+          libA.putTitleWithStatus({
+            ...newTitle('Archive $i'),
+            'Id': id,
+            'Poster': uri,
+          }, 'done');
+        }
+
+        const activeHex = 'ffff000011112222';
+        const activeUri = 'local://covers/$activeHex.png';
+        const activeDocName = 'img.covers.$activeHex.png';
+        final activeFile = File('${dirA.path}/covers/$activeHex.png');
+        activeFile.parent.createSync(recursive: true);
+        activeFile.writeAsBytesSync(samplePng);
+        libA.putTitleWithStatus({
+          ...newTitle('Active Watch'),
+          'Id': 'watch-1',
+          'Poster': activeUri,
+        }, 'watching');
+
+        await libA.loginLettHub(
+          username: 'alice',
+          password: 'StrongPassword123',
+          serverUrl: 'https://hub.lettcups.top',
+        );
+
+        expect(remoteDocs.containsKey(activeDocName), isTrue);
+        final uploadedArchiveDocs = uploadedDocs
+            .where((d) => d.startsWith('img.covers.') && d != activeDocName)
+            .toList();
+        expect(uploadedArchiveDocs.length, lessThanOrEqualTo(24));
+        final remoteCoverDocsCount = remoteDocs.keys
+            .where((k) => k.startsWith('img.covers.'))
+            .length;
+        expect(remoteCoverDocsCount, lessThanOrEqualTo(25));
+
+        // Populate all 30 archive covers with newer timestamps than activeDocName
+        // so priority (not timestamp) guarantees activeUri downloads on pass 1.
+        final baseNow = DateTime.now().millisecondsSinceEpoch;
+        final activeEntry = remoteDocs[activeDocName]!;
+        remoteDocs[activeDocName] = (
+          version: activeEntry.version,
+          updatedAt: baseNow - 60_000,
+          doc: activeEntry.doc,
+        );
+        final encodedSample = base64Encode(samplePng);
+        for (var i = 0; i < archiveUris.length; i++) {
+          final docName = LocalImageStore.docNameForUri(archiveUris[i])!;
+          final existing = remoteDocs[docName];
+          remoteDocs[docName] = (
+            version: existing?.version ?? 1,
+            updatedAt: baseNow + i + 1000,
+            doc: existing?.doc ??
+                {
+                  'v': 1,
+                  'uri': archiveUris[i],
+                  'mime': 'image/png',
+                  'data': encodedSample,
+                },
+          );
+        }
+
+        final libB = MobileLibrary(
+          File('${dirB.path}/library.json'),
+          hubStorage: MemorySessionStorage(),
+          hubHttpClient: mock,
+          persist: false,
+        );
+        await libB.load();
+        await libB.loginLettHub(
+          username: 'alice',
+          password: 'StrongPassword123',
+          serverUrl: 'https://hub.lettcups.top',
+        );
+
+        expect(
+          LocalImageStore.resolveExisting(activeUri, root: dirB),
+          isNotNull,
+        );
+        final downloadedArchiveCount = archiveUris
+            .where(
+              (u) => LocalImageStore.resolveExisting(u, root: dirB) != null,
+            )
+            .length;
+        expect(downloadedArchiveCount, lessThanOrEqualTo(24));
+
+        libB.dispose();
+        libA.dispose();
+      },
+    );
+  });
 }

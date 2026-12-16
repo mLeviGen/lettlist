@@ -250,6 +250,7 @@ class MobileLibrary extends ChangeNotifier {
   String? _hubOwner;
   String? _pendingHubName;
   bool _hubAuthInProgress = false;
+  bool _mediaSyncInFlight = false;
   Future<CatalogAutofillResult?> Function(String name, String kind)?
   lookupMetadataOverride;
   File get _hubAvatarFile => File('${file.parent.path}/cache/avatar.bin');
@@ -342,6 +343,7 @@ class MobileLibrary extends ChangeNotifier {
       railCentered = stored['railCentered'] == true;
       language = switch (stored['language']) {
         'en' => 'en',
+        'uk' => 'uk',
         'system' => 'system',
         _ => 'ru',
       };
@@ -1442,6 +1444,8 @@ class MobileLibrary extends ChangeNotifier {
       if (outcome.notModified) {
         activeTransport = 'LettHub';
         lastSync = DateTime.now();
+        await _syncLocalImages(config);
+        if (_disposed || config != _config) return;
         if (!mapEquals(_baseline, _records)) _schedule();
         return;
       }
@@ -1458,6 +1462,9 @@ class MobileLibrary extends ChangeNotifier {
       lastSync = DateTime.now();
       if (changed || checkpoint || _profileIdPending) await _save();
       if (changed) unawaited(_alerts());
+      _notify();
+      await _syncLocalImages(config);
+      if (_disposed || config != _config) return;
       if (!mapEquals(visible, next)) _schedule();
     } on ApiException catch (e) {
       if (config == _config) {
@@ -1477,6 +1484,233 @@ class MobileLibrary extends ChangeNotifier {
       busy = false;
       if (config != _config) _schedule();
       _notify();
+    }
+  }
+
+  ({Set<String> banners, Set<String> activeCovers, Set<String> archiveCovers})
+  _collectReferencedLocalUris() {
+    final banners = <String>{};
+    final activeCovers = <String>{};
+    final archiveCovers = <String>{};
+    void collect(Object? raw, {required bool isArchive}) {
+      if (raw is! String) return;
+      final url = raw.trim();
+      if (!LocalImageStore.isLocalUri(url)) return;
+      if (url.startsWith('local://banners/')) {
+        banners.add(url);
+      } else if (url.startsWith('local://covers/')) {
+        if (isArchive) {
+          archiveCovers.add(url);
+        } else {
+          activeCovers.add(url);
+        }
+      }
+    }
+
+    for (final entry in _records.entries) {
+      final isTask = entry.key.startsWith('task/');
+      final isTitle = !isTask && entry.key.startsWith('title/');
+      if (!isTask && !isTitle) continue;
+      final Fields m;
+      try {
+        m = _decodedCache[entry.key] ??= fields(entry.value);
+      } on Object {
+        continue;
+      }
+      if (isTask) {
+        collect(m['CoverUrl'], isArchive: false);
+      } else {
+        final titleId = entry.key.substring('title/'.length);
+        final isArchive = status(titleId) == 'done';
+        collect(m['Poster'], isArchive: isArchive);
+        collect(m['Backdrop'], isArchive: isArchive);
+      }
+    }
+    archiveCovers.removeAll(activeCovers);
+    return (
+      banners: banners,
+      activeCovers: activeCovers,
+      archiveCovers: archiveCovers,
+    );
+  }
+
+  Future<void> _syncLocalImages(int config) async {
+    if (_mediaSyncInFlight || _disposed || config != _config || !_hub.connected) {
+      return;
+    }
+    final refs = _collectReferencedLocalUris();
+    if (refs.banners.isEmpty &&
+        refs.activeCovers.isEmpty &&
+        refs.archiveCovers.isEmpty) {
+      return;
+    }
+
+    const priorityQuotaCeiling = 26 * 1024 * 1024;
+    const archiveQuotaCeiling = 20 * 1024 * 1024;
+    const maxArchiveCoversPerPass = 24;
+    const orphanGraceMs = 10 * 60 * 1000;
+
+    _mediaSyncInFlight = true;
+    try {
+      final docs = await _hub.listDocs();
+      if (_disposed || config != _config) return;
+      final remoteByName = <String, DocInfo>{for (final d in docs) d.name: d};
+      var totalUsed = docs.fold<int>(0, (sum, d) => sum + d.size);
+
+      Future<void> syncDownloads(Set<String> uris, {int? maxCount}) async {
+        final sorted = uris.toList()
+          ..sort((a, b) {
+            final docA = LocalImageStore.docNameForUri(a);
+            final docB = LocalImageStore.docNameForUri(b);
+            final tsA = docA != null ? (remoteByName[docA]?.updatedAt ?? 0) : 0;
+            final tsB = docB != null ? (remoteByName[docB]?.updatedAt ?? 0) : 0;
+            final cmp = tsB.compareTo(tsA);
+            return cmp != 0 ? cmp : a.compareTo(b);
+          });
+        var downloads = 0;
+        for (final uri in sorted) {
+          if (_disposed || config != _config) return;
+          if (maxCount != null && downloads >= maxCount) break;
+          if (LocalImageStore.resolveExisting(uri, root: storageDirectory) !=
+              null) {
+            continue;
+          }
+          final docName = LocalImageStore.docNameForUri(uri);
+          if (docName == null || !remoteByName.containsKey(docName)) continue;
+          downloads++;
+          final bytes = await _hub.downloadLocalImage(docName);
+          if (_disposed || config != _config) return;
+          if (bytes != null) {
+            await LocalImageStore.writeSyncedBytes(
+              uri,
+              bytes,
+              root: storageDirectory,
+            );
+            if (_disposed || config != _config) return;
+          }
+        }
+      }
+
+      Future<void> syncUploads(
+        Set<String> uris, {
+        required String bucket,
+        required int quotaCeiling,
+        int? maxCount,
+      }) async {
+        final filesByUri = <String, File>{};
+        final mtimes = <String, int>{};
+        for (final uri in uris) {
+          final docName = LocalImageStore.docNameForUri(uri);
+          if (docName == null || remoteByName.containsKey(docName)) continue;
+          final file = LocalImageStore.resolveExisting(
+            uri,
+            root: storageDirectory,
+          );
+          if (file == null) continue;
+          filesByUri[uri] = file;
+          try {
+            mtimes[uri] = file.lastModifiedSync().millisecondsSinceEpoch;
+          } catch (_) {
+            mtimes[uri] = 0;
+          }
+        }
+        final sorted = filesByUri.keys.toList()
+          ..sort((a, b) {
+            final cmp = (mtimes[b] ?? 0).compareTo(mtimes[a] ?? 0);
+            return cmp != 0 ? cmp : a.compareTo(b);
+          });
+        var uploads = 0;
+        for (final uri in sorted) {
+          if (_disposed || config != _config) return;
+          if (maxCount != null && uploads >= maxCount) break;
+          final docName = LocalImageStore.docNameForUri(uri);
+          if (docName == null || remoteByName.containsKey(docName)) continue;
+          final file = filesByUri[uri]!;
+          final raw = await file.readAsBytes();
+          if (_disposed || config != _config) return;
+          final optimized = await LocalImageStore.optimizeBytes(
+            raw,
+            bucket: bucket,
+          );
+          if (_disposed || config != _config) return;
+          if (optimized == null) continue;
+          final est = (optimized.length * 4 ~/ 3) + 160;
+          if (totalUsed + est > quotaCeiling) continue;
+          final mime =
+              LocalImageStore.mimeForExtension(
+                LocalImageStore.detectExtension(optimized),
+              ) ??
+              'image/png';
+          uploads++;
+          final ok = await _hub.uploadLocalImage(
+            docName: docName,
+            uri: uri,
+            bytes: optimized,
+            mime: mime,
+          );
+          if (_disposed || config != _config) return;
+          if (ok) {
+            totalUsed += est;
+            remoteByName[docName] = DocInfo(
+              name: docName,
+              version: 1,
+              size: est,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            );
+          }
+        }
+      }
+
+      // Phase A: Banners (unthrottled, priorityQuotaCeiling).
+      await syncDownloads(refs.banners);
+      if (_disposed || config != _config) return;
+      await syncUploads(
+        refs.banners,
+        bucket: 'banners',
+        quotaCeiling: priorityQuotaCeiling,
+      );
+      if (_disposed || config != _config) return;
+
+      // Phase B: Active covers (watching/planned — unthrottled, priorityQuotaCeiling).
+      await syncDownloads(refs.activeCovers);
+      if (_disposed || config != _config) return;
+      await syncUploads(
+        refs.activeCovers,
+        bucket: 'covers',
+        quotaCeiling: priorityQuotaCeiling,
+      );
+      if (_disposed || config != _config) return;
+
+      // Phase C: Archive covers (done — throttled per pass, archiveQuotaCeiling).
+      await syncDownloads(refs.archiveCovers, maxCount: maxArchiveCoversPerPass);
+      if (_disposed || config != _config) return;
+      await syncUploads(
+        refs.archiveCovers,
+        bucket: 'covers',
+        quotaCeiling: archiveQuotaCeiling,
+        maxCount: maxArchiveCoversPerPass,
+      );
+      if (_disposed || config != _config) return;
+
+      // Phase D: Safe Orphan GC.
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      for (final doc in docs) {
+        if (_disposed || config != _config) return;
+        final uri = LocalImageStore.uriFromDocName(doc.name);
+        if (uri == null) continue;
+        if (refs.banners.contains(uri) ||
+            refs.activeCovers.contains(uri) ||
+            refs.archiveCovers.contains(uri)) {
+          continue;
+        }
+        if (nowMs - doc.updatedAt <= orphanGraceMs) continue;
+        await _hub.deleteDocQuietly(doc.name, doc.version);
+        if (_disposed || config != _config) return;
+      }
+    } catch (_) {
+      /* media sync is non-fatal */
+    } finally {
+      _mediaSyncInFlight = false;
     }
   }
 
@@ -1638,7 +1872,7 @@ class MobileLibrary extends ChangeNotifier {
           ? tr(kind)
           : trSeasonLabel(season);
       return part['Required'] == false
-          ? (LettL10n.isEn ? '$base · optional' : '$base · необязательно')
+          ? trOptionalPart(base)
           : base;
     }
     return season == 0
@@ -1657,7 +1891,7 @@ class MobileLibrary extends ChangeNotifier {
 
   void setLanguage(String value) {
     final next = switch (value) {
-      'en' || 'ru' || 'system' => value,
+      'en' || 'uk' || 'ru' || 'system' => value,
       _ => 'ru',
     };
     if (language == next && LettL10n.mode == next) return;
@@ -2245,7 +2479,7 @@ class MobileLibrary extends ChangeNotifier {
         .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
         .timeout(const Duration(seconds: 8));
     request.headers.contentType = ContentType.json;
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.0');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
     request.add(
       utf8.encode(
         jsonEncode({
@@ -2334,7 +2568,7 @@ class MobileLibrary extends ChangeNotifier {
       'limit': '6',
     });
     final request = await _client.getUrl(uri).timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.0');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode == 429) {
       await response.drain<void>().catchError((_) {});
@@ -2414,7 +2648,7 @@ class MobileLibrary extends ChangeNotifier {
   }) async {
     final uri = Uri.https('api.tvmaze.com', '/search/shows', {'q': searchTerm});
     final request = await _client.getUrl(uri).timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.0');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode == 429) {
       await response.drain<void>().catchError((_) {});
@@ -2449,7 +2683,7 @@ class MobileLibrary extends ChangeNotifier {
     final epReq = await _client
         .getUrl(Uri.https('api.tvmaze.com', '/shows/$showId/episodes'))
         .timeout(const Duration(seconds: 8));
-    epReq.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.0');
+    epReq.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
     final epRes = await epReq.close().timeout(const Duration(seconds: 8));
     final epBody = await readBody(epRes, timeout: const Duration(seconds: 8));
     if (epRes.statusCode != 200) return null;

@@ -19,10 +19,13 @@ import kotlin.math.min
 class MainActivity : FlutterActivity() {
     companion object {
         private const val REQUEST_PICK_AVATAR = 19
+        private const val REQUEST_PICK_IMAGE = 20
         private const val MAX_AVATAR_BYTES = 256 * 1024
+        private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
     }
 
     private var pendingAvatarResult: MethodChannel.Result? = null
+    private var pendingImageResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -66,6 +69,24 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "pickImage" -> {
+                        if (pendingImageResult != null) {
+                            result.error("busy", "Выбор изображения уже открыт", null)
+                        } else {
+                            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                type = "image/*"
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                            }
+                            pendingImageResult = result
+                            try {
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, REQUEST_PICK_IMAGE)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                pendingImageResult = null
+                                result.error("picker", "Выбор изображения недоступен на этом устройстве", null)
+                            }
+                        }
+                    }
                     "enableAlerts" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -93,27 +114,67 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode != REQUEST_PICK_AVATAR) {
-            super.onActivityResult(requestCode, resultCode, data)
-            return
-        }
-        val pending = pendingAvatarResult ?: return
-        pendingAvatarResult = null
-        val uri = data?.data
-        if (resultCode != Activity.RESULT_OK || uri == null) {
-            pending.success(null)
-            return
-        }
-        Thread {
-            try {
-                val bytes = prepareAvatar(uri)
-                runOnUiThread { pending.success(bytes) }
-            } catch (ex: Exception) {
-                runOnUiThread {
-                    pending.error("avatar", ex.message ?: "Не удалось обработать изображение", null)
+        when (requestCode) {
+            REQUEST_PICK_AVATAR -> {
+                val pending = pendingAvatarResult ?: return
+                pendingAvatarResult = null
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    pending.success(null)
+                    return
                 }
+                Thread {
+                    try {
+                        val bytes = prepareAvatar(uri)
+                        runOnUiThread { pending.success(bytes) }
+                    } catch (ex: Exception) {
+                        runOnUiThread {
+                            pending.error("avatar", ex.message ?: "Не удалось обработать изображение", null)
+                        }
+                    }
+                }.start()
             }
-        }.start()
+            REQUEST_PICK_IMAGE -> {
+                val pending = pendingImageResult ?: return
+                pendingImageResult = null
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    pending.success(null)
+                    return
+                }
+                Thread {
+                    try {
+                        val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            while (out.size() <= MAX_IMAGE_BYTES) {
+                                val remaining = (MAX_IMAGE_BYTES + 1) - out.size()
+                                val read = input.read(buf, 0, min(buf.size, remaining))
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                            }
+                            out.toByteArray()
+                        }
+                        if (bytes == null || bytes.isEmpty()) {
+                            runOnUiThread {
+                                pending.error("image", "Не удалось прочитать изображение", null)
+                            }
+                        } else if (bytes.size > MAX_IMAGE_BYTES) {
+                            runOnUiThread {
+                                pending.error("image", "Изображение превышает 10 МиБ", null)
+                            }
+                        } else {
+                            runOnUiThread { pending.success(bytes) }
+                        }
+                    } catch (ex: Exception) {
+                        runOnUiThread {
+                            pending.error("image", ex.message ?: "Не удалось прочитать изображение", null)
+                        }
+                    }
+                }.start()
+            }
+            else -> super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     private fun prepareAvatar(uri: Uri): ByteArray {

@@ -1,5 +1,9 @@
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 
 import 'library.dart';
@@ -11,8 +15,17 @@ class LocalImageStore {
   LocalImageStore._();
 
   static const int _maxBytes = 10 * 1024 * 1024;
+  static const int maxBannerSyncBytes = 600 * 1024;
+  static const int maxCoverSyncBytes = 220 * 1024;
+  static const int hardMaxSyncBytes = 2 * 1024 * 1024;
+
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
   static final RegExp _uriPattern = RegExp(
     r'^local://(covers|banners)/([a-f0-9]{16}\.(?:png|jpg|webp|bmp))$',
+  );
+  static final RegExp _docNamePattern = RegExp(
+    r'^img\.(covers|banners)\.([a-f0-9]{16}\.(?:png|jpg|webp|bmp))$',
   );
 
   static Directory? _rootDir;
@@ -24,13 +37,46 @@ class LocalImageStore {
   static bool isLocalUri(String? value) =>
       value != null && _uriPattern.hasMatch(value.trim());
 
-  static File? resolve(String? uri) {
-    final root = _rootDir;
+  static File? resolve(String? uri, {Directory? root}) {
+    final resolvedRoot = root ?? _rootDir;
     final trimmed = uri?.trim() ?? '';
-    if (root == null) return null;
+    if (resolvedRoot == null) return null;
     final match = _uriPattern.firstMatch(trimmed);
     if (match == null) return null;
-    return File('${root.path}/${match[1]}/${match[2]}');
+    return File('${resolvedRoot.path}/${match[1]}/${match[2]}');
+  }
+
+  static File? resolveExisting(String? uri, {Directory? root}) {
+    final file = resolve(uri, root: root);
+    if (file != null && file.existsSync()) return file;
+    return null;
+  }
+
+  static String? docNameForUri(String uri) {
+    final match = _uriPattern.firstMatch(uri.trim());
+    if (match == null) return null;
+    return 'img.${match[1]}.${match[2]}';
+  }
+
+  static String? uriFromDocName(String docName) {
+    final match = _docNamePattern.firstMatch(docName.trim());
+    if (match == null) return null;
+    return 'local://${match[1]}/${match[2]}';
+  }
+
+  static String? mimeForExtension(String? ext) {
+    switch (ext?.trim().toLowerCase()) {
+      case 'png':
+        return 'image/png';
+      case 'jpg':
+        return 'image/jpeg';
+      case 'webp':
+        return 'image/webp';
+      case 'bmp':
+        return 'image/bmp';
+      default:
+        return null;
+    }
   }
 
   static String? detectExtension(Uint8List bytes) {
@@ -79,6 +125,103 @@ class LocalImageStore {
         '${h2.toRadixString(16).padLeft(8, '0')}';
   }
 
+  static void _evictFromImageCache(File target) {
+    try {
+      PaintingBinding.instance.imageCache.evict(FileImage(target));
+    } catch (_) {
+      // Ignore in non-widget tests where PaintingBinding is not initialized.
+    }
+  }
+
+  static Future<void> _writeAtomic(File target, Uint8List bytes) async {
+    await target.parent.create(recursive: true);
+    final temp = File(
+      '${target.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    await temp.writeAsBytes(bytes, flush: true);
+    await temp.rename(target.path);
+  }
+
+  static Future<Uint8List?> optimizeBytes(
+    Uint8List bytes, {
+    required String bucket,
+    int? maxBytes,
+  }) async {
+    final limit =
+        maxBytes ?? (bucket == 'banners' ? maxBannerSyncBytes : maxCoverSyncBytes);
+    final ext = detectExtension(bytes);
+    if (ext == null) return null;
+    if (ext != 'bmp' && bytes.length <= limit) return bytes;
+
+    int origWidth;
+    ui.Codec? probeCodec;
+    ui.FrameInfo? probeFrame;
+    try {
+      probeCodec = await ui.instantiateImageCodec(bytes);
+      probeFrame = await probeCodec.getNextFrame();
+      origWidth = probeFrame.image.width;
+    } catch (_) {
+      return bytes.length <= hardMaxSyncBytes ? bytes : null;
+    } finally {
+      probeFrame?.image.dispose();
+      probeCodec?.dispose();
+    }
+
+    if (origWidth <= 0) {
+      return bytes.length <= hardMaxSyncBytes ? bytes : null;
+    }
+
+    final rawTargets =
+        bucket == 'banners' ? const [960, 720, 560, 420] : const [360, 280, 220];
+    final targets = <int>[];
+    for (final w in rawTargets) {
+      final clamped = math.min(w, origWidth);
+      if (clamped > 0 && !targets.contains(clamped)) {
+        targets.add(clamped);
+      }
+    }
+
+    Uint8List? smallest;
+    for (final w in targets) {
+      ui.Codec? codec;
+      ui.FrameInfo? frame;
+      try {
+        codec = await ui.instantiateImageCodec(
+          bytes,
+          targetWidth: w == origWidth ? null : w,
+        );
+        frame = await codec.getNextFrame();
+        final byteData = await frame.image.toByteData(
+          format: ui.ImageByteFormat.png,
+        );
+        if (byteData == null) continue;
+        final png = byteData.buffer.asUint8List(
+          byteData.offsetInBytes,
+          byteData.lengthInBytes,
+        );
+        if (png.length <= limit) return png;
+        if (smallest == null || png.length < smallest.length) {
+          smallest = png;
+        }
+      } catch (_) {
+        // Continue trying smaller widths if decode/encode fails.
+      } finally {
+        frame?.image.dispose();
+        codec?.dispose();
+      }
+    }
+
+    if (smallest != null && smallest.length <= hardMaxSyncBytes) {
+      if (ext != 'bmp' &&
+          bytes.length <= hardMaxSyncBytes &&
+          smallest.length >= bytes.length) {
+        return bytes;
+      }
+      return smallest;
+    }
+    return bytes.length <= hardMaxSyncBytes ? bytes : null;
+  }
+
   static Future<String?> saveBytes(
     Uint8List bytes, {
     required String bucket,
@@ -86,22 +229,48 @@ class LocalImageStore {
     if (bucket != 'covers' && bucket != 'banners') {
       throw ArgumentError.value(bucket, 'bucket');
     }
-    final ext = detectExtension(bytes);
-    if (ext == null) return null;
+    final initialExt = detectExtension(bytes);
+    if (initialExt == null) return null;
+    var payload = bytes;
+    var ext = initialExt;
+    if (initialExt == 'bmp') {
+      final optimized = await optimizeBytes(bytes, bucket: bucket);
+      if (optimized != null) {
+        final optimizedExt = detectExtension(optimized);
+        if (optimizedExt != null) {
+          payload = optimized;
+          ext = optimizedExt;
+        }
+      }
+    }
     final root = _rootDir;
     if (root == null) return null;
-    final fileName = '${_hashBytes(bytes)}.$ext';
-    final dir = Directory('${root.path}/$bucket');
-    await dir.create(recursive: true);
-    final target = File('${dir.path}/$fileName');
+    final fileName = '${_hashBytes(payload)}.$ext';
+    final target = File('${root.path}/$bucket/$fileName');
     if (!await target.exists()) {
-      final temp = File(
-        '${dir.path}/$fileName.${DateTime.now().microsecondsSinceEpoch}.tmp',
-      );
-      await temp.writeAsBytes(bytes, flush: true);
-      await temp.rename(target.path);
+      await _writeAtomic(target, payload);
+      _evictFromImageCache(target);
+      changes.value++;
     }
     return 'local://$bucket/$fileName';
+  }
+
+  static Future<bool> writeSyncedBytes(
+    String uri,
+    Uint8List bytes, {
+    Directory? root,
+  }) async {
+    if (!isLocalUri(uri) ||
+        detectExtension(bytes) == null ||
+        bytes.length > _maxBytes) {
+      return false;
+    }
+    final target = resolve(uri, root: root);
+    if (target == null) return false;
+    await _writeAtomic(target, bytes);
+    _evictFromImageCache(target);
+    changes.value++;
+    return true;
   }
 
   static Future<Uint8List?> pickImageBytes() async {

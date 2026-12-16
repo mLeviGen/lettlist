@@ -272,7 +272,14 @@ class _CachedPosterState extends State<CachedPoster> {
   @override
   void initState() {
     super.initState();
+    LocalImageStore.changes.addListener(_onLocalImagesChanged);
     _resolve();
+  }
+
+  @override
+  void dispose() {
+    LocalImageStore.changes.removeListener(_onLocalImagesChanged);
+    super.dispose();
   }
 
   @override
@@ -280,6 +287,22 @@ class _CachedPosterState extends State<CachedPoster> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _resolve();
+    }
+  }
+
+  void _onLocalImagesChanged() {
+    if (!mounted) return;
+    final url = widget.url?.trim() ?? '';
+    if (!LocalImageStore.isLocalUri(url)) return;
+    final file = LocalImageStore.resolveExisting(url);
+    if (file == null) return;
+    if (_localFile?.path != file.path) {
+      setState(() {
+        _localFile = file;
+        _bytes = null;
+        _syncHit = true;
+        _visible = true;
+      });
     }
   }
 
@@ -296,7 +319,7 @@ class _CachedPosterState extends State<CachedPoster> {
 
     if (LocalImageStore.isLocalUri(url)) {
       _bytes = null;
-      _localFile = LocalImageStore.resolve(url);
+      _localFile = LocalImageStore.resolveExisting(url);
       _syncHit = _localFile != null;
       _visible = _syncHit;
       return;
@@ -441,7 +464,14 @@ class _TaskBannerImageState extends State<TaskBannerImage> {
   @override
   void initState() {
     super.initState();
+    LocalImageStore.changes.addListener(_onLocalImagesChanged);
     _resolve();
+  }
+
+  @override
+  void dispose() {
+    LocalImageStore.changes.removeListener(_onLocalImagesChanged);
+    super.dispose();
   }
 
   @override
@@ -452,12 +482,26 @@ class _TaskBannerImageState extends State<TaskBannerImage> {
     }
   }
 
+  void _onLocalImagesChanged() {
+    if (!mounted) return;
+    final url = widget.url.trim();
+    if (!LocalImageStore.isLocalUri(url)) return;
+    final file = LocalImageStore.resolveExisting(url);
+    if (file == null) return;
+    if (_localFile?.path != file.path) {
+      setState(() {
+        _localFile = file;
+        _bytes = null;
+      });
+    }
+  }
+
   void _resolve() {
     final token = ++_token;
     final url = widget.url.trim();
     if (LocalImageStore.isLocalUri(url)) {
       _bytes = null;
-      _localFile = LocalImageStore.resolve(url);
+      _localFile = LocalImageStore.resolveExisting(url);
       return;
     }
     _localFile = null;

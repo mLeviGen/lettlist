@@ -973,6 +973,7 @@ class MoreMenu extends StatelessWidget {
   Future<void> _showLanguagePicker(BuildContext context) {
     final options = <(String, String)>[
       ('ru', 'Русский'),
+      ('uk', 'Українська'),
       ('en', 'English'),
       ('system', tr('Системный')),
     ];
@@ -1107,67 +1108,81 @@ class MoreMenu extends StatelessWidget {
       final profileLabel = library.profileName.isNotEmpty
           ? library.profileName
           : (library.profileHandle.isNotEmpty ? library.profileHandle : 'LL');
-      return ListView(
-        padding: EdgeInsets.fromLTRB(
-          kPageGutter,
-          8 + MediaQuery.paddingOf(context).top,
-          kPageGutter,
-          18,
+      return ScrolledHeaderColumn(
+        key: const ValueKey('mobile-tab-more'),
+        header: (scrolled) => LettSubpageHeader(
+          title: tr('Ещё'),
+          scrolled: scrolled,
+          back: false,
         ),
-        children: [
-          LettSectionLabel(tr('Ещё')),
-          Material(
-            color: lt.surface,
-            borderRadius: BorderRadius.circular(28),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (final (isProfile, icon, label, subtitle, open) in actions)
-                  ListTile(
-                    minTileHeight: 64,
-                    leading: isProfile && avatar != null
-                        ? CircleAvatar(
-                            radius: 13,
-                            backgroundImage: MemoryImage(avatar),
-                          )
-                        : isProfile && library.hubConnected
-                        ? Container(
-                            width: 26,
-                            height: 26,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [lt.raised, lt.accent],
-                              ),
-                            ),
-                            child: Text(
-                              profileInitials(profileLabel),
-                              style: TextStyle(
-                                color: lt.darkInk,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          )
-                        : Icon(icon, size: 22, color: lt.dim),
-                    title: Text(label),
-                    subtitle: subtitle == null
-                        ? null
-                        : Text(
-                            subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    trailing: Icon(Icons.chevron_right_rounded, color: lt.dim),
-                    onTap: open,
-                  ),
-              ],
+        body: Builder(
+          builder: (scrollContext) => ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              kPageGutter,
+              10 + HeaderInset.of(scrollContext),
+              kPageGutter,
+              18,
             ),
+            children: [
+              Material(
+                color: lt.surface,
+                borderRadius: BorderRadius.circular(28),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (final (isProfile, icon, label, subtitle, open)
+                        in actions)
+                      ListTile(
+                        minTileHeight: 64,
+                        leading: isProfile && avatar != null
+                            ? CircleAvatar(
+                                radius: 13,
+                                backgroundImage: MemoryImage(avatar),
+                              )
+                            : isProfile && library.hubConnected
+                            ? Container(
+                                width: 26,
+                                height: 26,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [lt.raised, lt.accent],
+                                  ),
+                                ),
+                                child: Text(
+                                  profileInitials(profileLabel),
+                                  style: TextStyle(
+                                    color: lt.darkInk,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              )
+                            : Icon(icon, size: 22, color: lt.dim),
+                        title: Text(label),
+                        subtitle: subtitle == null
+                            ? null
+                            : Text(
+                                subtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                        trailing: Icon(
+                          Icons.chevron_right_rounded,
+                          color: lt.dim,
+                        ),
+                        onTap: open,
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       );
     },
   );
@@ -3016,7 +3031,7 @@ class LettPageHeader extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: chip(
                   titleText,
-                  padding: const EdgeInsets.symmetric(horizontal: kTextInset),
+                  padding: EdgeInsets.symmetric(horizontal: kTextInset + 12.0 * t),
                 ),
               ),
             ),
