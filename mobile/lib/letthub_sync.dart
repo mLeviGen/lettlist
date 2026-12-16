@@ -6,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:letthub_sdk/letthub_sdk.dart';
 
+import 'l10n.dart';
+
 class LettListSecureStorage implements SessionStorage {
   LettListSecureStorage({
     required this.deviceIdProvider,
@@ -160,8 +162,8 @@ class LettHubSyncAdapter {
     if (rawUrl == null || rawUrl.trim().isEmpty) return;
     if (!Platform.environment.containsKey('FLUTTER_TEST') &&
         ServerUrlValidator.normalize(rawUrl) != ServerUrlValidator.defaultUrl) {
-      throw const FormatException(
-        'Для LettID используется https://hub.lettcups.top.',
+      throw FormatException(
+        tr('Для LettID используется https://hub.lettcups.top.'),
       );
     }
     await _client.setServerUrl(rawUrl);
@@ -315,15 +317,15 @@ class LettHubSyncAdapter {
   static Map<String, String> _extractRecords(Object? doc) {
     if (doc == null) return const {};
     if (doc is! Map) {
-      throw const FormatException(
-        'Сервер LettHub вернул некорректный формат библиотеки.',
+      throw FormatException(
+        tr('Сервер LettHub вернул некорректный формат библиотеки.'),
       );
     }
     final rawRecords = doc['records'];
     if (rawRecords == null) return const {};
     if (rawRecords is! Map) {
-      throw const FormatException(
-        'Сервер LettHub вернул некорректный формат записей библиотеки.',
+      throw FormatException(
+        tr('Сервер LettHub вернул некорректный формат записей библиотеки.'),
       );
     }
     final out = <String, String>{};

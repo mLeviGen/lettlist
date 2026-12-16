@@ -136,6 +136,63 @@ test("URL exclusion, title matching, minute accumulation, and 85% completion wor
   assert.equal(hbDone.autoWatched, true);
   assert.equal(runtime.pendingRecords["mark/t1/s1e2"], "1");
   assert.equal(runtime.pendingRecords["status/t1"], "done");
+  assert.ok(runtime.pendingRecords["title/t1"]);
+  const updatedTitle = JSON.parse(runtime.pendingRecords["title/t1"]);
+  assert.match(updatedTitle.WatchedDate, /^\d{2}\.\d{2}\.\d{4}$/);
+});
+
+test("hasRecentTimeEntry prevents double counting when time was logged before episode detection", () => {
+  const records = makeSampleRecords();
+  const runtime = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+
+  const preTime = tracker.applyTrackerEvent(
+    runtime,
+    records,
+    {
+      pageUrl: "https://m.anime.example/watch/jujutsu-kaisen/episode-1",
+      pageTitle: "Магическая битва",
+      deltaSeconds: 60,
+      currentTime: 60,
+      duration: 1440
+    },
+    1700000000000
+  );
+  assert.equal(preTime.minutesAdded, 1);
+  const patchKeys = Object.keys(runtime.pendingRecords).filter((k) => k.startsWith("event/"));
+  assert.equal(patchKeys.length, 1);
+  const preEv = JSON.parse(runtime.pendingRecords[patchKeys[0]]);
+  assert.equal(preEv.EpisodeKey, "s1e1");
+
+  // Simulate earlier frame event with EpisodeKey: null inside records.
+  const withNullEpTime = {
+    ...records,
+    "event/prior1": JSON.stringify({
+      Id: "prior1",
+      TitleId: "t1",
+      TitleName: "Магическая битва",
+      Action: "time",
+      EpisodeKey: null,
+      Minutes: 22,
+      At: Number(tracker.ticksStringFromMs(1700000000000))
+    })
+  };
+  const runtime2 = { trackedSeconds: {}, autoMarkedKeys: new Set(), pendingRecords: {} };
+  const completed = tracker.applyTrackerEvent(
+    runtime2,
+    withNullEpTime,
+    {
+      pageUrl: "https://m.anime.example/watch/jujutsu-kaisen/episode-1",
+      pageTitle: "Магическая битва",
+      season: 1,
+      episode: 1,
+      deltaSeconds: 10,
+      currentTime: 1300,
+      duration: 1440
+    },
+    1700000060000
+  );
+  assert.equal(completed.autoWatched, true);
+  assert.equal(completed.minutesAdded, 0);
 });
 
 function pickFreePort() {

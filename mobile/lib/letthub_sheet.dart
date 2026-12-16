@@ -67,7 +67,9 @@ class _LettHubPageState extends State<LettHubPage> {
     final normalized = ServerUrlValidator.normalize(_serverUrl.text);
     if (normalized != ServerUrlValidator.defaultUrl) {
       setState(() {
-        _error = 'Некорректный адрес сервера. Для LettID используется https://hub.lettcups.top.';
+        _error = tr(
+          'Некорректный адрес сервера. Для LettID используется https://hub.lettcups.top.',
+        );
       });
       return null;
     }
@@ -98,8 +100,9 @@ class _LettHubPageState extends State<LettHubPage> {
     } on Exception {
       if (mounted) {
         setState(
-          () => _error =
-              'Вход недоступен. Проверь соединение и хранилище устройства.',
+          () => _error = tr(
+            'Вход недоступен. Проверь соединение и хранилище устройства.',
+          ),
         );
       }
     } finally {
@@ -113,7 +116,7 @@ class _LettHubPageState extends State<LettHubPage> {
     final raw = _pairInput.text.trim();
     if (raw.isEmpty) {
       setState(() {
-        _error = 'Введи 6-значный код или ссылку lettudio://pair.';
+        _error = tr('Введи 6-значный код или ссылку lettudio://pair.');
       });
       return;
     }
@@ -128,7 +131,7 @@ class _LettHubPageState extends State<LettHubPage> {
       final parsed = PairQrPayload.parse(raw);
       if (parsed == null) {
         setState(() {
-          _error = 'Неверный формат кода или QR-ссылки сопряжения.';
+          _error = tr('Неверный формат кода или QR-ссылки сопряжения.');
         });
         return;
       }
@@ -184,8 +187,10 @@ class _LettHubPageState extends State<LettHubPage> {
     final library = widget.library;
     return Scaffold(
       body: ScrolledHeaderColumn(
-        header: (scrolled) =>
-            LettSubpageHeader(title: 'Аккаунт LettID', scrolled: scrolled),
+        header: (scrolled) => LettSubpageHeader(
+          title: tr('Аккаунт LettID'),
+          scrolled: scrolled,
+        ),
         body: Builder(
           builder: (context) => ListenableBuilder(
             listenable: library,
@@ -194,9 +199,9 @@ class _LettHubPageState extends State<LettHubPage> {
               final user = library.hubUser;
               return ListView(
                 padding: EdgeInsets.fromLTRB(
-                  17,
+                  kPageGutter,
                   12 + HeaderInset.of(context),
-                  17,
+                  kPageGutter,
                   18 + MediaQuery.paddingOf(context).bottom,
                 ),
                 children: [
@@ -224,7 +229,7 @@ class _LettHubPageState extends State<LettHubPage> {
         ? user!.displayName
         : (library.profileName.isNotEmpty
               ? library.profileName
-              : 'Аккаунт LettID');
+              : tr('Аккаунт LettID'));
     final handle = user?.username ?? library.profileHandle;
     final avatar = library.profileAvatarBytes;
 
@@ -266,7 +271,7 @@ class _LettHubPageState extends State<LettHubPage> {
         ),
         const SizedBox(height: 14),
         Text(
-          'Сервер: ${library.hubServerUrl}',
+          trServerLabel(library.hubServerUrl),
           style: TextStyle(color: lt.dim, fontSize: 13),
         ),
         if (library.syncError != null) ...[
@@ -280,7 +285,7 @@ class _LettHubPageState extends State<LettHubPage> {
         FilledButton.icon(
           onPressed: _submitting || library.busy ? null : library.sync,
           icon: const Icon(Icons.sync_rounded),
-          label: const Text('Синхронизировать сейчас'),
+          label: Text(tr('Синхронизировать сейчас')),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
@@ -290,7 +295,7 @@ class _LettHubPageState extends State<LettHubPage> {
             side: BorderSide(color: lt.error.withValues(alpha: 0.45)),
           ),
           icon: const Icon(Icons.logout_rounded),
-          label: const Text('Выйти из LettHub'),
+          label: Text(tr('Выйти из LettHub')),
         ),
       ],
     );
@@ -304,7 +309,7 @@ class _LettHubPageState extends State<LettHubPage> {
           children: [
             Expanded(
               child: Text(
-                'Единый аккаунт Lett',
+                tr('Единый аккаунт Lett'),
                 style: TextStyle(
                   color: lt.ink,
                   fontSize: 17,
@@ -315,13 +320,13 @@ class _LettHubPageState extends State<LettHubPage> {
             TextButton.icon(
               onPressed: () => setState(() => _showServer = !_showServer),
               icon: const Icon(Icons.dns_outlined, size: 18),
-              label: const Text('Сервер'),
+              label: Text(tr('Сервер')),
             ),
           ],
         ),
         const SizedBox(height: 4),
         Text(
-          'Синхронизируй библиотеку, задачи и профиль через LettHub.',
+          tr('Синхронизируй библиотеку, задачи и профиль через LettHub.'),
           style: TextStyle(color: lt.dim, fontSize: 13),
         ),
         if (_showServer) ...[
@@ -330,8 +335,8 @@ class _LettHubPageState extends State<LettHubPage> {
             controller: _serverUrl,
             keyboardType: TextInputType.url,
             autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'Адрес сервера LettHub',
+            decoration: InputDecoration(
+              labelText: tr('Адрес сервера LettHub'),
               hintText: ServerUrlValidator.defaultUrl,
             ),
           ),
@@ -342,7 +347,7 @@ class _LettHubPageState extends State<LettHubPage> {
           runSpacing: 8,
           children: [
             ChoiceChip(
-              label: const Text('Вход'),
+              label: Text(tr('Вход')),
               selected: _mode == _LettHubAuthMode.login,
               onSelected: (_) => setState(() {
                 _mode = _LettHubAuthMode.login;
@@ -350,7 +355,7 @@ class _LettHubPageState extends State<LettHubPage> {
               }),
             ),
             ChoiceChip(
-              label: const Text('Регистрация'),
+              label: Text(tr('Регистрация')),
               selected: _mode == _LettHubAuthMode.register,
               onSelected: (_) => setState(() {
                 _mode = _LettHubAuthMode.register;
@@ -358,7 +363,7 @@ class _LettHubPageState extends State<LettHubPage> {
               }),
             ),
             ChoiceChip(
-              label: const Text('Код / QR'),
+              label: Text(tr('Код / QR')),
               selected: _mode == _LettHubAuthMode.pair,
               onSelected: (_) => setState(() {
                 _mode = _LettHubAuthMode.pair;
@@ -376,13 +381,13 @@ class _LettHubPageState extends State<LettHubPage> {
           TextField(
             controller: _username,
             autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Имя пользователя'),
+            decoration: InputDecoration(labelText: tr('Имя пользователя')),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _password,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'Пароль'),
+            decoration: InputDecoration(labelText: tr('Пароль')),
           ),
           const SizedBox(height: 14),
           FilledButton(
@@ -395,29 +400,29 @@ class _LettHubPageState extends State<LettHubPage> {
                       serverUrl: server,
                     ),
                   ),
-            child: Text(_submitting ? 'Вход…' : 'Войти через LettID'),
+            child: Text(_submitting ? tr('Вход…') : tr('Войти через LettID')),
           ),
         ] else if (_mode == _LettHubAuthMode.register) ...[
           TextField(
             controller: _username,
             autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: 'Имя пользователя (логин)',
+            decoration: InputDecoration(
+              labelText: tr('Имя пользователя (логин)'),
             ),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _displayName,
-            decoration: const InputDecoration(
-              labelText: 'Отображаемое имя (необязательно)',
+            decoration: InputDecoration(
+              labelText: tr('Отображаемое имя (необязательно)'),
             ),
           ),
           const SizedBox(height: 10),
           TextField(
             controller: _password,
             obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Пароль (от 8 символов)',
+            decoration: InputDecoration(
+              labelText: tr('Пароль (от 8 символов)'),
             ),
           ),
           const SizedBox(height: 14),
@@ -432,25 +437,27 @@ class _LettHubPageState extends State<LettHubPage> {
                       serverUrl: server,
                     ),
                   ),
-            child: Text(_submitting ? 'Создание…' : 'Создать аккаунт'),
+            child: Text(
+              _submitting ? tr('Создание…') : tr('Создать аккаунт'),
+            ),
           ),
         ] else ...[
           TextField(
             controller: _pairInput,
             autocorrect: false,
-            decoration: const InputDecoration(
-              labelText: '6-значный код или ссылка QR',
-              hintText: '123456 или lettudio://pair?d=...',
+            decoration: InputDecoration(
+              labelText: tr('6-значный код или ссылка QR'),
+              hintText: tr('123456 или lettudio://pair?d=...'),
             ),
           ),
           const SizedBox(height: 14),
           FilledButton(
             onPressed: _submitting ? null : _submitPair,
-            child: Text(_submitting ? 'Подключение…' : 'Подключить'),
+            child: Text(_submitting ? tr('Подключение…') : tr('Подключить')),
           ),
           TextButton(
             onPressed: _submitting ? null : _scanPair,
-            child: const Text('Сканировать QR-код'),
+            child: Text(tr('Сканировать QR-код')),
           ),
         ],
       ],

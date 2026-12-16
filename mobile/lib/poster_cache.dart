@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -6,23 +7,116 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'local_images.dart';
 import 'themes.dart';
 
 class PosterCache {
   PosterCache._();
 
-  static const int _maxRamEntries = 256;
+  static const int _maxRamEntries = 12;
+  static const int _maxConcurrent = 6;
   static const int _maxBytes = 8 * 1024 * 1024;
   static const Duration _timeout = Duration(seconds: 10);
 
   static Directory? _dir;
   static final Map<String, Uint8List> _ram = <String, Uint8List>{};
+  static final Set<String> _diskKnown = <String>{};
   static final Map<String, Future<Uint8List?>> _inflight =
       <String, Future<Uint8List?>>{};
+  static final Map<String, Future<File?>> _inflightFiles =
+      <String, Future<File?>>{};
+  static final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+  static int _activeFetches = 0;
   static final HttpClient _client = HttpClient()..connectionTimeout = _timeout;
 
   static void configure(Directory cacheDir) {
+    if (_dir?.path != cacheDir.path) {
+      _diskKnown.clear();
+    }
     _dir = cacheDir;
+  }
+
+  static void clearRam() {
+    _ram.clear();
+  }
+
+  static File? cachedFileSync(String url) {
+    final dir = _dir;
+    if (dir == null) return null;
+    final normalized = url.trim();
+    if (!_isValidUrl(normalized) || !_diskKnown.contains(normalized)) {
+      return null;
+    }
+    return File('${dir.path}/${_hashUrl(normalized)}.img');
+  }
+
+  static Future<File?> fetchFile(String url) {
+    final dir = _dir;
+    final normalized = url.trim();
+    if (dir == null || !_isValidUrl(normalized)) {
+      return Future<File?>.value(null);
+    }
+    if (_diskKnown.contains(normalized)) {
+      return Future<File?>.value(File('${dir.path}/${_hashUrl(normalized)}.img'));
+    }
+    final active = _inflightFiles[normalized];
+    if (active != null) return active;
+
+    final future = _loadFile(dir, normalized);
+    _inflightFiles[normalized] = future;
+    future.whenComplete(() {
+      if (identical(_inflightFiles[normalized], future)) {
+        _inflightFiles.remove(normalized);
+      }
+    });
+    return future;
+  }
+
+  static Future<File?> _loadFile(Directory dir, String url) async {
+    final hash = _hashUrl(url);
+    final target = File('${dir.path}/$hash.img');
+    try {
+      if (await target.exists() && await target.length() > 0) {
+        _diskKnown.add(url);
+        return target;
+      }
+    } catch (_) {
+      // Fall through to network fetch if disk stat fails.
+    }
+
+    final bytes = await _downloadBytes(url);
+    if (bytes == null || bytes.isEmpty) return null;
+    try {
+      await dir.create(recursive: true);
+      final temp = File(
+        '${dir.path}/$hash.${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(target.path);
+      _diskKnown.add(url);
+      return target;
+    } catch (_) {
+      _storeRam(url, bytes);
+      return null;
+    }
+  }
+
+  static Future<void> _acquireSlot() async {
+    if (_activeFetches < _maxConcurrent) {
+      _activeFetches++;
+      return;
+    }
+    final gate = Completer<void>();
+    _waiters.addLast(gate);
+    await gate.future;
+  }
+
+  static void _releaseSlot() {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeFirst().complete();
+      return;
+    }
+    if (_activeFetches > 0) _activeFetches--;
   }
 
   static bool _isValidUrl(String url) {
@@ -79,24 +173,8 @@ class PosterCache {
     return future;
   }
 
-  static Future<Uint8List?> _load(String url) async {
-    final dir = _dir;
-    final hash = _hashUrl(url);
-    if (dir != null) {
-      try {
-        final file = File('${dir.path}/$hash.img');
-        if (await file.exists()) {
-          final bytes = await file.readAsBytes();
-          if (bytes.isNotEmpty && bytes.length <= _maxBytes) {
-            _storeRam(url, bytes);
-            return bytes;
-          }
-        }
-      } catch (_) {
-        // Ignore unreadable disk entry and fall back to network fetch.
-      }
-    }
-
+  static Future<Uint8List?> _downloadBytes(String url) async {
+    await _acquireSlot();
     try {
       final uri = Uri.parse(url);
       final request = await _client.getUrl(uri).timeout(_timeout);
@@ -117,27 +195,52 @@ class PosterCache {
         builder.add(chunk);
       }
       final bytes = builder.takeBytes();
-      if (bytes.isEmpty) return null;
-
-      if (dir != null) {
-        try {
-          await dir.create(recursive: true);
-          final target = File('${dir.path}/$hash.img');
-          final temp = File(
-            '${dir.path}/$hash.${DateTime.now().microsecondsSinceEpoch}.tmp',
-          );
-          await temp.writeAsBytes(bytes, flush: true);
-          await temp.rename(target.path);
-        } catch (_) {
-          // Disk write is best-effort; RAM cache remains valid.
-        }
-      }
-
-      _storeRam(url, bytes);
-      return bytes;
+      return bytes.isEmpty ? null : bytes;
     } catch (_) {
       return null;
+    } finally {
+      _releaseSlot();
     }
+  }
+
+  static Future<Uint8List?> _load(String url) async {
+    final dir = _dir;
+    final hash = _hashUrl(url);
+    if (dir != null) {
+      try {
+        final file = File('${dir.path}/$hash.img');
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          if (bytes.isNotEmpty && bytes.length <= _maxBytes) {
+            _diskKnown.add(url);
+            _storeRam(url, bytes);
+            return bytes;
+          }
+        }
+      } catch (_) {
+        // Ignore unreadable disk entry and fall back to network fetch.
+      }
+    }
+
+    final bytes = await _downloadBytes(url);
+    if (bytes == null) return null;
+    if (dir != null) {
+      try {
+        await dir.create(recursive: true);
+        final target = File('${dir.path}/$hash.img');
+        final temp = File(
+          '${dir.path}/$hash.${DateTime.now().microsecondsSinceEpoch}.tmp',
+        );
+        await temp.writeAsBytes(bytes, flush: true);
+        await temp.rename(target.path);
+        _diskKnown.add(url);
+      } catch (_) {
+        // Disk write is best-effort; RAM cache remains valid.
+      }
+    }
+
+    _storeRam(url, bytes);
+    return bytes;
   }
 }
 
@@ -161,6 +264,7 @@ class CachedPoster extends StatefulWidget {
 
 class _CachedPosterState extends State<CachedPoster> {
   Uint8List? _bytes;
+  File? _localFile;
   bool _syncHit = false;
   bool _visible = false;
   int _token = 0;
@@ -184,8 +288,27 @@ class _CachedPosterState extends State<CachedPoster> {
     final url = widget.url?.trim() ?? '';
     if (url.isEmpty) {
       _bytes = null;
+      _localFile = null;
       _syncHit = false;
       _visible = false;
+      return;
+    }
+
+    if (LocalImageStore.isLocalUri(url)) {
+      _bytes = null;
+      _localFile = LocalImageStore.resolve(url);
+      _syncHit = _localFile != null;
+      _visible = _syncHit;
+      return;
+    }
+    _localFile = null;
+
+    final diskFile = PosterCache.cachedFileSync(url);
+    if (diskFile != null) {
+      _bytes = null;
+      _localFile = diskFile;
+      _syncHit = true;
+      _visible = true;
       return;
     }
 
@@ -201,15 +324,24 @@ class _CachedPosterState extends State<CachedPoster> {
     _syncHit = false;
     _visible = false;
 
-    unawaited(
-      PosterCache.fetch(url).then((data) {
-        if (!mounted || token != _token || data == null) return;
+    unawaited(() async {
+      final file = await PosterCache.fetchFile(url);
+      if (!mounted || token != _token) return;
+      if (file != null) {
         setState(() {
-          _bytes = data;
+          _localFile = file;
+          _bytes = null;
           _visible = true;
         });
-      }),
-    );
+        return;
+      }
+      final data = await PosterCache.fetch(url);
+      if (!mounted || token != _token || data == null) return;
+      setState(() {
+        _bytes = data;
+        _visible = true;
+      });
+    }());
   }
 
   @override
@@ -219,7 +351,8 @@ class _CachedPosterState extends State<CachedPoster> {
       16.0,
       math.min(widget.width, widget.height) * 0.36,
     );
-    final decodeWidth = math.max(1, (widget.width * 2.5).round());
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
+    final decodeWidth = math.max(1, (widget.width * dpr).round());
 
     Widget placeholder() => ColoredBox(
       color: lt.raised,
@@ -228,13 +361,25 @@ class _CachedPosterState extends State<CachedPoster> {
       ),
     );
 
-    Widget buildImage(Uint8List data) => Image.memory(
+    Widget buildBytes(Uint8List data) => Image.memory(
       data,
       width: widget.width,
       height: widget.height,
       fit: BoxFit.cover,
       cacheWidth: decodeWidth,
-      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: false,
+      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+    );
+
+    Widget buildFile(File file) => Image.file(
+      file,
+      width: widget.width,
+      height: widget.height,
+      fit: BoxFit.cover,
+      cacheWidth: decodeWidth,
+      filterQuality: FilterQuality.medium,
+      gaplessPlayback: false,
       errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
 
@@ -247,15 +392,165 @@ class _CachedPosterState extends State<CachedPoster> {
           fit: StackFit.expand,
           children: [
             placeholder(),
-            if (_syncHit && _bytes != null)
-              buildImage(_bytes!)
+            if (_localFile != null)
+              buildFile(_localFile!)
+            else if (_syncHit && _bytes != null)
+              buildBytes(_bytes!)
             else
               AnimatedOpacity(
                 opacity: _visible ? 1.0 : 0.0,
                 duration: const Duration(milliseconds: 180),
                 child: _bytes == null
                     ? const SizedBox.shrink()
-                    : buildImage(_bytes!),
+                    : buildBytes(_bytes!),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-width cropped top banner for task cards and TaskEditor previews.
+/// Supports both `local://banners/...` files and remote `http(s)://` URLs.
+class TaskBannerImage extends StatefulWidget {
+  const TaskBannerImage({
+    required this.url,
+    this.height = 112,
+    this.topRadius = 18,
+    this.bottomRadius = 0,
+    this.fadeIntoSurface = true,
+    super.key,
+  });
+
+  final String url;
+  final double height;
+  final double topRadius;
+  final double bottomRadius;
+  final bool fadeIntoSurface;
+
+  @override
+  State<TaskBannerImage> createState() => _TaskBannerImageState();
+}
+
+class _TaskBannerImageState extends State<TaskBannerImage> {
+  Uint8List? _bytes;
+  File? _localFile;
+  int _token = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant TaskBannerImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final token = ++_token;
+    final url = widget.url.trim();
+    if (LocalImageStore.isLocalUri(url)) {
+      _bytes = null;
+      _localFile = LocalImageStore.resolve(url);
+      return;
+    }
+    _localFile = null;
+    final diskFile = PosterCache.cachedFileSync(url);
+    if (diskFile != null) {
+      _localFile = diskFile;
+      _bytes = null;
+      return;
+    }
+    final hit = PosterCache.peek(url);
+    if (hit != null) {
+      _bytes = hit;
+      return;
+    }
+    _bytes = null;
+    unawaited(() async {
+      final file = await PosterCache.fetchFile(url);
+      if (!mounted || token != _token) return;
+      if (file != null) {
+        setState(() {
+          _localFile = file;
+          _bytes = null;
+        });
+        return;
+      }
+      final data = await PosterCache.fetch(url);
+      if (!mounted || token != _token || data == null) return;
+      setState(() => _bytes = data);
+    }());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    final radius = BorderRadius.vertical(
+      top: Radius.circular(widget.topRadius),
+      bottom: Radius.circular(widget.bottomRadius),
+    );
+
+    Widget? image;
+    if (_localFile != null) {
+      image = Image.file(
+        _localFile!,
+        fit: BoxFit.cover,
+        cacheWidth: 640,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    } else if (_bytes != null) {
+      image = Image.memory(
+        _bytes!,
+        fit: BoxFit.cover,
+        cacheWidth: 640,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: SizedBox(
+        height: widget.height,
+        width: double.infinity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(color: lt.raised),
+              child: Center(
+                child: Icon(
+                  Icons.panorama_outlined,
+                  color: lt.quiet,
+                  size: 24,
+                ),
+              ),
+            ),
+            ?image,
+            if (widget.fadeIntoSurface)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Container(
+                  height: 36,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        lt.surface.withValues(alpha: 0),
+                        lt.surface.withValues(alpha: 0.72),
+                      ],
+                    ),
+                  ),
+                ),
               ),
           ],
         ),

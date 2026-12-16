@@ -527,8 +527,11 @@
 
           if (state.lastTime !== null) {
             var dt = now - state.lastTime;
-            if (dt > 0 && dt < MAX_TICK_DELTA_SEC) {
-              state.accumulated += dt;
+            var rawRate = Number(video.playbackRate);
+            var rate = Number.isFinite(rawRate) && rawRate > 0 ? Math.max(0.25, Math.min(4, rawRate)) : 1;
+            var maxDelta = MAX_TICK_DELTA_SEC * Math.max(1, rate);
+            if (dt > 0 && dt < maxDelta) {
+              state.accumulated += dt / rate;
             }
           }
           state.lastTime = now;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:letthub_sdk/letthub_sdk.dart';
@@ -40,13 +41,13 @@ class ProfilePage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     body: ScrolledHeaderColumn(
       header: (scrolled) =>
-          LettSubpageHeader(title: 'Профиль', scrolled: scrolled),
+          LettSubpageHeader(title: tr('Профиль'), scrolled: scrolled),
       body: Builder(
         builder: (context) => ListView(
           padding: EdgeInsets.fromLTRB(
-            17,
+            kPageGutter,
             10 + HeaderInset.of(context),
-            17,
+            kPageGutter,
             18 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
@@ -70,94 +71,105 @@ class ProfileSection extends StatefulWidget {
     required this.library,
     required this.onOpenBridge,
     this.onPickAvatar,
+    this.showSectionLabel = true,
     super.key,
   });
 
   final MobileLibrary library;
   final VoidCallback onOpenBridge;
   final Future<Uint8List?> Function()? onPickAvatar;
+  final bool showSectionLabel;
 
   @override
   State<ProfileSection> createState() => _ProfileSectionState();
 }
 
-class _ProfileSectionState extends State<ProfileSection> {
-  bool _avatarBusy = false;
-  bool _syncing = false;
-  bool _openingPair = false;
+class ProfileAccountController extends ChangeNotifier {
+  ProfileAccountController({required this.library, this.onPickAvatar});
 
-  Future<void> _showSheet(WidgetBuilder builder) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    constraints: const BoxConstraints(maxWidth: 520),
-    builder: builder,
-  );
+  final MobileLibrary library;
+  final Future<Uint8List?> Function()? onPickAvatar;
+
+  bool avatarBusy = false;
+  bool syncing = false;
+  bool openingPair = false;
+  bool devicesBusy = false;
+
+  Future<void> _showSheet(BuildContext context, WidgetBuilder builder) =>
+      showAdaptiveModal<void>(context, builder: builder, maxWidth: 460);
 
   Future<Uint8List?> _pickAvatarBytes() async {
-    if (widget.onPickAvatar != null) {
-      return widget.onPickAvatar!();
+    if (onPickAvatar != null) {
+      return onPickAvatar!();
     }
     return device.invokeMethod<Uint8List>('pickAvatar');
   }
 
-  Future<void> _changeAvatar() async {
-    if (_avatarBusy) return;
+  Future<void> changeAvatar(BuildContext context) async {
+    if (avatarBusy) return;
     try {
       final bytes = await _pickAvatarBytes();
-      if (bytes == null || !mounted) return;
-      setState(() => _avatarBusy = true);
-      await widget.library.uploadProfileAvatar(bytes);
-      if (mounted) showTopToast(context, 'Аватар обновлён.');
+      if (bytes == null || !context.mounted) return;
+      avatarBusy = true;
+      notifyListeners();
+      await library.uploadProfileAvatar(bytes);
+      if (context.mounted) showTopToast(context, tr('Аватар обновлён.'));
     } on ApiException catch (e) {
-      if (mounted) showTopToast(context, e.localizedMessage, error: true);
+      if (context.mounted) showTopToast(context, e.localizedMessage, error: true);
     } on FormatException catch (e) {
-      if (mounted) showTopToast(context, e.message, error: true);
+      if (context.mounted) showTopToast(context, e.message, error: true);
     } on MissingPluginException {
-      if (mounted) {
+      if (context.mounted) {
         showTopToast(
           context,
-          'Выбор фото недоступен на этом устройстве.',
+          tr('Выбор фото недоступен на этом устройстве.'),
           error: true,
         );
       }
     } on PlatformException catch (e) {
-      if (mounted) {
+      if (context.mounted) {
         showTopToast(
           context,
-          e.message ?? 'Не удалось выбрать фото.',
+          e.message ?? tr('Не удалось выбрать фото.'),
           error: true,
         );
       }
     } on Exception {
-      if (mounted) {
-        showTopToast(context, 'Не удалось загрузить аватар.', error: true);
+      if (context.mounted) {
+        showTopToast(
+          context,
+          tr('Не удалось загрузить аватар.'),
+          error: true,
+        );
       }
     } finally {
-      if (mounted) setState(() => _avatarBusy = false);
+      avatarBusy = false;
+      notifyListeners();
     }
   }
 
-  Future<void> _removeAvatar() async {
-    if (_avatarBusy) return;
-    setState(() => _avatarBusy = true);
+  Future<void> removeAvatar(BuildContext context) async {
+    if (avatarBusy) return;
+    avatarBusy = true;
+    notifyListeners();
     try {
-      await widget.library.removeProfileAvatar();
-      if (mounted) showTopToast(context, 'Аватар удалён.');
+      await library.removeProfileAvatar();
+      if (context.mounted) showTopToast(context, tr('Аватар удалён.'));
     } on ApiException catch (e) {
-      if (mounted) showTopToast(context, e.localizedMessage, error: true);
+      if (context.mounted) showTopToast(context, e.localizedMessage, error: true);
     } on FormatException catch (e) {
-      if (mounted) showTopToast(context, e.message, error: true);
+      if (context.mounted) showTopToast(context, e.message, error: true);
     } finally {
-      if (mounted) setState(() => _avatarBusy = false);
+      avatarBusy = false;
+      notifyListeners();
     }
   }
 
-  Future<void> _openEditSheet() {
-    final library = widget.library;
+  Future<void> openEditSheet(BuildContext context) {
     final hasAvatar =
         library.profileAvatarBytes != null || library.profileAvatarRev > 0;
     return _showSheet(
+      context,
       (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -165,27 +177,27 @@ class _ProfileSectionState extends State<ProfileSection> {
             const SizedBox(height: 8),
             ListTile(
               leading: const Icon(Icons.photo_camera_outlined),
-              title: const Text('Изменить аватар'),
+              title: Text(tr('Изменить аватар')),
               onTap: () {
                 Navigator.pop(ctx);
-                unawaited(_changeAvatar());
+                unawaited(changeAvatar(context));
               },
             ),
             if (hasAvatar)
               ListTile(
                 leading: const Icon(Icons.hide_image_outlined),
-                title: const Text('Удалить аватар'),
+                title: Text(tr('Удалить аватар')),
                 onTap: () {
                   Navigator.pop(ctx);
-                  unawaited(_removeAvatar());
+                  unawaited(removeAvatar(context));
                 },
               ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
-              title: const Text('Изменить имя'),
+              title: Text(tr('Изменить имя')),
               onTap: () {
                 Navigator.pop(ctx);
-                unawaited(_editProfileDialog());
+                unawaited(editProfileDialog(context));
               },
             ),
             const SizedBox(height: 8),
@@ -195,66 +207,71 @@ class _ProfileSectionState extends State<ProfileSection> {
     );
   }
 
-  Future<void> _editProfileDialog() => showDialog<void>(
+  Future<void> editProfileDialog(BuildContext context) => showDialog<void>(
     context: context,
     builder: (ctx) =>
-        _EditProfileDialog(library: widget.library, hostContext: context),
+        _EditProfileDialog(library: library, hostContext: context),
   );
 
-  Future<void> _syncNow() async {
-    if (_syncing) return;
-    setState(() => _syncing = true);
+  Future<void> syncNow(BuildContext context) async {
+    if (syncing) return;
+    syncing = true;
+    notifyListeners();
     try {
-      await widget.library.sync();
-      if (!mounted) return;
-      final err = widget.library.syncError;
+      await library.sync();
+      if (!context.mounted) return;
+      final err = library.syncError;
       showTopToast(
         context,
-        err ?? 'Синхронизация завершена',
+        err ?? tr('Синхронизация завершена'),
         error: err != null,
       );
     } finally {
-      if (mounted) setState(() => _syncing = false);
+      syncing = false;
+      notifyListeners();
     }
   }
 
-  Future<void> _openPairOfferModal() async {
-    if (_openingPair) return;
-    setState(() => _openingPair = true);
+  Future<void> openPairOfferModal(BuildContext context) async {
+    if (openingPair) return;
+    openingPair = true;
+    notifyListeners();
     try {
-      final offer = await widget.library.createLettHubPairOffer();
-      if (!mounted) return;
+      final offer = await library.createLettHubPairOffer();
+      if (!context.mounted) return;
       await _showSheet(
+        context,
         (_) => _PairOfferModal(
-          library: widget.library,
+          library: library,
           hostContext: context,
           initialOffer: offer,
         ),
       );
     } on ApiException catch (e) {
-      if (mounted) showTopToast(context, e.localizedMessage, error: true);
+      if (context.mounted) showTopToast(context, e.localizedMessage, error: true);
     } on FormatException catch (e) {
-      if (mounted) showTopToast(context, e.message, error: true);
+      if (context.mounted) showTopToast(context, e.message, error: true);
     } on Exception {
-      if (mounted) {
-        showTopToast(context, 'Не удалось создать код.', error: true);
+      if (context.mounted) {
+        showTopToast(context, tr('Не удалось создать код.'), error: true);
       }
     } finally {
-      if (mounted) setState(() => _openingPair = false);
+      openingPair = false;
+      notifyListeners();
     }
   }
 
-  Future<void> _openConnection() => _showSheet(
+  Future<void> openConnection(BuildContext context) => _showSheet(
+    context,
     (ctx) => ListenableBuilder(
-      listenable: widget.library,
+      listenable: Listenable.merge([library, this]),
       builder: (ctx, _) {
         final lt = ctx.lt;
-        final library = widget.library;
         final last = library.lastSync;
         String two(int v) => v.toString().padLeft(2, '0');
         final lastText = last == null
-            ? 'Ещё не синхронизировалось'
-            : 'Последняя синхронизация: ${two(last.hour)}:${two(last.minute)}';
+            ? tr('Ещё не синхронизировалось')
+            : trLastSyncTime('${two(last.hour)}:${two(last.minute)}');
         Widget kv(String k, String v) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
@@ -282,29 +299,29 @@ class _ProfileSectionState extends State<ProfileSection> {
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Подключение',
-                        style: TextStyle(
+                        tr('Подключение'),
+                        style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                    _StatusPill(
+                    LettStatusPill(
                       online: library.online,
-                      syncing: _syncing || library.busy,
+                      syncing: syncing || library.busy,
                     ),
                     IconButton(
-                      tooltip: 'Закрыть',
+                      tooltip: tr('Закрыть'),
                       onPressed: () => Navigator.pop(ctx),
                       icon: const Icon(Icons.close_rounded),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                kv('Сервер', library.hubServerUrl),
-                kv('Синхронизация', lastText),
+                kv(tr('Сервер'), library.hubServerUrl),
+                kv(tr('Синхронизация'), lastText),
                 if (library.syncError != null) ...[
                   const SizedBox(height: 6),
                   Text(
@@ -313,27 +330,37 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                 ],
                 const SizedBox(height: 14),
-                FilledButton.tonalIcon(
-                  onPressed: _syncing || library.busy ? null : _syncNow,
-                  icon: _syncing || library.busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.sync_rounded, size: 18),
-                  label: Text(
-                    _syncing || library.busy
-                        ? 'Синхронизирую…'
-                        : 'Синхронизировать',
+                PressScale(
+                  child: FilledButton.tonalIcon(
+                    onPressed: syncing || library.busy
+                        ? null
+                        : () => unawaited(syncNow(context)),
+                    icon: syncing || library.busy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 18),
+                    label: Text(
+                      syncing || library.busy
+                          ? tr('Синхронизирую…')
+                          : tr('Синхронизировать'),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _openingPair ? null : _openPairOfferModal,
-                  icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                  label: Text(
-                    _openingPair ? 'Готовлю код…' : 'Подключить устройство',
+                PressScale(
+                  child: OutlinedButton.icon(
+                    onPressed: openingPair
+                        ? null
+                        : () => unawaited(openPairOfferModal(context)),
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                    label: Text(
+                      openingPair
+                          ? tr('Готовлю код…')
+                          : tr('Подключить устройство'),
+                    ),
                   ),
                 ),
               ],
@@ -344,36 +371,34 @@ class _ProfileSectionState extends State<ProfileSection> {
     ),
   );
 
-  Future<void> _openLettHubWeb() async {
+  Future<void> openLettHubWeb(BuildContext context) async {
     try {
-      await device.invokeMethod<void>('openUrl', widget.library.hubServerUrl);
+      await device.invokeMethod<void>('openUrl', library.hubServerUrl);
     } on MissingPluginException {
-      if (mounted) {
-        showTopToast(context, widget.library.hubServerUrl);
+      if (context.mounted) {
+        showTopToast(context, library.hubServerUrl);
       }
     } on PlatformException {
-      if (mounted) {
-        showTopToast(context, 'Не удалось открыть браузер.', error: true);
+      if (context.mounted) {
+        showTopToast(context, tr('Не удалось открыть браузер.'), error: true);
       }
     }
   }
 
-  bool _devicesBusy = false;
-
   Future<void> _deleteDevice(BuildContext sheetCtx, String deviceId) async {
-    if (_devicesBusy) return;
-    _devicesBusy = true;
+    if (devicesBusy) return;
+    devicesBusy = true;
     try {
-      await widget.library.removeHubDevice(deviceId);
+      await library.removeHubDevice(deviceId);
     } on ApiException catch (e) {
       if (sheetCtx.mounted) {
         final msg = e.statusCode == 403
-            ? 'Для удаления устройств откройте «Управлять аккаунтом».'
+            ? tr('Для удаления устройств откройте «Управлять аккаунтом».')
             : e.localizedMessage;
         showTopToast(sheetCtx, msg, error: true);
       }
     } finally {
-      _devicesBusy = false;
+      devicesBusy = false;
     }
   }
 
@@ -381,8 +406,8 @@ class _ProfileSectionState extends State<ProfileSection> {
     BuildContext sheetCtx,
     List<Device> others,
   ) async {
-    if (_devicesBusy) return;
-    _devicesBusy = true;
+    if (devicesBusy) return;
+    devicesBusy = true;
     try {
       final cutoff = DateTime.now()
           .subtract(const Duration(minutes: 30))
@@ -391,12 +416,13 @@ class _ProfileSectionState extends State<ProfileSection> {
       String? forbiddenMsg;
       for (final d in others.where((d) => d.lastSeen < cutoff)) {
         try {
-          await widget.library.removeHubDevice(d.id);
+          await library.removeHubDevice(d.id);
           removed++;
         } on ApiException catch (e) {
           if (e.statusCode == 403) {
-            forbiddenMsg =
-                'Для удаления устройств откройте «Управлять аккаунтом».';
+            forbiddenMsg = tr(
+              'Для удаления устройств откройте «Управлять аккаунтом».',
+            );
             break;
           }
         }
@@ -404,23 +430,23 @@ class _ProfileSectionState extends State<ProfileSection> {
       if (sheetCtx.mounted) {
         showTopToast(
           sheetCtx,
-          forbiddenMsg ?? 'Убрано устройств: $removed',
+          forbiddenMsg ?? trRemovedDevicesCount(removed),
           error: forbiddenMsg != null,
         );
       }
     } finally {
-      _devicesBusy = false;
+      devicesBusy = false;
     }
   }
 
-  Future<void> _manageDevices() {
-    unawaited(widget.library.fetchHubDevices());
+  Future<void> manageDevices(BuildContext context) {
+    unawaited(library.fetchHubDevices());
     return _showSheet(
+      context,
       (ctx) => ListenableBuilder(
-        listenable: widget.library,
+        listenable: library,
         builder: (ctx, _) {
           final lt = ctx.lt;
-          final library = widget.library;
           final all = library.hubDevices ?? const <Device>[];
           final currentDev = all
               .where((d) => d.current || d.id == library.profileDeviceId)
@@ -431,7 +457,7 @@ class _ProfileSectionState extends State<ProfileSection> {
           ];
 
           String seen(int ms) {
-            if (ms <= 0) return 'давно';
+            if (ms <= 0) return tr('давно');
             final dt = DateTime.fromMillisecondsSinceEpoch(ms);
             String two(int v) => v.toString().padLeft(2, '0');
             return '${two(dt.day)}.${two(dt.month)}.${dt.year} ${two(dt.hour)}:${two(dt.minute)}';
@@ -446,11 +472,11 @@ class _ProfileSectionState extends State<ProfileSection> {
                 shrinkWrap: true,
                 padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(12, 0, 12, 4),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
                     child: Text(
-                      'Устройства',
-                      style: TextStyle(
+                      tr('Устройства'),
+                      style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -464,25 +490,30 @@ class _ProfileSectionState extends State<ProfileSection> {
                           Icons.cleaning_services_rounded,
                           size: 18,
                         ),
-                        label: const Text('Убрать неактивные'),
+                        label: Text(tr('Убрать неактивные')),
                         onPressed: () =>
                             unawaited(_cleanInactiveDevices(ctx, others)),
                       ),
                     ),
                   ListTile(
-                    leading: Icon(Icons.smartphone_rounded, color: lt.accent),
+                    leading: Icon(
+                      Platform.isWindows || Platform.isLinux || Platform.isMacOS
+                          ? Icons.computer_rounded
+                          : Icons.smartphone_rounded,
+                      color: lt.accent,
+                    ),
                     title: Text(
                       currentDev != null && currentDev.name.isNotEmpty
                           ? currentDev.name
                           : library.profileDeviceName,
                     ),
-                    subtitle: const Text('Это устройство'),
+                    subtitle: Text(tr('Это устройство')),
                   ),
                   if (others.isEmpty)
                     Padding(
                       padding: const EdgeInsets.all(12),
                       child: Text(
-                        'Других устройств нет',
+                        tr('Других устройств нет'),
                         style: TextStyle(color: lt.dim),
                       ),
                     ),
@@ -496,9 +527,9 @@ class _ProfileSectionState extends State<ProfileSection> {
                         color: lt.dim,
                       ),
                       title: Text(d.name.isNotEmpty ? d.name : d.platform),
-                      subtitle: Text('Был в сети: ${seen(d.lastSeen)}'),
+                      subtitle: Text(trLastSeenOnline(seen(d.lastSeen))),
                       trailing: IconButton(
-                        tooltip: 'Убрать',
+                        tooltip: tr('Убрать'),
                         icon: Icon(Icons.delete_outline_rounded, color: lt.dim),
                         onPressed: () => unawaited(_deleteDevice(ctx, d.id)),
                       ),
@@ -512,61 +543,77 @@ class _ProfileSectionState extends State<ProfileSection> {
     );
   }
 
-  Future<void> _openSignIn() => _showSheet((ctx) {
-    void go(Future<void> Function() action) {
-      Navigator.pop(ctx);
-      unawaited(action());
-    }
+  Future<void> openSignIn(BuildContext context) {
+    final allowCameraQr =
+        Platform.isAndroid ||
+        Platform.isIOS ||
+        Platform.environment.containsKey('FLUTTER_TEST');
+    return _showSheet(context, (ctx) {
+      void go(Future<void> Function() action) {
+        Navigator.pop(ctx);
+        unawaited(action());
+      }
 
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 4, 4),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Войти',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 4, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        tr('Войти'),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Закрыть',
-                    onPressed: () => Navigator.pop(ctx),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
+                    IconButton(
+                      tooltip: tr('Закрыть'),
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.qr_code_scanner_rounded),
-              title: const Text('Сканировать QR'),
-              onTap: () => go(_scanAndPair),
-            ),
-            ListTile(
-              leading: const Icon(Icons.pin_outlined),
-              title: const Text('Ввести 6-значный код'),
-              onTap: () => go(_openCodeEntryModal),
-            ),
-            ListTile(
-              leading: const Icon(Icons.person_outline_rounded),
-              title: const Text('Логин и пароль'),
-              onTap: () => go(_openAuthModal),
-            ),
-          ],
+              if (allowCameraQr)
+                PressScale(
+                  downScale: 0.99,
+                  child: ListTile(
+                    leading: const Icon(Icons.qr_code_scanner_rounded),
+                    title: Text(tr('Сканировать QR')),
+                    onTap: () => go(() => _scanAndPair(context)),
+                  ),
+                ),
+              PressScale(
+                downScale: 0.99,
+                child: ListTile(
+                  leading: const Icon(Icons.pin_outlined),
+                  title: Text(tr('Ввести 6-значный код')),
+                  onTap: () => go(() => _openCodeEntryModal(context)),
+                ),
+              ),
+              PressScale(
+                downScale: 0.99,
+                child: ListTile(
+                  leading: const Icon(Icons.person_outline_rounded),
+                  title: Text(tr('Логин и пароль')),
+                  onTap: () => go(() => _openAuthModal(context)),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
-  });
+      );
+    });
+  }
 
-  Future<void> _scanAndPair() async {
+  Future<void> _scanAndPair(BuildContext context) async {
     final link = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
         builder: (_) => PairQrScanner<String>(
@@ -574,45 +621,77 @@ class _ProfileSectionState extends State<ProfileSection> {
         ),
       ),
     );
-    if (link == null || !mounted) return;
+    if (link == null || !context.mounted) return;
     final parsed = PairQrPayload.parse(link);
     if (parsed == null) {
-      showTopToast(context, 'Не удалось распознать QR-код.', error: true);
+      showTopToast(
+        context,
+        tr('Не удалось распознать QR-код.'),
+        error: true,
+      );
       return;
     }
     try {
-      await widget.library.pairLettHub(
+      await library.pairLettHub(
         code: parsed.code,
         secret: parsed.secret,
-        serverUrl: parsed.vps ?? widget.library.hubServerUrl,
+        serverUrl: parsed.vps ?? library.hubServerUrl,
       );
-      if (mounted) showTopToast(context, 'Устройство подключено к профилю');
+      if (context.mounted) {
+        showTopToast(context, tr('Устройство подключено к профилю'));
+      }
     } on ApiException catch (e) {
-      if (mounted) showTopToast(context, e.localizedMessage, error: true);
+      if (context.mounted) showTopToast(context, e.localizedMessage, error: true);
     } on FormatException catch (e) {
-      if (mounted) showTopToast(context, e.message, error: true);
+      if (context.mounted) showTopToast(context, e.message, error: true);
     }
   }
 
-  Future<void> _openCodeEntryModal() => _showSheet(
-    (_) => _PairCodeEntryModal(library: widget.library, hostContext: context),
+  Future<void> _openCodeEntryModal(BuildContext context) => _showSheet(
+    context,
+    (_) => _PairCodeEntryModal(library: library, hostContext: context),
   );
 
-  Future<void> _openAuthModal() => _showSheet(
-    (_) => _AuthModal(library: widget.library, hostContext: context),
+  Future<void> _openAuthModal(BuildContext context) => _showSheet(
+    context,
+    (_) => _AuthModal(library: library, hostContext: context),
   );
 
-  Future<void> _logout() async {
+  Future<void> logout(BuildContext context) async {
     final confirmed = await showConfirmDialog(
       context,
-      title: 'Выйти из профиля?',
-      message: 'Локальная библиотека сохранится на телефоне.',
-      confirmLabel: 'Выйти',
+      title: tr('Выйти из профиля?'),
+      message: tr('Локальная библиотека сохранится на этом устройстве.'),
+      confirmLabel: tr('Выйти'),
       destructive: true,
     );
-    if (!mounted || confirmed != true) return;
-    await widget.library.disconnect();
-    if (mounted) showTopToast(context, 'Вы вышли из профиля');
+    if (!context.mounted || confirmed != true) return;
+    await library.disconnect();
+    if (context.mounted) showTopToast(context, tr('Вы вышли из профиля'));
+  }
+}
+
+class _ProfileSectionState extends State<ProfileSection> {
+  late final ProfileAccountController _actions = ProfileAccountController(
+    library: widget.library,
+    onPickAvatar: widget.onPickAvatar,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _actions.addListener(_onActionsChanged);
+  }
+
+  @override
+  void dispose() {
+    _actions.removeListener(_onActionsChanged);
+    _actions.dispose();
+    super.dispose();
+  }
+
+  void _onActionsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -629,30 +708,34 @@ class _ProfileSectionState extends State<ProfileSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text('ПРОФИЛЬ И СИНХРОНИЗАЦИЯ', style: lt.sectionLabelStyle),
-        ),
-        const SizedBox(height: 10),
+        if (widget.showSectionLabel)
+          LettSectionLabel(tr('Профиль и синхронизация')),
         _card(
           lt.surface,
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-            child: Row(
+            padding: const EdgeInsets.symmetric(
+              horizontal: kCardInset,
+              vertical: 12,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 12,
               children: [
-                Expanded(
-                  child: Text(
-                    'Профиль',
-                    style: TextStyle(
-                      color: lt.ink,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
+                Text(
+                  tr('Профиль'),
+                  style: TextStyle(
+                    color: lt.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                FilledButton(
-                  onPressed: _openSignIn,
-                  child: const Text('Войти'),
+                PressScale(
+                  child: FilledButton(
+                    onPressed: () => unawaited(_actions.openSignIn(context)),
+                    child: Text(tr('Войти через LettID')),
+                  ),
                 ),
               ],
             ),
@@ -669,7 +752,7 @@ class _ProfileSectionState extends State<ProfileSection> {
     final avatarBytes = library.profileAvatarBytes;
     final displayTitle = name.isNotEmpty
         ? name
-        : (handle.isNotEmpty ? '@$handle' : 'Профиль LettList');
+        : (handle.isNotEmpty ? '@$handle' : tr('Профиль LettList'));
     final initials = profileInitials(displayTitle);
     final devices = library.hubDevices;
     final otherCount =
@@ -718,7 +801,7 @@ class _ProfileSectionState extends State<ProfileSection> {
                 : fallbackAvatar(),
           ),
         ),
-        if (_avatarBusy)
+        if (_actions.avatarBusy)
           const SizedBox(
             width: 28,
             height: 28,
@@ -730,18 +813,18 @@ class _ProfileSectionState extends State<ProfileSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text('ПРОФИЛЬ И СИНХРОНИЗАЦИЯ', style: lt.sectionLabelStyle),
-        ),
-        const SizedBox(height: 10),
+        if (widget.showSectionLabel)
+          LettSectionLabel(tr('Профиль и синхронизация')),
         _card(
           lt.surface,
           Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                GestureDetector(onTap: _changeAvatar, child: avatar),
+                GestureDetector(
+                  onTap: () => unawaited(_actions.changeAvatar(context)),
+                  child: avatar,
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -770,9 +853,9 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Изменить',
+                  tooltip: tr('Изменить'),
                   icon: Icon(Icons.edit_outlined, color: lt.dim, size: 20),
-                  onPressed: _openEditSheet,
+                  onPressed: () => unawaited(_actions.openEditSheet(context)),
                 ),
               ],
             ),
@@ -793,17 +876,27 @@ class _ProfileSectionState extends State<ProfileSection> {
               children: [
                 ListTile(
                   leading: Icon(Icons.wifi_tethering_rounded, color: lt.dim),
-                  title: const Text('Подключение'),
-                  trailing: _StatusPill(
-                    online: library.online,
-                    syncing: _syncing || library.busy,
+                  title: Text(tr('Подключение')),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      LettStatusPill(
+                        online: library.online,
+                        syncing: _actions.syncing || library.busy,
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: lt.dim,
+                        size: 22,
+                      ),
+                    ],
                   ),
-                  onTap: _openConnection,
+                  onTap: () => unawaited(_actions.openConnection(context)),
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(
                   leading: Icon(Icons.devices_rounded, color: lt.dim),
-                  title: const Text('Устройства'),
+                  title: Text(tr('Устройства')),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -818,27 +911,27 @@ class _ProfileSectionState extends State<ProfileSection> {
                       ),
                     ],
                   ),
-                  onTap: _manageDevices,
+                  onTap: () => unawaited(_actions.manageDevices(context)),
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(
                   leading: Icon(Icons.open_in_new_rounded, color: lt.dim),
-                  title: const Text('Управлять аккаунтом'),
+                  title: Text(tr('Управлять аккаунтом')),
                   trailing: Icon(
                     Icons.chevron_right_rounded,
                     color: lt.dim,
                     size: 22,
                   ),
-                  onTap: _openLettHubWeb,
+                  onTap: () => unawaited(_actions.openLettHubWeb(context)),
                 ),
                 Divider(color: lt.ink.withValues(alpha: .06), height: 1),
                 ListTile(
                   leading: Icon(Icons.logout_rounded, color: lt.error),
                   title: Text(
-                    'Выйти',
+                    tr('Выйти'),
                     style: TextStyle(color: lt.error, fontSize: 16),
                   ),
-                  onTap: _logout,
+                  onTap: () => unawaited(_actions.logout(context)),
                 ),
               ],
             ),
@@ -887,11 +980,11 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
     final nextName = _nameCtrl.text.trim();
     final nextDev = _devCtrl.text.trim();
     if (nextName.isEmpty) {
-      setState(() => _err = 'Укажи отображаемое имя.');
+      setState(() => _err = tr('Укажи отображаемое имя.'));
       return;
     }
     if (nextDev.isEmpty) {
-      setState(() => _err = 'Укажи имя устройства.');
+      setState(() => _err = tr('Укажи имя устройства.'));
       return;
     }
     setState(() {
@@ -906,7 +999,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
       if (!mounted) return;
       Navigator.pop(context);
       if (widget.hostContext.mounted) {
-        showTopToast(widget.hostContext, 'Профиль обновлён');
+        showTopToast(widget.hostContext, tr('Профиль обновлён'));
       }
     } on ApiException catch (e) {
       if (mounted) {
@@ -926,7 +1019,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _err = 'Не удалось сохранить изменения.';
+          _err = tr('Не удалось сохранить изменения.');
         });
       }
     }
@@ -936,7 +1029,7 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
   Widget build(BuildContext context) {
     final lt = context.lt;
     return AlertDialog(
-      title: const Text('Профиль и устройство'),
+      title: Text(tr('Профиль и устройство')),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -946,9 +1039,9 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
               controller: _nameCtrl,
               enabled: !_saving,
               maxLength: 50,
-              decoration: const InputDecoration(
-                labelText: 'Отображаемое имя',
-                hintText: 'Например, Алексей',
+              decoration: InputDecoration(
+                labelText: tr('Отображаемое имя'),
+                hintText: tr('Например, Алексей'),
                 counterText: '',
               ),
             ),
@@ -957,9 +1050,9 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
               controller: _devCtrl,
               enabled: !_saving,
               maxLength: 48,
-              decoration: const InputDecoration(
-                labelText: 'Имя этого устройства',
-                hintText: 'ПК / Телефон',
+              decoration: InputDecoration(
+                labelText: tr('Имя этого устройства'),
+                hintText: tr('ПК / Телефон'),
                 counterText: '',
               ),
             ),
@@ -973,19 +1066,23 @@ class _EditProfileDialogState extends State<_EditProfileDialog> {
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('Отмена'),
+          child: Text(tr('Отмена')),
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'Сохраняю…' : 'Сохранить'),
+          child: Text(_saving ? tr('Сохраняю…') : tr('Сохранить')),
         ),
       ],
     );
   }
 }
 
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.online, required this.syncing});
+class LettStatusPill extends StatelessWidget {
+  const LettStatusPill({
+    required this.online,
+    required this.syncing,
+    super.key,
+  });
 
   final bool online;
   final bool syncing;
@@ -994,13 +1091,13 @@ class _StatusPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final lt = context.lt;
     final (Color color, String label) = syncing
-        ? (const Color(0xFFFFC107), 'Синхронизация…')
+        ? (const Color(0xFFFFC107), tr('Синхронизация…'))
         : online
         ? (
             lt.isLight ? const Color(0xff28763b) : const Color(0xff66bb6a),
-            'Онлайн',
+            tr('Онлайн'),
           )
-        : (const Color(0xFFEF5350), 'Офлайн');
+        : (const Color(0xFFEF5350), tr('Офлайн'));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
@@ -1060,7 +1157,7 @@ class _AuthModalState extends State<_AuthModal> {
     final username = _user.text.trim();
     final password = _pass.text;
     if (username.isEmpty || password.isEmpty) {
-      setState(() => _error = 'Введите имя пользователя и пароль');
+      setState(() => _error = tr('Введите имя пользователя и пароль'));
       return;
     }
     setState(() {
@@ -1088,7 +1185,9 @@ class _AuthModalState extends State<_AuthModal> {
       if (widget.hostContext.mounted) {
         showTopToast(
           widget.hostContext,
-          _register ? 'Профиль создан и синхронизирован' : 'Вход выполнен',
+          _register
+              ? tr('Профиль создан и синхронизирован')
+              : tr('Вход выполнен'),
         );
       }
     } on ApiException catch (e) {
@@ -1109,7 +1208,7 @@ class _AuthModalState extends State<_AuthModal> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = 'Вход недоступен. Проверь соединение.';
+          _error = tr('Вход недоступен. Проверь соединение.');
         });
       }
     }
@@ -1134,7 +1233,7 @@ class _AuthModalState extends State<_AuthModal> {
               children: [
                 Expanded(
                   child: Text(
-                    _register ? 'Новый профиль' : 'Вход в профиль',
+                    _register ? tr('Новый профиль') : tr('Вход в профиль'),
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
@@ -1142,7 +1241,7 @@ class _AuthModalState extends State<_AuthModal> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Закрыть',
+                  tooltip: tr('Закрыть'),
                   onPressed: _busy ? null : () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -1150,9 +1249,12 @@ class _AuthModalState extends State<_AuthModal> {
             ),
             const SizedBox(height: 10),
             SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment<bool>(value: false, label: Text('Вход')),
-                ButtonSegment<bool>(value: true, label: Text('Регистрация')),
+              segments: [
+                ButtonSegment<bool>(value: false, label: Text(tr('Вход'))),
+                ButtonSegment<bool>(
+                  value: true,
+                  label: Text(tr('Регистрация')),
+                ),
               ],
               selected: {_register},
               onSelectionChanged: _busy
@@ -1190,8 +1292,8 @@ class _AuthModalState extends State<_AuthModal> {
               enabled: !_busy,
               autocorrect: false,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(
-                labelText: 'Логин',
+              decoration: InputDecoration(
+                labelText: tr('Логин'),
                 hintText: 'username',
               ),
             ),
@@ -1201,9 +1303,9 @@ class _AuthModalState extends State<_AuthModal> {
                 controller: _display,
                 enabled: !_busy,
                 textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Отображаемое имя',
-                  hintText: 'Необязательно',
+                decoration: InputDecoration(
+                  labelText: tr('Отображаемое имя'),
+                  hintText: tr('Необязательно'),
                 ),
               ),
             ],
@@ -1213,7 +1315,7 @@ class _AuthModalState extends State<_AuthModal> {
               enabled: !_busy,
               obscureText: true,
               onSubmitted: (_) => _submit(),
-              decoration: const InputDecoration(labelText: 'Пароль'),
+              decoration: InputDecoration(labelText: tr('Пароль')),
             ),
             if (_error != null) ...[
               const SizedBox(height: 10),
@@ -1224,8 +1326,8 @@ class _AuthModalState extends State<_AuthModal> {
               onPressed: _busy ? null : _submit,
               child: Text(
                 _busy
-                    ? 'Подключаюсь…'
-                    : (_register ? 'Создать профиль' : 'Войти'),
+                    ? tr('Подключаюсь…')
+                    : (_register ? tr('Создать профиль') : tr('Войти')),
               ),
             ),
           ],
@@ -1261,7 +1363,7 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
     final raw = clip?.text?.trim() ?? '';
     if (!mounted) return;
     if (raw.isEmpty) {
-      setState(() => _error = 'Буфер обмена пуст');
+      setState(() => _error = tr('Буфер обмена пуст'));
       return;
     }
     await _applyCodeOrLink(raw);
@@ -1294,7 +1396,7 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
     } else {
       final parsed = PairQrPayload.parse(raw);
       if (parsed == null) {
-        setState(() => _error = 'Не удалось распознать ссылку');
+        setState(() => _error = tr('Не удалось распознать ссылку'));
         return;
       }
       code = parsed.code;
@@ -1314,7 +1416,10 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
       if (!mounted) return;
       Navigator.pop(context);
       if (widget.hostContext.mounted) {
-        showTopToast(widget.hostContext, 'Устройство подключено к профилю');
+        showTopToast(
+          widget.hostContext,
+          tr('Устройство подключено к профилю'),
+        );
       }
     } on ApiException catch (e) {
       if (mounted) {
@@ -1336,7 +1441,7 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
   Future<void> _submit() async {
     final cleanCode = _code.text.replaceAll(RegExp(r'\s+'), '');
     if (cleanCode.length != 6) {
-      setState(() => _error = 'Введите 6-значный код');
+      setState(() => _error = tr('Введите 6-значный код'));
       return;
     }
     setState(() {
@@ -1351,7 +1456,7 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
       if (!mounted) return;
       Navigator.pop(context);
       if (widget.hostContext.mounted) {
-        showTopToast(widget.hostContext, 'Устройство привязано');
+        showTopToast(widget.hostContext, tr('Устройство привязано'));
       }
     } on ApiException catch (e) {
       if (mounted) {
@@ -1387,14 +1492,17 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Подключить по коду',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    tr('Подключить по коду'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Закрыть',
+                  tooltip: tr('Закрыть'),
                   onPressed: _busy ? null : () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -1402,7 +1510,9 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Откройте на другом устройстве «Подключение → Подключить устройство» и введите 6-значный код или отсканируйте QR.',
+              tr(
+                'Откройте на другом устройстве «Подключение → Подключить устройство» и введите 6-значный код или отсканируйте QR.',
+              ),
               style: TextStyle(color: lt.dim, fontSize: 12.5),
             ),
             const SizedBox(height: 14),
@@ -1418,8 +1528,8 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
                 letterSpacing: 8,
                 fontWeight: FontWeight.w700,
               ),
-              decoration: const InputDecoration(
-                labelText: '6-значный код',
+              decoration: InputDecoration(
+                labelText: tr('6-значный код'),
                 hintText: '000000',
                 counterText: '',
               ),
@@ -1438,16 +1548,16 @@ class _PairCodeEntryModalState extends State<_PairCodeEntryModal> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _scanQr,
                   icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
-                  label: const Text('Сканировать QR'),
+                  label: Text(tr('Сканировать QR')),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _pasteFromClipboard,
                   icon: const Icon(Icons.content_paste_rounded, size: 16),
-                  label: const Text('Вставить из буфера'),
+                  label: Text(tr('Вставить из буфера')),
                 ),
                 FilledButton(
                   onPressed: _busy ? null : _submit,
-                  child: Text(_busy ? 'Подключаю…' : 'Подключить'),
+                  child: Text(_busy ? tr('Подключаю…') : tr('Подключить')),
                 ),
               ],
             ),
@@ -1532,7 +1642,7 @@ class _PairOfferModalState extends State<_PairOfferModal> {
   Future<void> _copyLink() async {
     await Clipboard.setData(ClipboardData(text: _offer.pairLink));
     if (widget.hostContext.mounted) {
-      showTopToast(widget.hostContext, 'Ссылка привязки скопирована');
+      showTopToast(widget.hostContext, tr('Ссылка привязки скопирована'));
     }
   }
 
@@ -1544,10 +1654,10 @@ class _PairOfferModalState extends State<_PairOfferModal> {
   }
 
   String _expiryText() {
-    if (_remainingSec <= 0) return 'Код истёк — нажмите «Обновить код»';
+    if (_remainingSec <= 0) return tr('Код истёк — нажмите «Обновить код»');
     final m = _remainingSec ~/ 60;
     final s = (_remainingSec % 60).toString().padLeft(2, '0');
-    return 'Код действует 5 минут · осталось $m:$s';
+    return trCodeExpiresIn('$m:$s');
   }
 
   @override
@@ -1561,14 +1671,17 @@ class _PairOfferModalState extends State<_PairOfferModal> {
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Подключить устройство',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    tr('Подключить устройство'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Закрыть',
+                  tooltip: tr('Закрыть'),
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -1612,12 +1725,14 @@ class _PairOfferModalState extends State<_PairOfferModal> {
                 OutlinedButton.icon(
                   onPressed: _copyLink,
                   icon: const Icon(Icons.copy_rounded, size: 17),
-                  label: const Text('Скопировать ссылку'),
+                  label: Text(tr('Скопировать ссылку')),
                 ),
                 FilledButton.tonalIcon(
                   onPressed: _refreshing ? null : _refreshCode,
                   icon: const Icon(Icons.refresh_rounded, size: 17),
-                  label: Text(_refreshing ? 'Обновляю…' : 'Обновить код'),
+                  label: Text(
+                    _refreshing ? tr('Обновляю…') : tr('Обновить код'),
+                  ),
                 ),
               ],
             ),

@@ -420,4 +420,345 @@ void main() {
       }
     },
   );
+
+  test(
+    'recursive task subtasks, queue reorder, and storage folder switching persist',
+    () async {
+      final root = Directory.systemTemp.createTempSync('lettlist-tree-');
+      final altDir = Directory('${root.path}/moved');
+      final library = MobileLibrary(File('${root.path}/library.json'));
+      try {
+        await library.load();
+        library.putTask({'Id': 'task1', 'Name': 'Main Task', 'Done': false});
+        library.addSubtask('task1', name: 'Step 1');
+        final topNodes = library.subtasksOf(library.task('task1')!);
+        expect(topNodes.length, 1);
+        final step1Id = topNodes.first['Id'] as String;
+
+        library.addSubtask('task1', parentSubtaskId: step1Id, name: 'Sub 1.1');
+        expect(library.subtaskCounts(library.task('task1')!), (
+          done: 0,
+          total: 2,
+        ));
+
+        final nestedId =
+            (library.subtasksOf(library.task('task1')!).first['Children']
+                    as List)
+                .first['Id']
+                as String;
+        library.toggleSubtask('task1', nestedId, true);
+        library.renameSubtask('task1', step1Id, 'Step One');
+        expect(library.subtaskCounts(library.task('task1')!), (
+          done: 1,
+          total: 2,
+        ));
+
+        final t1 = {...newTitle('Alpha'), 'Id': 'a1'};
+        final t2 = {...newTitle('Beta'), 'Id': 'b2'};
+        library.putTitle(t1);
+        library.putTitle(t2);
+        library.setStatus('b2', 'watching');
+        library.reorderTitle('Тайтлы', ['b2', 'a1'], 'a1', 'b2');
+        expect(library.titleOrderFor('Тайтлы'), ['a1', 'b2']);
+
+        await library.switchStorageDirectory(
+          altDir,
+          migrateCurrent: true,
+          persistPointer: false,
+        );
+        expect(File('${altDir.path}/library.json').existsSync(), isTrue);
+
+        final reopened = MobileLibrary(File('${altDir.path}/library.json'));
+        await reopened.load();
+        final reloadedTask = reopened.task('task1')!;
+        expect(reopened.subtaskCounts(reloadedTask), (done: 1, total: 2));
+        expect(
+          reopened.subtasksOf(reloadedTask).first['Name'],
+          'Step One',
+        );
+        expect(reopened.titleOrderFor('Тайтлы'), ['a1', 'b2']);
+
+        reopened.removeSubtask('task1', nestedId);
+        expect(reopened.subtaskCounts(reopened.task('task1')!), (
+          done: 0,
+          total: 1,
+        ));
+
+        // Fractional rating persists and decoded cache reflects mutations immediately.
+        reopened.setTitleRating('a1', 8.5);
+        expect(reopened.titleRating(reopened.title('a1')!), 8.5);
+        expect(
+          reopened.titles.firstWhere((e) => e['Id'] == 'a1')['Rating'],
+          8.5,
+        );
+        reopened.setTitleRating('a1', 7.34);
+        expect(reopened.titleRating(reopened.title('a1')!), 7.3);
+        expect(formatRating(9.0), '9');
+        expect(formatRating(8.5), '8.5');
+        await reopened.flush();
+        reopened.dispose();
+
+        final reloadedAgain = MobileLibrary(File('${altDir.path}/library.json'));
+        await reloadedAgain.load();
+        expect(reloadedAgain.titleRating(reloadedAgain.title('a1')!), 7.3);
+        reloadedAgain.setTitleRating('a1', null);
+        expect(reloadedAgain.titleRating(reloadedAgain.title('a1')!), isNull);
+        reloadedAgain.putTitleWithStatus({
+          ...newTitle('Просмотрено вручную'),
+          'Id': 'done-1',
+          'Collection': 'просмотренное',
+          'WatchedDate': '12.05.2021',
+          'Rating': 9.1,
+        }, 'done');
+        expect(reloadedAgain.status('done-1'), 'done');
+        expect(reloadedAgain.title('done-1')?['Collection'], 'просмотренное');
+        expect(reloadedAgain.title('done-1')?['WatchedDate'], '12.05.2021');
+        reloadedAgain.setWatchedDate('done-1', '13.05.2021');
+        expect(reloadedAgain.title('done-1')?['WatchedDate'], '13.05.2021');
+
+        // Date parser, auto WatchedDate, and watch-time estimator.
+        expect(parseWatchedDate('15.12.26'), DateTime(2026, 12, 15));
+        expect(parseWatchedDate('12.05.2021'), DateTime(2021, 5, 12));
+        expect(parseWatchedDate('5 августа 2022'), DateTime(2022, 8, 5));
+        expect(parseWatchedDate('декабрь 2020'), DateTime(2020, 12, 15));
+        expect(parseWatchedDate('в 2020'), DateTime(2020, 6, 15));
+        expect(parseWatchedDate('до марта 2019'), isNull);
+
+        reloadedAgain.setStatus('a1', 'done');
+        expect(
+          parseWatchedDate(reloadedAgain.title('a1')?['WatchedDate']),
+          isNotNull,
+        );
+
+        final ongoing = {
+          ...newTitle('Airing Show'),
+          'Id': 'air-1',
+          'Episodes': [
+            {'Key': 'e1', 'Season': 1, 'Number': 1, 'Minutes': 24},
+          ],
+          'WatchParts': [
+            {
+              'Season': 1,
+              'Name': 'Season 1',
+              'Required': true,
+              'Released': 1,
+              'Total': 12,
+              'Airing': true,
+            },
+          ],
+        };
+        reloadedAgain.putTitle(ongoing);
+        reloadedAgain.mark(ongoing, reloadedAgain.episodes(ongoing).first, true);
+        expect(reloadedAgain.status('air-1'), 'watching');
+        expect(reloadedAgain.title('air-1')?['WatchedDate'], isNull);
+
+        final retroResult = await reloadedAgain.estimateWatchedTimes(
+          lookupOverride: (item) async =>
+              item['Id'] == 'done-1' ? (episodes: 12, duration: 24) : null,
+        );
+        expect(retroResult.updated, 1);
+        expect(retroResult.remaining, 0);
+        final doneTitle = reloadedAgain.title('done-1')!;
+        expect(reloadedAgain.episodes(doneTitle).length, 12);
+        expect(reloadedAgain.seen(doneTitle), 12);
+        final retroEvents = reloadedAgain.history
+            .where((e) => e['TitleId'] == 'done-1' && e['Action'] == 'time')
+            .toList();
+        expect(retroEvents.length, 1);
+        expect(retroEvents.single['Minutes'], 288);
+        expect(retroEvents.single['Episodes'], 12);
+        expect(
+          fromTicks(retroEvents.single['At'] as int).year,
+          2021,
+        );
+        // Second call is idempotent.
+        final secondRetro = await reloadedAgain.estimateWatchedTimes(
+          lookupOverride: (_) async => (episodes: 12, duration: 24),
+        );
+        expect(secondRetro.updated, 0);
+        expect(secondRetro.remaining, 0);
+
+        // Batch limit reports remaining count cleanly.
+        reloadedAgain.putTitleWithStatus({
+          ...newTitle('Batch One'),
+          'Id': 'done-b1',
+          'WatchedDate': 'декабрь 2020',
+        }, 'done');
+        reloadedAgain.putTitleWithStatus({
+          ...newTitle('Batch Two'),
+          'Id': 'done-b2',
+          'WatchedDate': 'в 2020',
+        }, 'done');
+        final batch1 = await reloadedAgain.estimateWatchedTimes(
+          maxCatalogLookups: 1,
+          lookupOverride: (_) async => (episodes: 10, duration: 20),
+        );
+        expect(batch1.updated, 1);
+        expect(batch1.remaining, 1);
+        final batch2 = await reloadedAgain.estimateWatchedTimes(
+          maxCatalogLookups: 1,
+          lookupOverride: (_) async => (episodes: 10, duration: 20),
+        );
+        expect(batch2.updated, 1);
+        expect(batch2.remaining, 0);
+
+        // 5-criteria note parser & load() migration tests.
+        expect(
+          parseRatingCriteriaFromNotes('''
+Дата просмотра: 23.10.26
+
+х / 100
+Сюжет: 78
+Персонажи: 63
+Визуал: 65
+Звук: 71
+Темп: 55
+
+Оценка: 66.4
+
+Отзыв:
+Сюжет: 10 (ignore review text)
+'''),
+          {
+            'plot': 7.8,
+            'characters': 6.3,
+            'visual': 6.5,
+            'sound': 7.1,
+            'pacing': 5.5,
+          },
+        );
+        expect(
+          parseRatingCriteriaFromNotes('''
+х / 100
+Сюжет: 74
+Персонажи: 75
+Визуал: 85
+Темп: 80
+Оценка: 78.5
+'''),
+          {
+            'plot': 7.4,
+            'characters': 7.5,
+            'visual': 8.5,
+            'pacing': 8.0,
+          },
+        );
+        expect(
+          parseRatingCriteriaFromNotes('''
+х / 30
+Рисовка: 28
+Сюжет: 29
+Интерес: 30
+Персонажи: 26
+'''),
+          {
+            'plot': 9.7,
+            'characters': 8.7,
+            'visual': 9.3,
+            'pacing': 10.0,
+          },
+        );
+        expect(
+          parseRatingCriteriaFromNotes('''
+х / 3
+Рисовка: 3
+Сюжет: 2
+Вовлеченность: 2
+Персонажи: 2
+'''),
+          {
+            'plot': 6.7,
+            'characters': 6.7,
+            'visual': 10.0,
+            'pacing': 6.7,
+          },
+        );
+        expect(
+          parseRatingCriteriaFromNotes('''
+х / 3
+Сюжет: 3
+Интерес: 2
+Персонажи: 1
+'''),
+          {
+            'plot': 10.0,
+            'characters': 3.3,
+            'pacing': 6.7,
+          },
+        );
+
+        reloadedAgain.putTitleWithStatus({
+          ...newTitle('Импорт критериев (без оценки)'),
+          'Id': 'crit-no-rating',
+          'Notes': 'х / 100\nСюжет: 80\nПерсонажи: 60\nОтзыв:\nХорошо.',
+        }, 'done');
+        reloadedAgain.putTitleWithStatus({
+          ...newTitle('Импорт критериев (с оценкой)'),
+          'Id': 'crit-with-rating',
+          'Rating': 9.4,
+          'Notes': 'х / 100\nСюжет: 80\nПерсонажи: 60\nОтзыв:\nОк.',
+        }, 'done');
+        await reloadedAgain.flush();
+        reloadedAgain.dispose();
+
+        final migrated = MobileLibrary(File('${altDir.path}/library.json'));
+        await migrated.load();
+        final c1 = migrated.title('crit-no-rating')!;
+        expect(migrated.titleRatingCriteria(c1), {'plot': 8.0, 'characters': 6.0});
+        expect(migrated.titleRating(c1), 7.0);
+        final c2 = migrated.title('crit-with-rating')!;
+        expect(migrated.titleRatingCriteria(c2), {'plot': 8.0, 'characters': 6.0});
+        // Existing rating preserved during migration.
+        expect(migrated.titleRating(c2), 9.4);
+
+        // Live updates via setTitleRatingCriterion & clear via setTitleRating(null).
+        migrated.setTitleRatingCriterion('crit-no-rating', 'visual', 9.5);
+        expect(
+          migrated.titleRating(migrated.title('crit-no-rating')!),
+          MobileLibrary.averageRatingCriteria({'plot': 8.0, 'characters': 6.0, 'visual': 9.5}),
+        );
+        migrated.setTitleRatingCriterion('crit-no-rating', 'visual', null);
+        expect(migrated.titleRating(migrated.title('crit-no-rating')!), 7.0);
+        migrated.setTitleRating('crit-no-rating', null);
+        expect(migrated.titleRating(migrated.title('crit-no-rating')!), isNull);
+        expect(
+          migrated.titleRatingCriteria(migrated.title('crit-no-rating')!),
+          isEmpty,
+        );
+
+        await migrated.flush();
+        migrated.dispose();
+
+        // Reload is idempotent.
+        final reloadedThird = MobileLibrary(File('${altDir.path}/library.json'));
+        await reloadedThird.load();
+        expect(
+          reloadedThird.titleRatingCriteria(reloadedThird.title('crit-no-rating')!),
+          {'plot': 8.0, 'characters': 6.0},
+        );
+
+        // Language setting persists across reload and updates runtime localization.
+        reloadedThird.setLanguage('en');
+        expect(reloadedThird.language, 'en');
+        expect(LettL10n.isEn, isTrue);
+        expect(tr('Очередь просмотра'), 'Watch Queue');
+        await reloadedThird.flush();
+        reloadedThird.dispose();
+
+        final reloadedFourth = MobileLibrary(File('${altDir.path}/library.json'));
+        await reloadedFourth.load();
+        expect(reloadedFourth.language, 'en');
+        expect(LettL10n.isEn, isTrue);
+        reloadedFourth.setLanguage('ru');
+        expect(reloadedFourth.language, 'ru');
+        expect(LettL10n.isEn, isFalse);
+        await reloadedFourth.flush();
+        reloadedFourth.dispose();
+      } finally {
+        await library.flush();
+        library.dispose();
+        root.deleteSync(recursive: true);
+      }
+    },
+  );
 }

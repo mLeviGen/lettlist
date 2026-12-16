@@ -1,5 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+const double kPageGutter = 16;
+const double kTextInset = 4;
+const double kCardInset = 16;
+const double kSectionGap = 24;
+
 class LettTheme extends ThemeExtension<LettTheme> {
   const LettTheme({
     required this.id,
@@ -442,6 +447,10 @@ ThemeData buildLettThemeData(LettTheme t) {
     useMaterial3: true,
     fontFamily: 'Nunito',
     brightness: t.brightness,
+    splashFactory: InkRipple.splashFactory,
+    splashColor: t.ink.withValues(alpha: 0.08),
+    highlightColor: t.ink.withValues(alpha: 0.06),
+    hoverColor: t.hover.withValues(alpha: 0.55),
     scaffoldBackgroundColor: t.ground,
     canvasColor: t.ground,
     dividerColor: t.edge,
@@ -459,9 +468,26 @@ ThemeData buildLettThemeData(LettTheme t) {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     ),
+    listTileTheme: const ListTileThemeData(
+      contentPadding: EdgeInsets.symmetric(horizontal: kCardInset),
+      minTileHeight: 56,
+    ),
+    expansionTileTheme: const ExpansionTileThemeData(
+      tilePadding: EdgeInsets.symmetric(horizontal: kCardInset),
+    ),
+    dividerTheme: DividerThemeData(
+      color: t.edge,
+      indent: kCardInset,
+      endIndent: kCardInset,
+    ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
       fillColor: t.raised,
+      floatingLabelBehavior: FloatingLabelBehavior.always,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: kCardInset,
+        vertical: 14,
+      ),
       hintStyle: TextStyle(color: t.quiet),
       labelStyle: TextStyle(color: t.dim),
       border: OutlineInputBorder(
@@ -503,6 +529,61 @@ ThemeData buildLettThemeData(LettTheme t) {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
     ),
+    tooltipTheme: TooltipThemeData(
+      decoration: BoxDecoration(
+        color: t.raised.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: t.edge),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: t.isLight ? 0.14 : 0.36),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      textStyle: TextStyle(
+        color: t.ink,
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      waitDuration: const Duration(milliseconds: 450),
+      preferBelow: true,
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: t.accent,
+      inactiveTrackColor: t.raised,
+      thumbColor: t.accent,
+      overlayColor: t.accent.withValues(alpha: 0.16),
+      trackHeight: 4,
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      valueIndicatorColor: t.raised,
+      valueIndicatorTextStyle: TextStyle(
+        color: t.ink,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: t.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: t.edge),
+      ),
+      textStyle: TextStyle(color: t.ink, fontSize: 13.5),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: t.accent,
+      selectionColor: t.accent.withValues(alpha: 0.28),
+      selectionHandleColor: t.accent,
+    ),
+    scrollbarTheme: ScrollbarThemeData(
+      thumbColor: WidgetStatePropertyAll(t.edge),
+      radius: const Radius.circular(999),
+      thickness: const WidgetStatePropertyAll(6),
+    ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: t.raised,
       contentTextStyle: TextStyle(color: t.ink),
@@ -514,6 +595,5 @@ ThemeData buildLettThemeData(LettTheme t) {
 }
 
 extension LettThemeContext on BuildContext {
-  LettTheme get lt =>
-      Theme.of(this).extension<LettTheme>() ?? lettThemes.first;
+  LettTheme get lt => Theme.of(this).extension<LettTheme>() ?? lettThemes.first;
 }

@@ -23,6 +23,40 @@ Future<Object?> _fetch(String path) async {
   return jsonDecode(body);
 }
 
+enum _CatalogSource { shikimori, tvmaze }
+
+Future<List<Fields>> _searchShikimori(String words) async {
+  const query =
+      r'query($value:String!){animes(search:$value,limit:15){id name russian kind status episodes episodesAired duration url airedOn{year} poster{mainUrl originalUrl}}}';
+  final request = await _client
+      .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
+      .timeout(const Duration(seconds: 8));
+  request.headers.contentType = ContentType.json;
+  request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.0');
+  request.add(
+    utf8.encode(
+      jsonEncode({
+        'query': query,
+        'variables': {'value': words},
+      }),
+    ),
+  );
+  final response = await request.close().timeout(const Duration(seconds: 8));
+  final body = await MobileLibrary.readBody(response);
+  if (response.statusCode != 200) {
+    throw HttpException('HTTP ${response.statusCode}');
+  }
+  final parsed = jsonDecode(body);
+  final animes =
+      ((parsed is Map ? parsed['data'] : null) as Map?)?['animes'] as List?;
+  if (animes == null) return const [];
+  return [
+    for (final item in animes)
+      if (item is Map)
+        <String, dynamic>{'_source': 'shikimori', ...item.cast<String, dynamic>()},
+  ];
+}
+
 class CatalogPage extends StatefulWidget {
   const CatalogPage({this.existing, super.key});
   final Fields? existing;
@@ -33,6 +67,10 @@ class CatalogPage extends StatefulWidget {
 
 class _CatalogPageState extends State<CatalogPage> {
   late final query = TextEditingController(text: widget.existing?['Name']);
+  late _CatalogSource _source =
+      (widget.existing?['Kind'] == null || widget.existing?['Kind'] == 'Аниме')
+      ? _CatalogSource.shikimori
+      : _CatalogSource.tvmaze;
   List<Fields> results = [];
   String? note;
   bool busy = false;
@@ -47,7 +85,7 @@ class _CatalogPageState extends State<CatalogPage> {
     final words = query.text.trim();
     if (busy) return;
     if (words.length < 2) {
-      setState(() => note = 'Введи хотя бы два символа.');
+      setState(() => note = tr('Введи хотя бы два символа.'));
       return;
     }
     setState(() {
@@ -55,28 +93,110 @@ class _CatalogPageState extends State<CatalogPage> {
       note = null;
     });
     try {
-      final rows = await _fetch(
-        'search/shows?q=${Uri.encodeQueryComponent(words)}',
-      ) as List;
-      if (!mounted) return;
-      setState(() {
-        results = rows
-            .map((row) => (row['show'] as Map).cast<String, dynamic>())
+      final List<Fields> nextResults;
+      if (_source == _CatalogSource.shikimori) {
+        nextResults = await _searchShikimori(words);
+      } else {
+        final rows = await _fetch(
+          'search/shows?q=${Uri.encodeQueryComponent(words)}',
+        ) as List;
+        nextResults = rows
+            .map((row) => <String, dynamic>{
+              '_source': 'tvmaze',
+              ...(row['show'] as Map).cast<String, dynamic>(),
+            })
             .take(15)
             .toList();
+      }
+      if (!mounted) return;
+      setState(() {
+        results = nextResults;
         note = results.isEmpty
-            ? 'Совпадений нет. Попробуй оригинальное название.'
+            ? tr('Совпадений нет. Попробуй другое название или источник.')
             : null;
       });
     } catch (_) {
-      if (mounted) setState(() => note = 'Каталог TVmaze пока недоступен.');
+      if (mounted) {
+        final name = _source == _CatalogSource.shikimori ? 'Shikimori' : 'TVmaze';
+        setState(() => note = trCatalogUnavailable(name));
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
+  Future<void> _chooseShikimori(Fields anime) async {
+    final idStr = anime['id']?.toString() ?? '0';
+    final catalogId = int.tryParse(idStr) ?? 0;
+    final totalRaw = (anime['episodes'] as num?)?.toInt() ?? 0;
+    final airedRaw = (anime['episodesAired'] as num?)?.toInt() ?? 0;
+    final statusStr = anime['status'] as String? ?? '';
+    final released = statusStr == 'released'
+        ? (totalRaw > 0 ? totalRaw : airedRaw)
+        : airedRaw;
+    final total = totalRaw > 0 ? totalRaw : released;
+    final count = total > 0 ? total : released;
+    final rawDur = (anime['duration'] as num?)?.toInt() ?? 0;
+    final dur = rawDur > 0 ? rawDur : 24;
+    final ru = (anime['russian'] as String?)?.trim() ?? '';
+    final orig = (anime['name'] as String?)?.trim() ?? '';
+    final label = ru.isNotEmpty ? ru : orig;
+    final posterMap = anime['poster'] as Map?;
+    final posterUrl =
+        (posterMap?['mainUrl'] as String?) ?? (posterMap?['originalUrl'] as String?);
+    final existingPoster = (widget.existing?['Poster'] as String?)?.trim();
+    final year = ((anime['airedOn'] as Map?)?['year'] as num?)?.toInt().toString();
+
+    final episodes = <Fields>[
+      for (var n = 1; n <= count; n++)
+        {
+          'Key': 'shiki:$idStr:1:$n',
+          'Season': 1,
+          'Number': n,
+          'Name': 'Серия $n',
+          'Minutes': dur,
+        },
+    ];
+    final watchParts = count > 0
+        ? <Fields>[
+            {
+              'Season': 1,
+              'Name': 'Сезон 1',
+              'Required': true,
+              'Primary': true,
+              'Released': released,
+              'Total': total,
+              'Airing': statusStr == 'ongoing',
+            },
+          ]
+        : widget.existing?['WatchParts'];
+
+    if (!mounted) return;
+    Navigator.of(context).pop(<String, dynamic>{
+      ...(widget.existing ?? newTitle(label)),
+      'Kind': widget.existing?['Kind'] ?? 'Аниме',
+      'Year': year ?? widget.existing?['Year'],
+      'CatalogId': catalogId,
+      'CatalogUrl': anime['url'],
+      if (posterUrl != null || (existingPoster != null && existingPoster.isNotEmpty))
+        'Poster': (existingPoster != null && existingPoster.isNotEmpty)
+            ? existingPoster
+            : posterUrl,
+      'WatchParts': ?watchParts,
+      'Episodes': episodes.isEmpty
+          ? (widget.existing?['Episodes'] ?? episodes)
+          : episodes,
+      'ManualEpisodes':
+          episodes.isEmpty && widget.existing?['ManualEpisodes'] == true,
+    });
+  }
+
   Future<void> _choose(Fields show) async {
     if (busy) return;
+    if (show['_source'] == 'shikimori') {
+      await _chooseShikimori(show);
+      return;
+    }
     setState(() {
       busy = true;
       note = null;
@@ -105,6 +225,7 @@ class _CatalogPageState extends State<CatalogPage> {
                 : seasons;
           });
       if (!mounted) return;
+      final existingPoster = (widget.existing?['Poster'] as String?)?.trim();
       Navigator.of(context).pop(<String, dynamic>{
         ...(widget.existing ?? newTitle(show['name'])),
         'Kind': switch (show['type']) {
@@ -115,7 +236,9 @@ class _CatalogPageState extends State<CatalogPage> {
         'Year': (show['premiered'] as String?)?.split('-').first,
         'CatalogId': show['id'],
         'CatalogUrl': show['url'],
-        'Poster': show['image']?['medium'],
+        'Poster': (existingPoster != null && existingPoster.isNotEmpty)
+            ? existingPoster
+            : show['image']?['medium'],
         'Episodes': episodes.isEmpty
             ? (widget.existing?['Episodes'] ?? episodes)
             : episodes,
@@ -123,7 +246,7 @@ class _CatalogPageState extends State<CatalogPage> {
             episodes.isEmpty && widget.existing?['ManualEpisodes'] == true,
       });
     } catch (_) {
-      if (mounted) setState(() => note = 'Не удалось загрузить список серий.');
+      if (mounted) setState(() => note = tr('Не удалось загрузить список серий.'));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -133,19 +256,57 @@ class _CatalogPageState extends State<CatalogPage> {
   Widget build(BuildContext context) => Scaffold(
     body: ScrolledHeaderColumn(
       header: (scrolled) => LettSubpageHeader(
-        title: widget.existing == null ? 'Добавить тайтл' : 'Найти в каталоге',
+        title: widget.existing == null
+            ? tr('Добавить тайтл')
+            : tr('Найти в каталоге'),
         scrolled: scrolled,
       ),
       body: Builder(
         builder: (context) => Padding(
           padding: EdgeInsets.fromLTRB(
-            15,
+            kPageGutter,
             10 + HeaderInset.of(context),
-            15,
+            kPageGutter,
             15 + MediaQuery.paddingOf(context).bottom,
           ),
           child: Column(
             children: [
+              Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('Shikimori'),
+                    selected: _source == _CatalogSource.shikimori,
+                    onSelected: busy
+                        ? null
+                        : (_) {
+                            if (_source == _CatalogSource.shikimori) return;
+                            setState(() {
+                              _source = _CatalogSource.shikimori;
+                              results = [];
+                              note = null;
+                            });
+                            if (query.text.trim().length >= 2) _search();
+                          },
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: const Text('TVmaze'),
+                    selected: _source == _CatalogSource.tvmaze,
+                    onSelected: busy
+                        ? null
+                        : (_) {
+                            if (_source == _CatalogSource.tvmaze) return;
+                            setState(() {
+                              _source = _CatalogSource.tvmaze;
+                              results = [];
+                              note = null;
+                            });
+                            if (query.text.trim().length >= 2) _search();
+                          },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
@@ -153,14 +314,17 @@ class _CatalogPageState extends State<CatalogPage> {
                       controller: query,
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => _search(),
-                      decoration: const InputDecoration(
-                        hintText: 'Название в TVmaze',
+                      decoration: InputDecoration(
+                        labelText: _source == _CatalogSource.shikimori
+                            ? tr('Поиск в Shikimori')
+                            : tr('Поиск в TVmaze'),
+                        hintText: tr('Название тайтла'),
                       ),
                     ),
                   ),
                   IconButton(
                     onPressed: busy ? null : _search,
-                    tooltip: 'Найти',
+                    tooltip: tr('Найти'),
                     icon: const Icon(Icons.search),
                   ),
                 ],
@@ -175,13 +339,13 @@ class _CatalogPageState extends State<CatalogPage> {
                             final title = await _editTitle(
                               context,
                               newTitle(query.text.trim()),
-                              label: 'Добавить вручную',
+                              label: tr('Добавить вручную'),
                             );
                             if (title != null && context.mounted) {
                               Navigator.of(context).pop(title);
                             }
                           },
-                    child: const Text('Добавить вручную'),
+                    child: Text(tr('Добавить вручную')),
                   ),
                 ),
               if (busy) const LinearProgressIndicator(),
@@ -194,25 +358,48 @@ class _CatalogPageState extends State<CatalogPage> {
                 child: ListView.builder(
                   itemCount: results.length,
                   itemBuilder: (_, index) {
-                    final show = results[index];
+                    final item = results[index];
+                    if (item['_source'] == 'shikimori') {
+                      final ru = (item['russian'] as String?)?.trim() ?? '';
+                      final orig = (item['name'] as String?)?.trim() ?? '';
+                      final year =
+                          ((item['airedOn'] as Map?)?['year'])?.toString();
+                      final eps = (item['episodes'] as num?)?.toInt() ?? 0;
+                      final dur = (item['duration'] as num?)?.toInt() ?? 0;
+                      final poster = (item['poster'] as Map?)?['mainUrl'];
+                      final sub = [
+                        ?year,
+                        if (eps > 0) trRetroEpisodesCount(eps),
+                        if (dur > 0) trRetroMinutesCount(dur),
+                        if (ru.isNotEmpty && orig.isNotEmpty && orig != ru) orig,
+                      ].join(' · ');
+                      return ListTile(
+                        onTap: busy ? null : () => _choose(item),
+                        leading: Cover(title: {'Poster': poster}),
+                        title: Text(ru.isNotEmpty ? ru : orig),
+                        subtitle: sub.isEmpty ? null : Text(sub),
+                      );
+                    }
                     return ListTile(
-                      onTap: busy ? null : () => _choose(show),
+                      onTap: busy ? null : () => _choose(item),
                       leading: Cover(
-                        title: {'Poster': show['image']?['medium']},
+                        title: {'Poster': item['image']?['medium']},
                       ),
-                      title: Text(show['name']),
+                      title: Text(item['name']),
                       subtitle: Text(
-                        (show['premiered'] as String?)?.split('-').first ?? '',
+                        (item['premiered'] as String?)?.split('-').first ?? '',
                       ),
                     );
                   },
                 ),
               ),
-              const Align(
+              Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Данные о сериалах · TVmaze',
-                  style: TextStyle(color: dim, fontSize: 12),
+                  _source == _CatalogSource.shikimori
+                      ? tr('Данные об аниме · Shikimori')
+                      : tr('Данные о сериалах · TVmaze'),
+                  style: const TextStyle(color: dim, fontSize: 12),
                 ),
               ),
             ],
@@ -246,8 +433,8 @@ class _TitlePageState extends State<TitlePage> {
         return Scaffold(
           body: ScrolledHeaderColumn(
             header: (scrolled) =>
-                LettSubpageHeader(title: 'Тайтл', scrolled: scrolled),
-            body: const Center(child: Text('Тайтл удалён из очереди.')),
+                LettSubpageHeader(title: tr('Тайтл'), scrolled: scrolled),
+            body: Center(child: Text(tr('Тайтл удалён из очереди.'))),
           ),
         );
       }
@@ -279,30 +466,30 @@ class _TitlePageState extends State<TitlePage> {
       return Scaffold(
         body: ScrolledHeaderColumn(
           header: (scrolled) => LettSubpageHeader(
-            title: title['Kind'] ?? 'Тайтл',
+            title: tr((title['Kind'] as String?) ?? 'Тайтл'),
             scrolled: scrolled,
             actions: [
               PopupMenuButton<String>(
                 iconColor: context.lt.ink,
                 onSelected: (action) => _edit(title, action),
                 itemBuilder: (_) => [
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'edit',
-                    child: Text('Изменить карточку'),
+                    child: Text(tr('Изменить карточку')),
                   ),
                   if (video) ...[
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'catalog',
-                      child: Text('Найти в каталоге'),
+                      child: Text(tr('Найти в каталоге')),
                     ),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'manual',
-                      child: Text('Настроить сезоны'),
+                      child: Text(tr('Настроить сезоны')),
                     ),
                   ],
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'delete',
-                    child: Text('Удалить из очереди'),
+                    child: Text(tr('Удалить из очереди')),
                   ),
                 ],
               ),
@@ -311,9 +498,9 @@ class _TitlePageState extends State<TitlePage> {
           body: Builder(
             builder: (context) => ListView(
               padding: EdgeInsets.fromLTRB(
-                17,
+                kPageGutter,
                 10 + HeaderInset.of(context),
-                17,
+                kPageGutter,
                 17 + MediaQuery.paddingOf(context).bottom,
               ),
               children: [
@@ -341,7 +528,8 @@ class _TitlePageState extends State<TitlePage> {
                                 [
                                   title['Year'],
                                   title['Collection'],
-                                  title['Kind'],
+                                  if (title['Kind'] case final String kind)
+                                    tr(kind),
                                 ].whereType<String>().join(' · '),
                                 style: const TextStyle(
                                   color: dim,
@@ -359,7 +547,7 @@ class _TitlePageState extends State<TitlePage> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    '$seenCount из $requiredCount',
+                                    trCountOf(seenCount, requiredCount),
                                     style: const TextStyle(
                                       color: dim,
                                       fontSize: 12,
@@ -392,12 +580,12 @@ class _TitlePageState extends State<TitlePage> {
                         ? library.status(widget.id)
                         : 'planned',
                     key: ValueKey(library.status(widget.id)),
-                    decoration: const InputDecoration(labelText: 'Статус'),
+                    decoration: InputDecoration(labelText: tr('Статус')),
                     items: [
                       for (final entry in statuses.entries)
                         DropdownMenuItem(
                           value: entry.key,
-                          child: Text(entry.value),
+                          child: Text(tr(entry.value)),
                         ),
                     ],
                     onChanged: (value) {
@@ -405,15 +593,18 @@ class _TitlePageState extends State<TitlePage> {
                     },
                   ),
                   const SizedBox(height: 17),
-                  const Text(
-                    'Эпизоды',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+                  Text(
+                    tr('Эпизоды'),
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   if (picked == null) ...[
-                    const Text(
-                      'Привяжи каталог или задай количество серий.',
-                      style: TextStyle(color: dim),
+                    Text(
+                      tr('Привяжи каталог или задай количество серий.'),
+                      style: const TextStyle(color: dim),
                     ),
                     const SizedBox(height: 8),
                     Wrap(
@@ -421,11 +612,11 @@ class _TitlePageState extends State<TitlePage> {
                       children: [
                         FilledButton.tonal(
                           onPressed: () => _edit(title, 'catalog'),
-                          child: const Text('Найти в каталоге'),
+                          child: Text(tr('Найти в каталоге')),
                         ),
                         TextButton(
                           onPressed: () => _edit(title, 'manual'),
-                          child: const Text('Настроить сезоны'),
+                          child: Text(tr('Настроить сезоны')),
                         ),
                       ],
                     ),
@@ -435,7 +626,7 @@ class _TitlePageState extends State<TitlePage> {
                       initialValue: season,
                       menuMaxHeight: 290,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Сезон'),
+                      decoration: InputDecoration(labelText: tr('Сезон')),
                       items: [
                         for (final item in seasons)
                           DropdownMenuItem(
@@ -458,7 +649,7 @@ class _TitlePageState extends State<TitlePage> {
                       initialValue: picked['Key'],
                       menuMaxHeight: 335,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Серия'),
+                      decoration: InputDecoration(labelText: tr('Серия')),
                       items: [
                         for (final item in available)
                           DropdownMenuItem(
@@ -489,8 +680,8 @@ class _TitlePageState extends State<TitlePage> {
                       icon: const Icon(Icons.check),
                       label: Text(
                         library.watched(widget.id, picked['Key'])
-                            ? 'Снять отметку'
-                            : 'Серия просмотрена',
+                            ? tr('Снять отметку')
+                            : tr('Серия просмотрена'),
                       ),
                     ),
                   ],
@@ -498,13 +689,13 @@ class _TitlePageState extends State<TitlePage> {
                 if (link is String && link.isNotEmpty)
                   TextButton.icon(
                     icon: const Icon(Icons.open_in_new),
-                    label: const Text('Открыть закладку'),
+                    label: Text(tr('Открыть закладку')),
                     onPressed: () => _launch(link),
                   ),
                 if (title['CatalogUrl'] is String)
                   TextButton(
                     onPressed: () => _launch(title['CatalogUrl']),
-                    child: const Text('Карточка TVmaze'),
+                    child: Text(tr('Карточка TVmaze')),
                   ),
               ],
             ),
@@ -520,7 +711,7 @@ class _TitlePageState extends State<TitlePage> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Не удалось открыть ссылку.')),
+          SnackBar(content: Text(tr('Не удалось открыть ссылку.'))),
         );
       }
     }
@@ -566,15 +757,15 @@ class _TitlePageState extends State<TitlePage> {
         final confirm = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: Text('Удалить «${title['Name']}»?'),
+            title: Text(trDeleteTitleConfirm('${title['Name'] ?? ''}')),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('Отмена'),
+                child: Text(tr('Отмена')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Удалить'),
+                child: Text(tr('Удалить')),
               ),
             ],
           ),
@@ -589,10 +780,11 @@ class _TitlePageState extends State<TitlePage> {
 Future<Fields?> _editTitle(
   BuildContext context,
   Fields title, {
-  String label = 'Изменить карточку',
+  String? label,
 }) => showDialog<Fields>(
   context: context,
-  builder: (_) => _FieldsDialog(title: title, label: label),
+  builder: (_) =>
+      _FieldsDialog(title: title, label: label ?? tr('Изменить карточку')),
 );
 
 class _FieldsDialog extends StatefulWidget {
@@ -621,22 +813,26 @@ class _FieldsDialogState extends State<_FieldsDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.seasons ? 'Сезоны вручную' : widget.label!),
+    title: Text(widget.seasons ? tr('Сезоны вручную') : widget.label!),
     content: SingleChildScrollView(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (widget.seasons)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                'Количество серий в каждом сезоне через запятую, например 12, 24.',
+                tr(
+                  'Количество серий в каждом сезоне через запятую, например 12, 24.',
+                ),
               ),
             ),
           TextField(
             controller: name,
             decoration: InputDecoration(
-              labelText: widget.seasons ? 'Серии по сезонам' : 'Название',
+              labelText: widget.seasons
+                  ? tr('Серии по сезонам')
+                  : tr('Название'),
             ),
           ),
           if (!widget.seasons) ...[
@@ -644,12 +840,12 @@ class _FieldsDialogState extends State<_FieldsDialog> {
             TextField(
               controller: link,
               keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: 'Закладка'),
+              decoration: InputDecoration(labelText: tr('Закладка')),
             ),
             const SizedBox(height: 6),
             TextField(
               controller: group,
-              decoration: const InputDecoration(labelText: 'Подборка'),
+              decoration: InputDecoration(labelText: tr('Подборка')),
             ),
           ],
           if (error != null)
@@ -660,9 +856,9 @@ class _FieldsDialogState extends State<_FieldsDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Отмена'),
+        child: Text(tr('Отмена')),
       ),
-      FilledButton(onPressed: _save, child: const Text('Сохранить')),
+      FilledButton(onPressed: _save, child: Text(tr('Сохранить'))),
     ],
   );
 
@@ -676,7 +872,9 @@ class _FieldsDialogState extends State<_FieldsDialog> {
       if (counts.any((count) => count < 1 || count > 1000) ||
           counts.fold(0, (a, b) => a + b) > 5000) {
         setState(
-          () => error = 'Укажи от 1 до 1000 серий на сезон и до 5000 всего.',
+          () => error = tr(
+            'Укажи от 1 до 1000 серий на сезон и до 5000 всего.',
+          ),
         );
       } else {
         Navigator.of(context).pop(counts);
@@ -690,7 +888,9 @@ class _FieldsDialogState extends State<_FieldsDialog> {
             (parsed == null ||
                 !['http', 'https'].contains(parsed.scheme) ||
                 parsed.host.isEmpty))) {
-      setState(() => error = 'Введи название и, если нужно, ссылку HTTP(S).');
+      setState(
+        () => error = tr('Введи название и, если нужно, ссылку HTTP(S).'),
+      );
       return;
     }
     Navigator.of(context).pop(<String, dynamic>{

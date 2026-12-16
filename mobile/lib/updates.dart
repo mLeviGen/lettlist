@@ -18,7 +18,7 @@ final class AppVersion implements Comparable<AppVersion> {
   factory AppVersion.parse(String value) {
     final match = RegExp(r'^v?(\d{1,8})\.(\d{1,8})\.(\d{1,8})$')
         .firstMatch(value.trim());
-    if (match == null) throw const FormatException('Неверный номер версии.');
+    if (match == null) throw FormatException(tr('Неверный номер версии.'));
     return AppVersion._(
       int.parse(match[1]!),
       int.parse(match[2]!),
@@ -51,7 +51,7 @@ final class AndroidRelease {
   ) {
     final tag = data['tag_name'];
     if (tag is! String || data['draft'] == true || data['prerelease'] == true) {
-      throw const FormatException('Не удалось прочитать опубликованный релиз.');
+      throw FormatException(tr('Не удалось прочитать опубликованный релиз.'));
     }
 
     final version = AppVersion.parse(tag);
@@ -126,11 +126,11 @@ Future<AndroidRelease> fetchAndroidRelease(List<String> abis) async {
     request.headers.set(HttpHeaders.userAgentHeader, 'LettList-Android');
     final response = await request.close().timeout(timeout);
     if (response.statusCode != HttpStatus.ok) {
-      throw const HttpException('GitHub Releases недоступен.');
+      throw HttpException(tr('GitHub Releases недоступен.'));
     }
     final body = jsonDecode(await MobileLibrary.readBody(response));
     if (body is! Map<String, dynamic>) {
-      throw const FormatException('GitHub вернул некорректный релиз.');
+      throw FormatException(tr('GitHub вернул некорректный релиз.'));
     }
     return AndroidRelease.fromJson(body, abis);
   } finally {
@@ -158,7 +158,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
     final version = data?['version'];
     final abis = data?['abis'];
     if (version is! String || abis is! List) {
-      throw const FormatException('Не удалось прочитать версию приложения.');
+      throw FormatException(tr('Не удалось прочитать версию приложения.'));
     }
     return (
       version: AppVersion.parse(version),
@@ -179,17 +179,20 @@ class _UpdatesPageState extends State<UpdatesPage> {
       setState(() {
         if (release.version.compareTo(installed.version) > 0) {
           _available = release;
-          _status = release.apk == null
-              ? 'Доступна версия ${release.version}. APK для этого устройства пока отсутствует.'
-              : 'Доступна версия ${release.version}.';
+          _status = trAvailableVersion(
+            release.version.toString(),
+            hasApk: release.apk != null,
+          );
         } else {
-          _status = 'Обновлений нет.';
+          _status = tr('Обновлений нет.');
         }
       });
     } on Exception {
       if (mounted) {
         setState(
-          () => _status = 'Не удалось проверить обновления. Попробуй ещё раз.',
+          () => _status = tr(
+            'Не удалось проверить обновления. Попробуй ещё раз.',
+          ),
         );
       }
     } finally {
@@ -204,7 +207,7 @@ class _UpdatesPageState extends State<UpdatesPage> {
         (release.apk ?? release.page).toString(),
       );
     } on Exception {
-      if (mounted) setState(() => _status = 'Не удалось открыть браузер.');
+      if (mounted) setState(() => _status = tr('Не удалось открыть браузер.'));
     }
   }
 
@@ -212,13 +215,13 @@ class _UpdatesPageState extends State<UpdatesPage> {
   Widget build(BuildContext context) => Scaffold(
     body: ScrolledHeaderColumn(
       header: (scrolled) =>
-          LettSubpageHeader(title: 'Обновления', scrolled: scrolled),
+          LettSubpageHeader(title: tr('Обновления'), scrolled: scrolled),
       body: Builder(
         builder: (context) => ListView(
           padding: EdgeInsets.fromLTRB(
-            17,
+            kPageGutter,
             12 + HeaderInset.of(context),
-            17,
+            kPageGutter,
             18 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
@@ -226,10 +229,10 @@ class _UpdatesPageState extends State<UpdatesPage> {
               future: _installed,
               builder: (context, snapshot) => Text(
                 snapshot.hasData
-                    ? 'Установлена версия ${snapshot.data!.version}'
+                    ? trInstalledVersion('${snapshot.data!.version}')
                     : snapshot.hasError
-                    ? 'Версия приложения недоступна'
-                    : 'Читаю версию приложения…',
+                    ? tr('Версия приложения недоступна')
+                    : tr('Читаю версию приложения…'),
                 style: TextStyle(color: context.lt.dim),
               ),
             ),
@@ -237,7 +240,9 @@ class _UpdatesPageState extends State<UpdatesPage> {
             FilledButton.icon(
               onPressed: _checking ? null : _check,
               icon: const Icon(Icons.system_update_rounded),
-              label: Text(_checking ? 'Проверяю…' : 'Проверить обновления'),
+              label: Text(
+                _checking ? tr('Проверяю…') : tr('Проверить обновления'),
+              ),
             ),
             if (_status case final status?) ...[
               const SizedBox(height: 12),
@@ -253,7 +258,9 @@ class _UpdatesPageState extends State<UpdatesPage> {
                       : Icons.download_rounded,
                 ),
                 label: Text(
-                  release.apk == null ? 'Открыть релиз' : 'Скачать APK',
+                  release.apk == null
+                      ? tr('Открыть релиз')
+                      : tr('Скачать APK'),
                 ),
               ),
             ],

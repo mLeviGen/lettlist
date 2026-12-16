@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'l10n.dart';
 import 'ui_parts.dart';
 
 final class BridgeQrOffer {
@@ -78,17 +79,17 @@ final class BridgeQrOffer {
       request.add(payload);
       final response = await request.close().timeout(timeout);
       if (response.statusCode == 404) {
-        throw const FormatException(
-          'QR-код недействителен или уже использован.',
+        throw FormatException(
+          tr('QR-код недействителен или уже использован.'),
         );
       }
       if (response.statusCode != 200) {
-        throw const FormatException('Мост отклонил QR-код.');
+        throw FormatException(tr('Мост отклонил QR-код.'));
       }
       final bytes = <int>[];
       await for (final chunk in response.timeout(timeout)) {
         if (bytes.length + chunk.length > 4096) {
-          throw const FormatException('Мост вернул слишком длинный ответ.');
+          throw FormatException(tr('Мост вернул слишком длинный ответ.'));
         }
         bytes.addAll(chunk);
       }
@@ -96,18 +97,18 @@ final class BridgeQrOffer {
       try {
         data = jsonDecode(utf8.decode(bytes));
       } on FormatException {
-        throw const FormatException('Мост вернул некорректный ответ.');
+        throw FormatException(tr('Мост вернул некорректный ответ.'));
       }
       final key = data is Map ? data['key'] : null;
       if (key is! String || !RegExp(r'^[!-~]{24,512}$').hasMatch(key)) {
-        throw const FormatException('Мост не вернул ключ подключения.');
+        throw FormatException(tr('Мост не вернул ключ подключения.'));
       }
       return key;
     } on IOException {
-      throw const FormatException('Не удалось связаться с мостом.');
+      throw FormatException(tr('Не удалось связаться с мостом.'));
     } on TimeoutException {
-      throw const FormatException(
-        'Мост не ответил вовремя. Создай новый QR-код.',
+      throw FormatException(
+        tr('Мост не ответил вовремя. Создай новый QR-код.'),
       );
     } finally {
       client.close(force: true);
@@ -125,15 +126,26 @@ class PairQrScanner<T> extends StatefulWidget {
 }
 
 class _PairQrScannerState<T> extends State<PairQrScanner<T>> {
-  final _scanner = MobileScannerController(
-    formats: const [BarcodeFormat.qrCode],
-  );
+  final bool _cameraSupported = Platform.isAndroid || Platform.isIOS;
+  MobileScannerController? _scanner;
   bool _returned = false;
   bool _invalid = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (_cameraSupported) {
+      _scanner = MobileScannerController(
+        formats: const [BarcodeFormat.qrCode],
+      );
+    }
+  }
+
+  @override
   void dispose() {
-    unawaited(_scanner.dispose());
+    if (_scanner != null) {
+      unawaited(_scanner!.dispose());
+    }
     super.dispose();
   }
 
@@ -152,41 +164,57 @@ class _PairQrScannerState<T> extends State<PairQrScanner<T>> {
   @override
   Widget build(BuildContext context) => Scaffold(
     body: ScrolledHeaderColumn(
-      header: (scrolled) => LettSubpageHeader(
-        title: 'Сканировать QR-код',
-        scrolled: scrolled,
-        alwaysRaised: true,
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: MobileScanner(
-              controller: _scanner,
-              onDetect: _detect,
-              errorBuilder: (context, error) => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    'Камера недоступна. Разреши доступ к ней в настройках Android.',
-                    textAlign: TextAlign.center,
+      header: (scrolled) =>
+          LettSubpageHeader(title: tr('Сканировать QR-код'), scrolled: scrolled),
+      body: Builder(
+        builder: (context) => Padding(
+          padding: EdgeInsets.only(top: HeaderInset.of(context)),
+          child: _cameraSupported && _scanner != null
+              ? Column(
+                  children: [
+                    Expanded(
+                      child: MobileScanner(
+                        controller: _scanner!,
+                        onDetect: _detect,
+                        errorBuilder: (context, error) => Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              tr(
+                                'Камера недоступна. Разреши доступ к ней в настройках Android.',
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          _invalid
+                              ? tr('Покажи QR-код подключения LettList.')
+                              : tr('Наведи камеру на QR-код в LettList на ПК.'),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      tr(
+                        'Сканирование камерой доступно на телефоне. Используйте 6-значный код подключения.',
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                _invalid
-                    ? 'Покажи QR-код подключения LettList.'
-                    : 'Наведи камеру на QR-код в LettList на ПК.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     ),
   );

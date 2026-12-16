@@ -7,9 +7,7 @@
   var DEFAULT_ENDPOINT = "http://127.0.0.1:4536";
   var REQUEST_TIMEOUT_MS = 8000;
   var LIBRARY_CACHE_TTL_MS = 60 * 1000;
-  var defaultMode = /Android/i.test((typeof navigator !== "undefined" && navigator.userAgent) || "")
-    ? "letthub"
-    : "local";
+  var defaultMode = "letthub";
 
   var DEFAULT_STORAGE = {
     mode: defaultMode,

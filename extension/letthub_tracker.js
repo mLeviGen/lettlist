@@ -616,8 +616,10 @@
       }
 
       if (activeTimeKey && activeTimeObj) {
-        activeTimeObj.Minutes = (activeTimeObj.Minutes || 0) + mins;
-        patch[activeTimeKey] = serializeWatchEvent(activeTimeObj, nowTicksStr);
+        var nextTimeObj = Object.assign({}, activeTimeObj, {
+          Minutes: (activeTimeObj.Minutes || 0) + mins
+        });
+        patch[activeTimeKey] = serializeWatchEvent(nextTimeObj, nowTicksStr);
         return;
       }
 
@@ -638,10 +640,12 @@
 
     function hasRecentTimeEntry(epKey) {
       var cutoff45 = nowTicks - 45n * 60n * 10000000n;
+      var targetKey = epKey || null;
       var found = model.recentTimeEvents.some(function (item) {
+        var candKey = item.event.EpisodeKey || null;
         return (
           item.event.TitleId === title.Id &&
-          (item.event.EpisodeKey || null) === (epKey || null) &&
+          (candKey === targetKey || candKey === null) &&
           extractAtTicks(item.raw) >= cutoff45
         );
       });
@@ -650,11 +654,12 @@
         if (!pk.startsWith("event/")) return false;
         try {
           var parsed = JSON.parse(patch[pk]);
+          var candKey = (parsed && parsed.EpisodeKey) || null;
           return (
             parsed &&
             parsed.Action === "time" &&
             parsed.TitleId === title.Id &&
-            (parsed.EpisodeKey || null) === (epKey || null) &&
+            (candKey === targetKey || candKey === null) &&
             extractAtTicks(patch[pk]) >= cutoff45
           );
         } catch (_) {
@@ -700,6 +705,14 @@
       var nextStatus =
         !hasRemaining && !waitsForRelease(title) && reqEps.length > 0 ? "done" : "watching";
       patch["status/" + title.Id] = nextStatus;
+      if (nextStatus === "done" && !(typeof title.WatchedDate === "string" && title.WatchedDate.trim())) {
+        var d = new Date(tsMs);
+        var dd = String(d.getDate()).padStart(2, "0");
+        var mm = String(d.getMonth() + 1).padStart(2, "0");
+        patch["title/" + title.Id] = JSON.stringify(
+          Object.assign({}, title, { WatchedDate: dd + "." + mm + "." + d.getFullYear() })
+        );
+      }
 
       var watchedId = randomHexId();
       patch["event/" + watchedId] = serializeWatchEvent(

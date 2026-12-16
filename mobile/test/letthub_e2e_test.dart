@@ -119,6 +119,7 @@ void main() {
         phone.putTask({
           'Id': 't1',
           'Name': 'Проверить LettHub',
+          'CoverUrl': 'https://example.com/lettlist-cover.png',
           'Done': false,
           'Due': 0,
           'FocusMinutes': 20,
@@ -131,6 +132,27 @@ void main() {
         expect(pc.seen(title), 2);
         expect(phone.seen(title), 2);
         expect(pc.tasks.single['Name'], 'Проверить LettHub');
+        expect(
+          pc.tasks.single['CoverUrl'],
+          'https://example.com/lettlist-cover.png',
+        );
+
+        pc.putTask({...pc.tasks.single}..remove('CoverUrl'));
+        await pc.sync();
+        await phone.sync();
+        expect(phone.tasks.single.containsKey('CoverUrl'), isFalse);
+
+        phone.setTaskDone('t1', true);
+        final completedAt = phone.tasks.single['CompletedAt'];
+        expect(completedAt, isA<int>());
+        await phone.sync();
+        await pc.sync();
+        expect(pc.tasks.single['CompletedAt'], completedAt);
+        pc.setTaskDone('t1', false);
+        await pc.sync();
+        await phone.sync();
+        expect(phone.tasks.single['Done'], isFalse);
+        expect(phone.tasks.single.containsKey('CompletedAt'), isFalse);
 
         pc.removeTitle(titleId);
         await pc.sync();

@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'bridge_qr.dart';
 import 'catalog.dart' show CatalogPage;
+import 'desktop_shell.dart';
 import 'letthub_sheet.dart';
 import 'library.dart';
+import 'local_images.dart';
 import 'poster_cache.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
@@ -20,8 +22,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final path = await device.invokeMethod<String>('storage');
-    if (path == null) throw StateError('Нет папки данных.');
+    if (path == null) throw StateError(tr('Нет папки данных.'));
+    if (isDesktopHost) {
+      PaintingBinding.instance.imageCache.maximumSize = 240;
+      PaintingBinding.instance.imageCache.maximumSizeBytes = 20 << 20;
+    }
     PosterCache.configure(Directory('$path/posters'));
+    LocalImageStore.configure(Directory(path));
     final library = MobileLibrary(File('$path/library.json'));
     await library.load();
     runApp(LettListApp(library: library));
@@ -29,9 +36,9 @@ Future<void> main() async {
     runApp(
       MaterialApp(
         theme: buildLettThemeData(themeById(null)),
-        home: const Scaffold(
+        home: Scaffold(
           body: SafeArea(
-            child: Center(child: Text('Не удалось открыть список LettList.')),
+            child: Center(child: Text(tr('Не удалось открыть список LettList.'))),
           ),
         ),
       ),
@@ -40,8 +47,13 @@ Future<void> main() async {
 }
 
 class LettListApp extends StatelessWidget {
-  const LettListApp({required this.library, super.key});
+  const LettListApp({
+    required this.library,
+    this.forceDesktop,
+    super.key,
+  });
   final MobileLibrary library;
+  final bool? forceDesktop;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -69,10 +81,10 @@ class LettListApp extends StatelessWidget {
           title: 'LettList',
           debugShowCheckedModeBanner: false,
           theme: buildLettThemeData(lt),
-          locale: const Locale('ru'),
+          locale: library.effectiveLocale,
           supportedLocales: const [Locale('ru'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: LibraryScreen(library: library),
+          home: LibraryScreen(library: library, forceDesktop: forceDesktop),
           onGenerateRoute: (settings) {
             final offer = BridgeQrOffer.parse(settings.name ?? '');
             if (offer == null ||
@@ -91,25 +103,50 @@ class LettListApp extends StatelessWidget {
 }
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({required this.library, super.key});
+  const LibraryScreen({
+    required this.library,
+    this.forceDesktop,
+    super.key,
+  });
   final MobileLibrary library;
+  final bool? forceDesktop;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
+enum _StatsPeriod {
+  week('7 дней'),
+  month('Месяц'),
+  year('Год');
+
+  const _StatsPeriod(this.label);
+  final String label;
+}
+
 class _LibraryScreenState extends State<LibraryScreen>
     with WidgetsBindingObserver {
   int tab = 0;
+  _StatsPeriod _statsPeriod = _StatsPeriod.week;
+  bool _chartWatchMinutes = false;
   String section = 'Тайтлы';
   String? collection;
   String filter = 'all';
   String query = '';
   bool showCollections = false;
+  String _doneSort = 'default';
+  String _doneLengthFilter = 'all';
   final Set<String> expandedCollections = {};
+  final Map<String, int> _collectionVisibleLimits = {};
+  final Set<String> _expandedTasks = {};
+  final Set<String> _collapsedSubtasks = {};
+  String? _selectedTitleId;
+  String? _addingSubtaskTaskId;
+  String? _addingParentSubtaskId;
   String? expandedContinueTitleId;
   int _shownHubExpiry = 0;
   late final TextEditingController _searchController = TextEditingController();
+  late final TextEditingController _subtaskController = TextEditingController();
   MobileLibrary get library => widget.library;
 
   @override
@@ -129,6 +166,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.removeObserver(this);
     library.removeListener(_onHubSessionChanged);
     _searchController.dispose();
+    _subtaskController.dispose();
     super.dispose();
   }
 
@@ -152,6 +190,46 @@ class _LibraryScreenState extends State<LibraryScreen>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: library,
     builder: (context, _) {
+      final useDesktop =
+          widget.forceDesktop ??
+          (isDesktopHost &&
+              !Platform.environment.containsKey('FLUTTER_TEST') &&
+              MediaQuery.sizeOf(context).width >= 560);
+      if (useDesktop) {
+        return DesktopShell(
+          library: library,
+          selectedTab: tab,
+          onSelectTab: (value) => setState(() => tab = value),
+          queueBuilder: _queue,
+          tasksBuilder: _tasks,
+          statsBuilder: _stats,
+          onOpenBridge: _openBridge,
+          bottomDockBuilder: (dockCtx) {
+            if (section != 'Тайтлы') return null;
+            final featured = _featuredWatchingTitle();
+            if (featured == null) return null;
+            return _FloatingContinueCard(
+              key: ValueKey('continue-${featured['Id']}'),
+              library: library,
+              title: featured,
+              desktop: true,
+              expanded: expandedContinueTitleId == featured['Id'],
+              onToggleExpanded: () => setState(() {
+                final id = featured['Id'] as String;
+                expandedContinueTitleId = expandedContinueTitleId == id
+                    ? null
+                    : id;
+              }),
+              onContinue: () => _detail(dockCtx, featured),
+            );
+          },
+          onQuickAdd: (navCtx) =>
+              tab == 1 ? _editTask(navCtx) : _addTitle(navCtx),
+          nativeWindowControls:
+              !Platform.environment.containsKey('FLUTTER_TEST'),
+        );
+      }
+
       final lt = context.lt;
       final error = library.storageError;
       return Scaffold(
@@ -165,9 +243,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                   if (error != null)
                     Padding(
                       padding: EdgeInsets.fromLTRB(
-                        17,
+                        kPageGutter,
                         6 + MediaQuery.paddingOf(context).top,
-                        17,
+                        kPageGutter,
                         6,
                       ),
                       child: Text(error, style: TextStyle(color: lt.error)),
@@ -211,6 +289,35 @@ class _LibraryScreenState extends State<LibraryScreen>
     _ => 2,
   };
 
+  Map<String, int> _lastOpenedById() {
+    final lastOpened = <String, int>{};
+    for (final event in library.history) {
+      final id = event['TitleId'] as String?;
+      final at = event['At'] as int? ?? 0;
+      if (id != null && at > (lastOpened[id] ?? 0)) {
+        lastOpened[id] = at;
+      }
+    }
+    return lastOpened;
+  }
+
+  Fields? _featuredWatchingTitle() {
+    final lastOpened = _lastOpenedById();
+    final watching =
+        library.titles
+            .where(
+              (title) =>
+                  category(title) == 'Тайтлы' &&
+                  library.status(title['Id'] as String) == 'watching',
+            )
+            .toList()
+          ..sort(
+            (a, b) =>
+                (lastOpened[b['Id']] ?? 0).compareTo(lastOpened[a['Id']] ?? 0),
+          );
+    return watching.isNotEmpty ? watching.first : null;
+  }
+
   Widget _queue(BuildContext context) {
     final lt = context.lt;
     final titles = library.titles;
@@ -220,14 +327,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     bool hasStatus(Fields title, String value) =>
         library.status(title['Id'] as String) == value;
 
-    final lastOpened = <String, int>{};
-    for (final event in library.history) {
-      final id = event['TitleId'] as String?;
-      final at = event['At'] as int? ?? 0;
-      if (id != null && at > (lastOpened[id] ?? 0)) {
-        lastOpened[id] = at;
-      }
-    }
+    final lastOpened = _lastOpenedById();
 
     final watching =
         videos.where((title) => hasStatus(title, 'watching')).toList()..sort(
@@ -235,6 +335,15 @@ class _LibraryScreenState extends State<LibraryScreen>
               (lastOpened[b['Id']] ?? 0).compareTo(lastOpened[a['Id']] ?? 0),
         );
     final planned = videos.where((title) => hasStatus(title, 'planned')).length;
+
+    final titleOrder = library.titleOrderFor(section);
+    final titleRank = {
+      for (var i = 0; i < titleOrder.length; i++) titleOrder[i]: i,
+    };
+    final collectionOrder = library.collectionOrderFor(section);
+    final collectionRank = {
+      for (var i = 0; i < collectionOrder.length; i++) collectionOrder[i]: i,
+    };
 
     final inSection = titles
         .where((title) => category(title) == section)
@@ -245,9 +354,51 @@ class _LibraryScreenState extends State<LibraryScreen>
             .where((s) => s.isNotEmpty)
             .toSet()
             .toList()
-          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+          ..sort((a, b) {
+            final rA = collectionRank[a];
+            final rB = collectionRank[b];
+            if (rA != null || rB != null) {
+              return (rA ?? 1 << 20).compareTo(rB ?? 1 << 20);
+            }
+            return a.toLowerCase().compareTo(b.toLowerCase());
+          });
     final selectedGroup = collections.contains(collection) ? collection : null;
     final term = query.trim().toLowerCase();
+    final isDoneView =
+        section == 'Тайтлы' &&
+        (filter == 'done' || selectedGroup?.toLowerCase() == 'просмотренное');
+
+    final retroStats = <String, ({int episodes, int minutes})>{};
+    if (isDoneView &&
+        (_doneLengthFilter != 'all' ||
+            _doneSort == 'length_desc' ||
+            _doneSort == 'length_asc')) {
+      for (final event in library.history) {
+        if (event['Action'] != 'time') continue;
+        final tid = event['TitleId'] as String?;
+        if (tid == null) continue;
+        final evEps = (event['Episodes'] as num?)?.toInt() ?? 0;
+        final evMins = (event['Minutes'] as num?)?.toInt() ?? 0;
+        final prev = retroStats[tid];
+        if (prev == null || evEps > prev.episodes || evMins > prev.minutes) {
+          retroStats[tid] = (episodes: evEps, minutes: evMins);
+        }
+      }
+    }
+
+    ({int episodes, int minutes}) lengthStatsFor(Fields item) {
+      final eps = library.episodes(item);
+      if (eps.isNotEmpty) {
+        var mins = 0;
+        for (final ep in eps) {
+          mins += (ep['Minutes'] as num?)?.toInt() ?? 0;
+        }
+        return (episodes: eps.length, minutes: mins);
+      }
+      final tid = item['Id'] as String?;
+      return (tid != null ? retroStats[tid] : null) ??
+          (episodes: 0, minutes: 0);
+    }
 
     final shown =
         inSection.where((title) {
@@ -258,22 +409,90 @@ class _LibraryScreenState extends State<LibraryScreen>
           final haystack =
               '${title['Name'] ?? ''} ${title['SourceUrl'] ?? ''} ${showCollections ? col : ''}'
                   .toLowerCase();
-          return matchesGroup && matchesStatus && haystack.contains(term);
+          if (!matchesGroup || !matchesStatus || !haystack.contains(term)) {
+            return false;
+          }
+          if (isDoneView && _doneLengthFilter != 'all') {
+            final epCount = lengthStatsFor(title).episodes;
+            final matchesLength = switch (_doneLengthFilter) {
+              'movie' => title['Kind'] == 'Фильм' || epCount == 1,
+              'short' => epCount >= 2 && epCount <= 13,
+              'medium' => epCount >= 14 && epCount <= 26,
+              'long' => epCount >= 27,
+              _ => true,
+            };
+            if (!matchesLength) return false;
+          }
+          return true;
         }).toList()..sort((a, b) {
-          final stA = library.status(a['Id'] as String);
-          final stB = library.status(b['Id'] as String);
+          final idA = a['Id'] as String;
+          final idB = b['Id'] as String;
+          final stA = library.status(idA);
+          final stB = library.status(idB);
+          // Status priority ALWAYS wins first so "Смотрю" stays pinned at top
+          // even after drag reordering inside a status section.
           final byStatus = _statusOrder(stA).compareTo(_statusOrder(stB));
           if (byStatus != 0) return byStatus;
-          if (stA == 'watching') {
-            return (lastOpened[b['Id']] ?? 0).compareTo(
-              lastOpened[a['Id']] ?? 0,
-            );
-          }
-          return (a['Name'] as String? ?? '').toLowerCase().compareTo(
+
+          int byName() => (a['Name'] as String? ?? '').toLowerCase().compareTo(
             (b['Name'] as String? ?? '').toLowerCase(),
           );
+
+          if (isDoneView && _doneSort != 'default') {
+            switch (_doneSort) {
+              case 'date_desc':
+              case 'date_asc':
+                final da = parseWatchedDate(a['WatchedDate'] as String?);
+                final db = parseWatchedDate(b['WatchedDate'] as String?);
+                if (da == null && db == null) return byName();
+                if (da == null) return 1;
+                if (db == null) return -1;
+                final cmp = _doneSort == 'date_desc'
+                    ? db.compareTo(da)
+                    : da.compareTo(db);
+                return cmp != 0 ? cmp : byName();
+              case 'rating_desc':
+              case 'rating_asc':
+                final ra = library.titleRating(a);
+                final rb = library.titleRating(b);
+                if (ra == null && rb == null) return byName();
+                if (ra == null) return 1;
+                if (rb == null) return -1;
+                final cmp = _doneSort == 'rating_desc'
+                    ? rb.compareTo(ra)
+                    : ra.compareTo(rb);
+                return cmp != 0 ? cmp : byName();
+              case 'length_desc':
+              case 'length_asc':
+                final sa = lengthStatsFor(a);
+                final sb = lengthStatsFor(b);
+                if (sa.episodes <= 0 && sb.episodes <= 0) return byName();
+                if (sa.episodes <= 0) return 1;
+                if (sb.episodes <= 0) return -1;
+                final cmpEp = _doneSort == 'length_desc'
+                    ? sb.episodes.compareTo(sa.episodes)
+                    : sa.episodes.compareTo(sb.episodes);
+                if (cmpEp != 0) return cmpEp;
+                final cmpMin = _doneSort == 'length_desc'
+                    ? sb.minutes.compareTo(sa.minutes)
+                    : sa.minutes.compareTo(sb.minutes);
+                return cmpMin != 0 ? cmpMin : byName();
+            }
+          }
+
+          final rA = titleRank[idA];
+          final rB = titleRank[idB];
+          if (rA != null || rB != null) {
+            final byRank = (rA ?? 1 << 20).compareTo(rB ?? 1 << 20);
+            if (byRank != 0) return byRank;
+          }
+          if (stA == 'watching') {
+            return (lastOpened[idB] ?? 0).compareTo(lastOpened[idA] ?? 0);
+          }
+          return byName();
         });
 
+    final visibleIds = [for (final item in shown) item['Id'] as String];
     final featured = watching.isNotEmpty && section == 'Тайтлы'
         ? watching.first
         : null;
@@ -287,6 +506,12 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
       final keys = buckets.keys.toList()
         ..sort((a, b) {
+          final rA = collectionRank[a];
+          final rB = collectionRank[b];
+          if (rA != null || rB != null) {
+            final byRank = (rA ?? 1 << 20).compareTo(rB ?? 1 << 20);
+            if (byRank != 0) return byRank;
+          }
           if (a.isEmpty != b.isEmpty) return a.isEmpty ? 1 : -1;
           return a.toLowerCase().compareTo(b.toLowerCase());
         });
@@ -294,19 +519,204 @@ class _LibraryScreenState extends State<LibraryScreen>
         grouped.add(MapEntry(key, buckets[key]!));
       }
     }
+    final visibleFolders = [for (final entry in grouped) entry.key];
 
-    final topPad = MediaQuery.paddingOf(context).top;
+    final desktop = DesktopScope.isDesktop(context);
+    final topPad = desktop ? 0.0 : MediaQuery.paddingOf(context).top;
+    final sectionTitle = switch (section) {
+      'Чтение' => tr('Чтение'),
+      'Ссылки' => tr('Сохранённые ссылки'),
+      _ => '',
+    };
+
+    const doneSortLabels = <String, String>{
+      'default': 'По порядку',
+      'date_desc': 'Дата (новые)',
+      'date_asc': 'Дата (старые)',
+      'rating_desc': 'Оценка (высокие)',
+      'rating_asc': 'Оценка (низкие)',
+      'length_desc': 'Длиннее (серии)',
+      'length_asc': 'Короче (серии)',
+    };
+    const doneLengthLabels = <String, String>{
+      'all': 'Любая длит.',
+      'movie': 'Фильм (1 эп.)',
+      'short': 'До 13 серий',
+      'medium': '14–26 серий',
+      'long': '27+ серий',
+    };
+
+    Widget buildSearchField() {
+      if (!desktop) {
+        return TextField(
+          controller: _searchController,
+          onChanged: (value) => setState(() => query = value),
+          decoration: InputDecoration(
+            labelText: tr('Поиск в списке'),
+            hintText: tr('Название или ссылка'),
+            prefixIcon: Icon(Icons.search_rounded, color: lt.dim),
+            suffixIcon: query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: tr('Очистить поиск'),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => query = '');
+                    },
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: lt.dim,
+                    ),
+                  ),
+          ),
+        );
+      }
+      return SizedBox(
+        width: 224,
+        height: 36,
+        child: TextField(
+          controller: _searchController,
+          onChanged: (value) => setState(() => query = value),
+          style: TextStyle(color: lt.ink, fontSize: 13),
+          decoration: InputDecoration(
+            hintText: tr('Найти в списке'),
+            hintStyle: TextStyle(color: lt.quiet, fontSize: 13),
+            isDense: true,
+            filled: true,
+            fillColor: lt.surface,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 8,
+            ),
+            prefixIcon: Icon(Icons.search_rounded, size: 16, color: lt.quiet),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 34,
+              minHeight: 34,
+            ),
+            suffixIcon: query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: tr('Очистить поиск'),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 30,
+                      minHeight: 30,
+                    ),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => query = '');
+                    },
+                    icon: Icon(Icons.close_rounded, size: 15, color: lt.dim),
+                  ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: lt.edge),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: lt.edge),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: lt.accent),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget desktopCollectionsGrid() => SliverToBoxAdapter(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final cols = constraints.maxWidth >= 1060
+              ? 3
+              : (constraints.maxWidth >= 680 ? 2 : 1);
+          if (cols == 1) {
+            return Column(
+              children: [
+                for (final group in grouped)
+                  _collectionCard(
+                    context,
+                    group.key,
+                    group.value,
+                    forceExpanded: term.isNotEmpty,
+                    visibleFolders: visibleFolders,
+                    visibleIds: visibleIds,
+                  ),
+              ],
+            );
+          }
+          final buckets = List.generate(
+            cols,
+            (_) => <MapEntry<String, List<Fields>>>[],
+          );
+          for (var i = 0; i < grouped.length; i++) {
+            buckets[i % cols].add(grouped[i]);
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var col = 0; col < cols; col++) ...[
+                if (col > 0) const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    children: [
+                      for (final group in buckets[col])
+                        _collectionCard(
+                          context,
+                          group.key,
+                          group.value,
+                          forceExpanded: term.isNotEmpty,
+                          visibleFolders: visibleFolders,
+                          visibleIds: visibleIds,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+
+    final continueCard = desktop || featured == null
+        ? null
+        : _FloatingContinueCard(
+            key: ValueKey('continue-${featured['Id']}'),
+            library: library,
+            title: featured,
+            desktop: false,
+            expanded: expandedContinueTitleId == featured['Id'],
+            onToggleExpanded: () => setState(() {
+              final id = featured['Id'] as String;
+              expandedContinueTitleId = expandedContinueTitleId == id
+                  ? null
+                  : id;
+            }),
+            onContinue: () => _detail(context, featured),
+          );
+
     return Stack(
       children: [
         RefreshIndicator(
           edgeOffset: topPad,
-          onRefresh: library.sync,
+          onRefresh: () => _syncQueueWithWatchTime(context),
           child: CustomScrollView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(160),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(17, 8 + topPad, 17, 8),
+                  padding: desktop
+                      ? const EdgeInsets.fromLTRB(16, 6, 24, 8)
+                      : EdgeInsets.fromLTRB(
+                          kPageGutter,
+                          8 + topPad,
+                          kPageGutter,
+                          8,
+                        ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -315,42 +725,111 @@ class _LibraryScreenState extends State<LibraryScreen>
                           Expanded(
                             child: _heading(
                               context,
-                              'Очередь просмотра',
-                              '${watching.length} смотрю  ·  $planned в планах',
+                              tr('Очередь просмотра'),
+                              trQueueSubtitle(watching.length, planned),
                             ),
                           ),
-                          PressScale(
-                            child: IconButton.filled(
-                              tooltip: 'Добавить тайтл',
-                              onPressed: _addTitle,
-                              icon: const Icon(Icons.add_rounded),
+                          if (desktop) ...[
+                            PressScale(
+                              child: FilledButton.icon(
+                                onPressed: () => _addTitle(context),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: Text(tr('Добавить тайтл')),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: _searchController,
-                        onChanged: (value) => setState(() => query = value),
-                        decoration: InputDecoration(
-                          hintText: 'Найти в списке',
-                          prefixIcon: Icon(Icons.search_rounded, color: lt.dim),
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Очистить поиск',
+                            const SizedBox(width: 8),
+                            Builder(
+                              builder: (moreCtx) => PressScale(
+                                child: IconButton(
+                                  tooltip: tr('Дополнительно'),
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: lt.surface,
+                                    foregroundColor: lt.ink,
+                                    side: BorderSide(color: lt.edge),
+                                  ),
                                   onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => query = '');
+                                    final box =
+                                        moreCtx.findRenderObject()
+                                            as RenderBox?;
+                                    final anchor = box != null
+                                        ? box.localToGlobal(
+                                            Offset(0, box.size.height + 6),
+                                          )
+                                        : Offset.zero;
+                                    unawaited(
+                                      _showQueueMoreMenu(context, anchor),
+                                    );
                                   },
-                                  icon: Icon(
-                                    Icons.close_rounded,
-                                    size: 18,
-                                    color: lt.dim,
+                                  icon: const Icon(Icons.more_horiz_rounded),
+                                ),
+                              ),
+                            ),
+                          ] else
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                PressScale(
+                                  child: IconButton(
+                                    tooltip: tr('Добавить просмотренный'),
+                                    onPressed: () => unawaited(
+                                      showAddWatchedTitleSheet(context, library),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.check_circle_outline_rounded,
+                                    ),
                                   ),
                                 ),
-                        ),
+                                PressScale(
+                                  child: IconButton.filled(
+                                    tooltip: tr('Добавить тайтл'),
+                                    onPressed: () => _addTitle(context),
+                                    icon: const Icon(Icons.add_rounded),
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
                       ),
+                      if (desktop) ...[
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (sectionTitle.isNotEmpty) ...[
+                                    Text(
+                                      sectionTitle,
+                                      style: TextStyle(
+                                        color: lt.ink,
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (shown.isNotEmpty)
+                                      const SizedBox(height: 2),
+                                  ],
+                                  if (shown.isNotEmpty)
+                                    Text(
+                                      tr('Дважды щёлкните по строке, чтобы открыть · Перетаскивайте для порядка · ПКМ для действий'),
+                                      style: TextStyle(
+                                        color: lt.dim,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            buildSearchField(),
+                          ],
+                        ),
+                      ] else ...[
+                        const SizedBox(height: 14),
+                        buildSearchField(),
+                      ],
                       const SizedBox(height: 10),
                       Wrap(
                         spacing: 7,
@@ -359,43 +838,119 @@ class _LibraryScreenState extends State<LibraryScreen>
                         children: [
                           _modeChip(
                             context,
-                            label: 'Все',
+                            label: tr('Все'),
                             selected: !showCollections,
                             onTap: () =>
                                 setState(() => showCollections = false),
                           ),
                           _modeChip(
                             context,
-                            label: 'Подборки',
+                            label: tr('Подборки'),
                             selected: showCollections,
                             onTap: () => setState(() => showCollections = true),
                           ),
-                          _choices(
-                            context,
-                            'Раздел',
-                            section,
-                            const ['Тайтлы', 'Чтение', 'Ссылки'],
-                            (value) => setState(() {
+                          LettFrostedDropdown<String>(
+                            label: tr('Раздел'),
+                            selectedValue: section,
+                            selectedLabel: tr(section),
+                            options: [
+                              for (final name in const [
+                                'Тайтлы',
+                                'Чтение',
+                                'Ссылки',
+                              ])
+                                LettDropdownOption(
+                                  value: name,
+                                  label: tr(name),
+                                ),
+                            ],
+                            onSelected: (value) => setState(() {
                               section = value;
                               filter = 'all';
                               collection = null;
+                              if (value != 'Тайтлы') {
+                                _doneSort = 'default';
+                                _doneLengthFilter = 'all';
+                              }
                             }),
                           ),
                           if (!showCollections && collections.isNotEmpty)
-                            _choices(
-                              context,
-                              'Подборка',
-                              selectedGroup ?? 'Все подборки',
-                              ['Все подборки', ...collections],
-                              (value) => setState(
-                                () => collection = value == 'Все подборки'
-                                    ? null
-                                    : value,
+                            LettFrostedDropdown<String>(
+                              label: tr('Подборка'),
+                              selectedValue: selectedGroup ?? '',
+                              selectedLabel:
+                                  selectedGroup ?? tr('Все подборки'),
+                              options: [
+                                LettDropdownOption(
+                                  value: '',
+                                  label: tr('Все подборки'),
+                                ),
+                                for (final group in collections)
+                                  LettDropdownOption(value: group, label: group),
+                              ],
+                              onSelected: (value) => setState(
+                                () => collection = value.isEmpty ? null : value,
                               ),
                             ),
+                          if (desktop && section == 'Тайтлы')
+                            LettFrostedDropdown<String>(
+                              label: tr('Статус'),
+                              selectedValue: filter,
+                              selectedLabel: filter == 'all'
+                                  ? tr('Все статусы')
+                                  : tr(statuses[filter] ?? 'Все статусы'),
+                              options: [
+                                LettDropdownOption(
+                                  value: 'all',
+                                  label: tr('Все статусы'),
+                                ),
+                                for (final entry in statuses.entries)
+                                  LettDropdownOption(
+                                    value: entry.key,
+                                    label: tr(entry.value),
+                                  ),
+                              ],
+                              onSelected: (value) =>
+                                  setState(() => filter = value),
+                            ),
+                          if (isDoneView) ...[
+                            LettFrostedDropdown<String>(
+                              label: tr('Сортировка'),
+                              selectedValue: _doneSort,
+                              selectedLabel: tr(
+                                doneSortLabels[_doneSort] ?? 'По порядку',
+                              ),
+                              options: [
+                                for (final entry in doneSortLabels.entries)
+                                  LettDropdownOption(
+                                    value: entry.key,
+                                    label: tr(entry.value),
+                                  ),
+                              ],
+                              onSelected: (value) =>
+                                  setState(() => _doneSort = value),
+                            ),
+                            LettFrostedDropdown<String>(
+                              label: tr('Длительность'),
+                              selectedValue: _doneLengthFilter,
+                              selectedLabel: tr(
+                                doneLengthLabels[_doneLengthFilter] ??
+                                    'Любая длит.',
+                              ),
+                              options: [
+                                for (final entry in doneLengthLabels.entries)
+                                  LettDropdownOption(
+                                    value: entry.key,
+                                    label: tr(entry.value),
+                                  ),
+                              ],
+                              onSelected: (value) =>
+                                  setState(() => _doneLengthFilter = value),
+                            ),
+                          ],
                         ],
                       ),
-                      if (section == 'Тайтлы') ...[
+                      if (!desktop && section == 'Тайтлы') ...[
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 6,
@@ -407,7 +962,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                             }.entries)
                               _statusFilterChip(
                                 context,
-                                label: item.value,
+                                label: tr(item.value),
                                 selected: filter == item.key,
                                 onTap: () => setState(() => filter = item.key),
                               ),
@@ -416,49 +971,117 @@ class _LibraryScreenState extends State<LibraryScreen>
                       ],
                       if (titles.isEmpty) ...[
                         const SizedBox(height: 16),
-                        Card(
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(22),
-                            side: BorderSide(color: lt.edge),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(17),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Перенеси свою очередь с компьютера',
-                                  style: TextStyle(
-                                    color: lt.ink,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
+                        if (desktop)
+                          Card(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              side: BorderSide(color: lt.edge),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tr('Очередь пока пуста'),
+                                    style: TextStyle(
+                                      color: lt.ink,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 16,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  'Укажи адрес и ключ моста или добавь первый тайтл.',
-                                  style: TextStyle(color: lt.dim),
-                                ),
-                                const SizedBox(height: 11),
-                                PressScale(
-                                  child: FilledButton.tonalIcon(
-                                    onPressed: _openBridge,
-                                    icon: const Icon(Icons.cloud_outlined),
-                                    label: const Text('Подключить мост'),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    tr('Войдите в LettID для синхронизации или добавьте первый тайтл.'),
+                                    style: TextStyle(
+                                      color: lt.dim,
+                                      fontSize: 13,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 14),
+                                  Wrap(
+                                    spacing: 10,
+                                    runSpacing: 8,
+                                    children: [
+                                      if (!library.hubConnected)
+                                        PressScale(
+                                          child: FilledButton.icon(
+                                            onPressed: () =>
+                                                DesktopScope.maybeOf(
+                                                  context,
+                                                )?.onOpenSignIn?.call(),
+                                            icon: const Icon(
+                                              Icons.person_outline_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              tr('Войти через LettID'),
+                                            ),
+                                          ),
+                                        ),
+                                      PressScale(
+                                        child: OutlinedButton.icon(
+                                          onPressed: () => _addTitle(context),
+                                          icon: const Icon(
+                                            Icons.add_rounded,
+                                            size: 18,
+                                          ),
+                                          label: Text(tr('Добавить тайтл')),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          Card(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              side: BorderSide(color: lt.edge),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(17),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tr('Перенеси свою очередь с компьютера'),
+                                    style: TextStyle(
+                                      color: lt.ink,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    tr('Укажи адрес и ключ моста или добавь первый тайтл.'),
+                                    style: TextStyle(color: lt.dim),
+                                  ),
+                                  const SizedBox(height: 11),
+                                  PressScale(
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: _openBridge,
+                                      icon: const Icon(Icons.cloud_outlined),
+                                      label: Text(tr('Подключить мост')),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
                       ] else if (shown.isEmpty)
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 20),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: kTextInset,
+                            vertical: 8,
+                          ),
                           child: Text(
                             term.isNotEmpty
-                                ? 'Ничего не найдено.'
-                                : 'В этом списке пока пусто.',
-                            style: TextStyle(color: lt.dim),
+                                ? tr('Ничего не найдено.')
+                                : tr('В этом списке пока пусто.'),
+                            style: TextStyle(color: lt.dim, fontSize: 12.5),
                           ),
                         ),
                     ],
@@ -467,55 +1090,55 @@ class _LibraryScreenState extends State<LibraryScreen>
               ),
               if (shown.isNotEmpty)
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    13,
-                    2,
-                    13,
-                    featured != null ? 108 : 20,
-                  ),
-                  sliver: showCollections
-                      ? SliverList.builder(
-                          itemCount: grouped.length,
-                          itemBuilder: (context, index) {
-                            final group = grouped[index];
-                            return _collectionCard(
-                              context,
-                              group.key,
-                              group.value,
-                              forceExpanded: term.isNotEmpty,
-                            );
-                          },
+                  padding: desktop
+                      ? EdgeInsets.fromLTRB(
+                          16,
+                          2,
+                          24,
+                          featured != null ? 108 : 24,
                         )
+                      : EdgeInsets.fromLTRB(
+                          kPageGutter,
+                          2,
+                          kPageGutter,
+                          featured != null ? 108 : 20,
+                        ),
+                  sliver: showCollections
+                      ? (desktop
+                            ? desktopCollectionsGrid()
+                            : SliverList.builder(
+                                itemCount: grouped.length,
+                                itemBuilder: (context, index) {
+                                  final group = grouped[index];
+                                  return _collectionCard(
+                                    context,
+                                    group.key,
+                                    group.value,
+                                    forceExpanded: term.isNotEmpty,
+                                    visibleFolders: visibleFolders,
+                                    visibleIds: visibleIds,
+                                  );
+                                },
+                              ))
                       : SliverList.builder(
                           itemCount: shown.length,
                           itemBuilder: (context, index) => _titleRow(
                             context,
                             shown[index],
                             insideFolder: false,
+                            visibleIds: visibleIds,
                           ),
                         ),
                 ),
             ],
           ),
         ),
-        if (featured != null)
+        if (continueCard != null)
           Positioned(
-            left: 12,
-            right: 12,
+            left: kPageGutter,
+            right: kPageGutter,
             bottom: 10,
-            child: _FloatingContinueCard(
-              key: ValueKey('continue-${featured['Id']}'),
-              library: library,
-              title: featured,
-              expanded: expandedContinueTitleId == featured['Id'],
-              onToggleExpanded: () => setState(() {
-                final id = featured['Id'] as String;
-                expandedContinueTitleId = expandedContinueTitleId == id
-                    ? null
-                    : id;
-              }),
-              onContinue: () => _detail(featured),
-            ),
+            child: continueCard,
           ),
       ],
     );
@@ -597,137 +1220,241 @@ class _LibraryScreenState extends State<LibraryScreen>
     String folderName,
     List<Fields> items, {
     required bool forceExpanded,
+    List<String> visibleFolders = const [],
+    List<String> visibleIds = const [],
   }) {
     final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
     final key = '$section::$folderName';
     final isExpanded = forceExpanded || expandedCollections.contains(key);
     final unnamed = folderName.isEmpty;
 
-    return Padding(
+    Widget buildCard({bool dropHighlight = false}) => Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Container(
-        decoration: BoxDecoration(
-          color: lt.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: lt.edge),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PressScale(
-              downScale: 0.99,
-              child: InkWell(
-                onTap: () => setState(() {
-                  if (expandedCollections.contains(key)) {
-                    expandedCollections.remove(key);
-                  } else {
-                    expandedCollections.add(key);
-                  }
-                }),
-                onLongPress: () => showCollectionActionsSheet(
+      child: _CollectionCardShell(
+        surfaceColor: lt.surface,
+        borderColor: dropHighlight ? lt.accent : lt.edge,
+        borderWidth: dropHighlight ? 1.8 : 1,
+        header: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapUp: desktop
+              ? (d) => _showCollectionContextMenu(
                   context,
-                  library,
                   folderName,
-                  section,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-                  child: Row(
-                    children: [
-                      Icon(
-                        isExpanded
-                            ? Icons.folder_open_rounded
-                            : Icons.folder_outlined,
-                        size: 20,
-                        color: unnamed ? lt.dim : lt.accent,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          unnamed ? 'Без подборки' : folderName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: lt.ink,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: lt.raised,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${items.length}',
-                          style: TextStyle(
-                            color: lt.dim,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      AnimatedRotation(
-                        turns: isExpanded ? 0.5 : 0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
+                  d.globalPosition,
+                )
+              : null,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              hoverColor: lt.hover,
+              onTap: () => setState(() {
+                if (expandedCollections.contains(key)) {
+                  expandedCollections.remove(key);
+                } else {
+                  expandedCollections.add(key);
+                }
+              }),
+              onLongPress: desktop
+                  ? null
+                  : () => showCollectionActionsSheet(
+                      context,
+                      library,
+                      folderName,
+                      section,
+                    ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+                child: Row(
+                  children: [
+                    SizedBox.square(
+                      dimension: 22,
+                      child: Center(
                         child: Icon(
-                          Icons.expand_more_rounded,
+                          isExpanded
+                              ? Icons.folder_open_rounded
+                              : Icons.folder_outlined,
                           size: 20,
-                          color: lt.dim,
+                          color: unnamed ? lt.dim : lt.accent,
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'Действия с подборкой',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => showCollectionActionsSheet(
-                          context,
-                          library,
-                          folderName,
-                          section,
-                        ),
-                        icon: Icon(
-                          Icons.more_horiz_rounded,
-                          size: 20,
-                          color: lt.dim,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        unnamed ? tr('Без подборки') : folderName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: lt.ink,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: lt.raised,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${items.length}',
+                        style: TextStyle(
+                          color: lt.dim,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: isExpanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.expand_more_rounded,
+                        size: 20,
+                        color: lt.dim,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: tr('Действия с подборкой'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => showCollectionActionsSheet(
+                        context,
+                        library,
+                        folderName,
+                        section,
+                      ),
+                      icon: Icon(
+                        Icons.more_horiz_rounded,
+                        size: 20,
+                        color: lt.dim,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: isExpanded
-                  ? Column(
-                      children: [
-                        Divider(color: lt.edge, height: 1),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-                          child: Column(
-                            children: [
-                              for (final item in items)
-                                _titleRow(context, item, insideFolder: true),
-                            ],
-                          ),
-                        ),
-                      ],
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ],
+          ),
         ),
+        expandedBody: isExpanded
+            ? () {
+                final limit = _collectionVisibleLimits[key] ?? 30;
+                final visibleItems = items.length > limit
+                    ? items.take(limit).toList()
+                    : items;
+                final remaining = items.length - visibleItems.length;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Divider(color: lt.edge, height: 1),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+                      child: Column(
+                        children: [
+                          for (final item in visibleItems)
+                            _titleRow(
+                              context,
+                              item,
+                              insideFolder: true,
+                              visibleIds: visibleIds,
+                            ),
+                          if (remaining > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: TextButton(
+                                  onPressed: () => setState(() {
+                                    _collectionVisibleLimits[key] = limit + 30;
+                                  }),
+                                  child: Text(
+                                    trShowMoreCount(
+                                      math.min(30, remaining),
+                                      remaining,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }()
+            : null,
       ),
+    );
+
+    if (!desktop) return buildCard();
+
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) {
+        final data = details.data;
+        if (data.startsWith('folder:')) {
+          return data.substring(7) != folderName;
+        }
+        if (data.startsWith('title:')) {
+          return true;
+        }
+        return false;
+      },
+      onAcceptWithDetails: (details) {
+        final data = details.data;
+        if (data.startsWith('folder:')) {
+          library.reorderCollection(
+            section,
+            visibleFolders,
+            data.substring(7),
+            folderName,
+          );
+        } else if (data.startsWith('title:')) {
+          library.moveTitleToCollection(data.substring(6), folderName);
+        }
+      },
+      builder: (context, candidates, _) {
+        final card = buildCard(dropHighlight: candidates.isNotEmpty);
+        if (unnamed) return card;
+        return Draggable<String>(
+          data: 'folder:$folderName',
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: Material(
+            type: MaterialType.transparency,
+            child: FrostedSurface(
+              radius: 14,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.folder_outlined, size: 18, color: lt.accent),
+                    const SizedBox(width: 8),
+                    Text(
+                      folderName,
+                      style: TextStyle(
+                        color: lt.ink,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          childWhenDragging: Opacity(opacity: 0.38, child: card),
+          child: card,
+        );
+      },
     );
   }
 
@@ -735,190 +1462,602 @@ class _LibraryScreenState extends State<LibraryScreen>
     BuildContext context,
     Fields title, {
     required bool insideFolder,
+    List<String> visibleIds = const [],
   }) {
     final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
     final titleId = title['Id'] as String;
+    final selected = desktop && _selectedTitleId == titleId;
     final count = library.releasedCount(title);
     final seen = library.seen(title);
     final st = library.status(titleId);
-    final statusText = statuses[st] ?? 'В планах';
+    final statusText = tr(statuses[st] ?? 'В планах');
     final sequelTicks = title['SequelDate'] as int? ?? 0;
     final metaParts = <String>[
       if (title['Kind'] is String && (title['Kind'] as String).isNotEmpty)
-        title['Kind'] as String,
+        tr(title['Kind'] as String),
       if (!insideFolder &&
           title['Collection'] is String &&
           (title['Collection'] as String).isNotEmpty)
         title['Collection'] as String,
       if (title['Year'] is String && (title['Year'] as String).isNotEmpty)
         title['Year'] as String,
+      if (st == 'done' &&
+          title['WatchedDate'] is String &&
+          (title['WatchedDate'] as String).trim().isNotEmpty)
+        (title['WatchedDate'] as String).trim(),
+      if (library.titleRating(title) case final r?) '★ ${formatRating(r)}',
     ];
 
-    return PressScale(
-      downScale: 0.99,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _detail(title),
-          onLongPress: () => _showTitleActions(title),
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-            child: Row(
-              children: [
-                CachedPoster(
-                  url: title['Poster'] as String?,
-                  width: insideFolder ? 36 : 42,
-                  height: insideFolder ? 48 : 56,
-                  radius: 10,
+    final desktopWide = desktop && !insideFolder;
+
+    Widget rightStatusWidget() {
+      if (section != 'Тайтлы') {
+        if (!desktop) {
+          return Icon(Icons.chevron_right_rounded, size: 18, color: lt.quiet);
+        }
+        return IconButton(
+          tooltip: tr('Открыть карточку'),
+          visualDensity: VisualDensity.compact,
+          onPressed: () => _detail(context, title),
+          icon: Icon(Icons.arrow_forward_rounded, size: 16, color: lt.quiet),
+        );
+      }
+      if (desktopWide) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (count > 0) ...[
+              SizedBox(
+                width: 72,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: seen / count,
+                    minHeight: 4,
+                    backgroundColor: lt.hover,
+                    color: lt.accent,
+                  ),
                 ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title['Name'] as String? ?? '',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: lt.ink,
-                          fontSize: insideFolder ? 14 : 15,
-                          fontWeight: FontWeight.w600,
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 58,
+                child: Text(
+                  '$seen / $count',
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: lt.dim,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Container(
+              width: 96,
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: st == 'watching'
+                    ? lt.accent.withValues(alpha: 0.16)
+                    : lt.raised,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                statusText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: st == 'watching' ? lt.accent : lt.dim,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: tr('Открыть карточку'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _detail(context, title),
+              icon: Icon(
+                Icons.arrow_forward_rounded,
+                size: 16,
+                color: lt.quiet,
+              ),
+            ),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: st == 'watching'
+                  ? lt.accent.withValues(alpha: 0.16)
+                  : lt.raised,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              count > 0 ? '$seen / $count' : statusText,
+              style: TextStyle(
+                color: st == 'watching' ? lt.accent : lt.dim,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (count > 0) ...[
+            const SizedBox(height: 5),
+            SizedBox(
+              width: 48,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: seen / count,
+                  minHeight: 3.5,
+                  backgroundColor: lt.hover,
+                  color: lt.accent,
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    Widget rowWidget({bool showInsertLine = false}) => GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: desktop
+          ? (d) => _showTitleContextMenu(context, title, d.globalPosition)
+          : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showInsertLine)
+            Container(
+              height: 2,
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: lt.accent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          PressScale(
+            enabled: !desktop,
+            downScale: 0.99,
+            child: Container(
+              decoration: BoxDecoration(
+                color: selected
+                    ? (insideFolder ? lt.raised : lt.surface)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(desktop ? 14 : 16),
+                border: selected ? Border.all(color: lt.edge) : null,
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(desktop ? 14 : 16),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  hoverColor: lt.hover,
+                  onTap: desktop
+                      ? () => setState(() => _selectedTitleId = titleId)
+                      : () => _detail(context, title),
+                  onDoubleTap: desktop ? () => _detail(context, title) : null,
+                  onLongPress: desktop
+                      ? null
+                      : () => _showTitleActions(context, title),
+                  borderRadius: BorderRadius.circular(desktop ? 14 : 16),
+                  child: Padding(
+                    padding: desktop
+                        ? const EdgeInsets.fromLTRB(10, 8, 8, 8)
+                        : const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                    child: Row(
+                      children: [
+                        CachedPoster(
+                          url: title['Poster'] as String?,
+                          width: desktopWide
+                              ? 36
+                              : (insideFolder ? 36 : 42),
+                          height: desktopWide
+                              ? 48
+                              : (insideFolder ? 48 : 56),
+                          radius: desktop ? 8 : 10,
                         ),
-                      ),
-                      if (metaParts.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          metaParts.join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: lt.dim, fontSize: 12),
-                        ),
-                      ],
-                      if (sequelTicks > 0) ...[
-                        const SizedBox(height: 3),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.notifications_active_outlined,
-                              size: 12,
-                              color: lt.accent,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                '${formatShortDate(fromTicks(sequelTicks))} · ${sequelCountdownLabel(fromTicks(sequelTicks))}',
-                                maxLines: 1,
+                        const SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title['Name'] as String? ?? '',
+                                maxLines: desktopWide ? 1 : 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  color: lt.accent,
-                                  fontSize: 11,
+                                  color: lt.ink,
+                                  fontSize: insideFolder
+                                      ? 14
+                                      : (desktop ? 14.5 : 15),
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ),
-                          ],
+                              if (metaParts.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  metaParts.join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: lt.dim, fontSize: 12),
+                                ),
+                              ],
+                              if (sequelTicks > 0) ...[
+                                const SizedBox(height: 3),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.notifications_active_outlined,
+                                      size: 12,
+                                      color: lt.accent,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        '${formatShortDate(fromTicks(sequelTicks))} · ${sequelCountdownLabel(fromTicks(sequelTicks))}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: lt.accent,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
+                        rightStatusWidget(),
                       ],
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                if (section == 'Тайтлы')
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (!desktop) return rowWidget();
+
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) =>
+          details.data.startsWith('title:') &&
+          details.data.substring(6) != titleId,
+      onAcceptWithDetails: (details) {
+        final draggedId = details.data.substring(6);
+        library.reorderTitle(section, visibleIds, draggedId, titleId);
+      },
+      builder: (context, candidates, _) {
+        final row = rowWidget(showInsertLine: candidates.isNotEmpty);
+        return Draggable<String>(
+          data: 'title:$titleId',
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: Material(
+            type: MaterialType.transparency,
+            child: FrostedSurface(
+              radius: 12,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: st == 'watching'
-                              ? lt.accent.withValues(alpha: 0.16)
-                              : lt.raised,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                      CachedPoster(
+                        url: title['Poster'] as String?,
+                        width: 24,
+                        height: 32,
+                        radius: 6,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
                         child: Text(
-                          count > 0 ? '$seen / $count' : statusText,
+                          title['Name'] as String? ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: st == 'watching' ? lt.accent : lt.dim,
-                            fontSize: 11.5,
+                            color: lt.ink,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-                      if (count > 0) ...[
-                        const SizedBox(height: 5),
-                        SizedBox(
-                          width: 48,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: LinearProgressIndicator(
-                              value: seen / count,
-                              minHeight: 3.5,
-                              backgroundColor: lt.hover,
-                              color: lt.accent,
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
-                  )
-                else
-                  Icon(Icons.chevron_right_rounded, size: 18, color: lt.quiet),
-              ],
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+          childWhenDragging: Opacity(opacity: 0.35, child: row),
+          child: row,
+        );
+      },
     );
   }
 
-  Future<void> _showTitleActions(Fields title) async {
+  Future<void> _syncQueueWithWatchTime(BuildContext context) async {
+    await library.sync();
+    final result = await library.estimateWatchedTimes();
+    if (result.updated > 0) {
+      await library.sync();
+    }
+    if (!mounted || !context.mounted) return;
+    final err = library.syncError;
+    if (err != null) {
+      showTopToast(context, err, error: true);
+    } else {
+      showTopToast(context, trSyncToast(result.updated, result.remaining));
+    }
+  }
+
+  Future<void> _showQueueMoreMenu(BuildContext context, Offset position) async {
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'watched',
+        label: tr('Добавить просмотренный'),
+        icon: Icons.check_circle_outline_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'sync',
+        label: tr('Синхронизировать сейчас'),
+        icon: Icons.sync_rounded,
+        dividerBefore: true,
+      ),
+      DesktopMenuAction(
+        value: 'folder',
+        label: tr('Открыть папку данных'),
+        icon: Icons.folder_open_rounded,
+      ),
+    ]);
+    if (action == null || !mounted || !context.mounted) return;
+    if (action == 'watched') {
+      await showAddWatchedTitleSheet(context, library);
+    } else if (action == 'sync') {
+      await _syncQueueWithWatchTime(context);
+    } else if (action == 'folder') {
+      await DesktopWindowChannel.openFolder(library.storageDirectory.path);
+    }
+  }
+
+  Future<void> _showTitleContextMenu(
+    BuildContext context,
+    Fields title,
+    Offset position,
+  ) async {
+    final titleId = title['Id'] as String;
+    final currentStatus = library.status(titleId);
+    final isVideo = category(title) == 'Тайтлы';
+    final link = title['SourceUrl'] ?? title['Link'];
+    final hasLink = link is String && link.trim().isNotEmpty;
+
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'open',
+        label: tr('Открыть карточку'),
+        icon: Icons.open_in_full_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'edit',
+        label: tr('Редактировать тайтл'),
+        icon: Icons.edit_outlined,
+      ),
+      if (isVideo) ...[
+        DesktopMenuAction(
+          value: 'status:watching',
+          label: tr('Статус: Смотрю'),
+          icon: Icons.play_circle_outline_rounded,
+          checked: currentStatus == 'watching',
+          dividerBefore: true,
+        ),
+        DesktopMenuAction(
+          value: 'status:planned',
+          label: tr('Статус: В планах'),
+          icon: Icons.bookmark_border_rounded,
+          checked: currentStatus == 'planned',
+        ),
+        DesktopMenuAction(
+          value: 'status:done',
+          label: tr('Статус: Просмотрено'),
+          icon: Icons.check_circle_outline_rounded,
+          checked: currentStatus == 'done',
+        ),
+      ],
+      DesktopMenuAction(
+        value: 'sequel',
+        label: tr('Дата продолжения'),
+        icon: Icons.notifications_active_outlined,
+        dividerBefore: true,
+      ),
+      if (hasLink)
+        DesktopMenuAction(
+          value: 'link',
+          label: tr('Открыть ссылку'),
+          icon: Icons.open_in_new_rounded,
+        ),
+      DesktopMenuAction(
+        value: 'delete',
+        label: tr('Удалить из очереди'),
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
+        dividerBefore: true,
+      ),
+    ]);
+    if (action == null || !mounted || !context.mounted) return;
+    switch (action) {
+      case 'open':
+        _detail(context, title);
+      case 'edit':
+        await showEditTitleSheet(context, library, title);
+      case 'status:watching':
+        library.setStatus(titleId, 'watching');
+      case 'status:planned':
+        library.setStatus(titleId, 'planned');
+      case 'status:done':
+        library.setStatus(titleId, 'done');
+      case 'sequel':
+        await showSequelDateDialog(context, library, title);
+      case 'link':
+        if (link is String) {
+          unawaited(device.invokeMethod<void>('openUrl', link));
+        }
+      case 'delete':
+        final ok = await showConfirmDialog(
+          context,
+          title: trDeleteTitleConfirm('${title['Name']}'),
+          confirmLabel: tr('Удалить'),
+          destructive: true,
+        );
+        if (!ok || !mounted || !context.mounted) return;
+        library.removeTitle(titleId);
+        showTopToast(context, tr('Тайтл удалён из очереди.'));
+    }
+  }
+
+  Future<void> _showCollectionContextMenu(
+    BuildContext context,
+    String folderName,
+    Offset position,
+  ) async {
+    final isUnnamed = folderName.trim().isEmpty;
+    if (isUnnamed) {
+      final action = await showDesktopContextMenu<String>(context, position, [
+        DesktopMenuAction(
+          value: 'actions',
+          label: tr('Назначить подборку'),
+          icon: Icons.drive_file_rename_outline_rounded,
+        ),
+      ]);
+      if (action != null && mounted && context.mounted) {
+        await showCollectionActionsSheet(context, library, folderName, section);
+      }
+      return;
+    }
+
+    final matchingCount = library.titles
+        .where((t) => (t['Collection'] as String? ?? '').trim() == folderName)
+        .length;
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'actions',
+        label: tr('Переименовать подборку'),
+        icon: Icons.drive_file_rename_outline_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'add',
+        label: tr('Добавить запись в подборку'),
+        icon: Icons.add_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'clear',
+        label: tr('Убрать подборку'),
+        icon: Icons.folder_off_outlined,
+        dividerBefore: true,
+      ),
+      DesktopMenuAction(
+        value: 'remove',
+        label: tr('Удалить подборку и записи'),
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
+      ),
+    ]);
+    if (action == null || !mounted || !context.mounted) return;
+    switch (action) {
+      case 'actions':
+        await showCollectionActionsSheet(context, library, folderName, section);
+      case 'add':
+        await showEditTitleSheet(
+          context,
+          library,
+          null,
+          defaultCollection: folderName,
+        );
+      case 'clear':
+        final ok = await showConfirmDialog(
+          context,
+          title: trClearFolderConfirmTitle(folderName),
+          message: trClearFolderConfirmBody(matchingCount),
+          confirmLabel: tr('Убрать'),
+        );
+        if (!ok || !mounted || !context.mounted) return;
+        library.clearCollection(folderName);
+        showTopToast(context, trClearFolderDone(folderName));
+      case 'remove':
+        final ok = await showConfirmDialog(
+          context,
+          title: trDeleteFolderConfirmTitle(folderName),
+          message: trDeleteFolderConfirmBody(matchingCount),
+          confirmLabel: tr('Удалить'),
+          destructive: true,
+        );
+        if (!ok || !mounted || !context.mounted) return;
+        library.removeCollection(folderName);
+        showTopToast(context, trDeleteFolderDone(folderName));
+    }
+  }
+
+  Future<void> _showTitleActions(BuildContext context, Fields title) async {
     final titleId = title['Id'] as String;
     final count = library.releasedCount(title);
     final seen = library.seen(title);
-    final st = statuses[library.status(titleId)] ?? 'В планах';
+    final st = tr(statuses[library.status(titleId)] ?? 'В планах');
     final next = library.next(title);
     final meta = [
-      title['Kind'],
+      if (title['Kind'] case final String kind when kind.isNotEmpty) tr(kind),
       title['Collection'],
       title['Year'],
     ].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
 
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      useSafeArea: true,
-      backgroundColor: context.lt.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    final action = await showAdaptiveModal<String>(
+      context,
+      maxWidth: 440,
       builder: (sheetContext) {
         final lt = sheetContext.lt;
+        final desktop = DesktopScope.isDesktop(sheetContext);
         return SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(16, desktop ? 18 : 12, 16, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: lt.edge,
-                      borderRadius: BorderRadius.circular(999),
+                if (!desktop) ...[
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: lt.edge,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
+                  const SizedBox(height: 14),
+                ],
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Row(
@@ -982,25 +2121,25 @@ class _LibraryScreenState extends State<LibraryScreen>
                 _menuTile(
                   sheetContext,
                   icon: Icons.edit_outlined,
-                  label: 'Редактировать тайтл',
+                  label: tr('Редактировать тайтл'),
                   onTap: () => Navigator.pop(sheetContext, 'edit'),
                 ),
                 _menuTile(
                   sheetContext,
                   icon: Icons.notifications_active_outlined,
-                  label: 'Дата продолжения',
+                  label: tr('Дата продолжения'),
                   onTap: () => Navigator.pop(sheetContext, 'sequel'),
                 ),
                 _menuTile(
                   sheetContext,
                   icon: Icons.open_in_full_rounded,
-                  label: 'Открыть карточку',
+                  label: tr('Открыть карточку'),
                   onTap: () => Navigator.pop(sheetContext, 'open'),
                 ),
                 _menuTile(
                   sheetContext,
                   icon: Icons.delete_outline_rounded,
-                  label: 'Удалить',
+                  label: tr('Удалить'),
                   destructive: true,
                   onTap: () => Navigator.pop(sheetContext, 'delete'),
                 ),
@@ -1011,24 +2150,24 @@ class _LibraryScreenState extends State<LibraryScreen>
       },
     );
 
-    if (action == null || !mounted) return;
+    if (action == null || !mounted || !context.mounted) return;
     switch (action) {
       case 'edit':
         await showEditTitleSheet(context, library, title);
       case 'sequel':
         await showSequelDateDialog(context, library, title);
       case 'open':
-        _detail(title);
+        _detail(context, title);
       case 'delete':
         final ok = await showConfirmDialog(
           context,
-          title: 'Удалить «${title['Name']}»?',
-          confirmLabel: 'Удалить',
+          title: trDeleteTitleConfirm('${title['Name']}'),
+          confirmLabel: tr('Удалить'),
           destructive: true,
         );
-        if (!ok || !mounted) return;
+        if (!ok || !mounted || !context.mounted) return;
         library.removeTitle(titleId);
-        showTopToast(context, 'Тайтл удалён из очереди.');
+        showTopToast(context, tr('Тайтл удалён из очереди.'));
     }
   }
 
@@ -1055,19 +2194,20 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  void _detail(Fields title) {
+  void _detail(BuildContext navContext, Fields title) {
     if (category(title) == 'Тайтлы') library.opened(title);
-    Navigator.of(context).push(
+    Navigator.of(navContext).push(
       MaterialPageRoute<void>(
         builder: (_) => TitlePage(library: library, id: title['Id'] as String),
       ),
     );
   }
 
-  void _addTitle() async {
-    final title = await Navigator.of(context)
-        .push<Fields>(MaterialPageRoute(builder: (_) => const CatalogPage()));
-    if (title == null || !mounted) return;
+  void _addTitle(BuildContext navContext) async {
+    final title = await Navigator.of(
+      navContext,
+    ).push<Fields>(MaterialPageRoute(builder: (_) => const CatalogPage()));
+    if (title == null || !mounted || !navContext.mounted) return;
     library.putTitle(title);
     setState(() {
       section = 'Тайтлы';
@@ -1076,12 +2216,13 @@ class _LibraryScreenState extends State<LibraryScreen>
       query = '';
       _searchController.clear();
     });
-    showTopToast(context, 'Добавлено в очередь.');
-    _detail(title);
+    showTopToast(navContext, tr('Добавлено в очередь.'));
+    _detail(navContext, title);
   }
 
   Widget _tasks(BuildContext context) {
     final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
     final tasks = library.tasks;
     final open = tasks.where((task) => task['Done'] != true).toList()
       ..sort((a, b) {
@@ -1095,50 +2236,55 @@ class _LibraryScreenState extends State<LibraryScreen>
     final done = tasks.where((task) => task['Done'] == true).toList();
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(
-        17,
-        8 + MediaQuery.paddingOf(context).top,
-        17,
-        20,
-      ),
+      padding: desktop
+          ? const EdgeInsets.fromLTRB(16, 6, 24, 24)
+          : EdgeInsets.fromLTRB(
+              kPageGutter,
+              8 + MediaQuery.paddingOf(context).top,
+              kPageGutter,
+              20,
+            ),
       children: [
         Row(
           children: [
             Expanded(
               child: _heading(
                 context,
-                'Дела',
-                '${open.length} открыто  ·  ${done.length} выполнено',
+                tr('Дела'),
+                trTasksSubtitle(open.length, done.length),
               ),
             ),
-            PressScale(
-              child: IconButton.filled(
-                tooltip: 'Добавить дело',
-                onPressed: () => _editTask(),
-                icon: const Icon(Icons.add_rounded),
+            if (desktop)
+              PressScale(
+                child: FilledButton.icon(
+                  onPressed: () => _editTask(context),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(tr('Добавить дело')),
+                ),
+              )
+            else
+              PressScale(
+                child: IconButton.filled(
+                  tooltip: tr('Добавить дело'),
+                  onPressed: () => _editTask(context),
+                  icon: const Icon(Icons.add_rounded),
+                ),
               ),
-            ),
           ],
         ),
         const SizedBox(height: 16),
         if (tasks.isEmpty)
-          Text(
-            'Добавь первое дело и время напоминания.',
-            style: TextStyle(color: lt.dim),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: kTextInset),
+            child: Text(
+              tr('Добавьте первое дело и при необходимости назначьте напоминание.'),
+              style: TextStyle(color: lt.dim, fontSize: 12.5),
+            ),
           ),
         for (final task in open) _taskCard(context, task),
         if (done.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(2, 14, 0, 8),
-            child: Text(
-              'Выполнено',
-              style: TextStyle(
-                color: lt.dim,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
+          const SizedBox(height: kSectionGap),
+          LettSectionLabel(tr('Выполнено')),
           for (final task in done) _taskCard(context, task),
         ],
       ],
@@ -1147,46 +2293,330 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Widget _taskCard(BuildContext context, Fields task) {
     final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
+    final taskId = task['Id'] as String;
     final isDone = task['Done'] == true;
     final due = task['Due'] as int? ?? 0;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: PressScale(
-        downScale: 0.99,
-        child: Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: lt.edge),
+    final cover = task['CoverUrl'];
+    final hasBanner = cover is String && _isTaskCoverUrl(cover);
+    final subtasks = library.subtasksOf(task);
+    final subCounts = library.subtaskCounts(task);
+    final isAdding = _addingSubtaskTaskId == taskId;
+    final expanded =
+        isAdding ||
+        (_expandedTasks.contains(taskId) && subtasks.isNotEmpty);
+
+    void toggleExpand() {
+      setState(() {
+        if (_expandedTasks.contains(taskId)) {
+          _expandedTasks.remove(taskId);
+          if (_addingSubtaskTaskId == taskId) {
+            _addingSubtaskTaskId = null;
+            _addingParentSubtaskId = null;
+          }
+        } else {
+          _expandedTasks.add(taskId);
+        }
+      });
+    }
+
+    void startAddSubtask({String? parentId}) {
+      _subtaskController.clear();
+      setState(() {
+        _expandedTasks.add(taskId);
+        if (parentId != null) _collapsedSubtasks.remove(parentId);
+        _addingSubtaskTaskId = taskId;
+        _addingParentSubtaskId = parentId;
+      });
+    }
+
+    void submitInlineSubtask() {
+      final text = _subtaskController.text.trim();
+      if (text.isEmpty) {
+        setState(() {
+          _addingSubtaskTaskId = null;
+          _addingParentSubtaskId = null;
+        });
+        return;
+      }
+      library.addSubtask(
+        taskId,
+        parentSubtaskId: _addingParentSubtaskId,
+        name: text,
+      );
+      _subtaskController.clear();
+      setState(() {
+        _expandedTasks.add(taskId);
+        _addingSubtaskTaskId = null;
+        _addingParentSubtaskId = null;
+      });
+    }
+
+    final rightControls = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: subtasks.isEmpty
+              ? null
+              : PressScale(
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: expanded
+                        ? tr('Свернуть подзадачи')
+                        : tr('Показать подзадачи'),
+                    onPressed: toggleExpand,
+                    icon: AnimatedRotation(
+                      turns: expanded ? 0.5 : 0,
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.expand_more_rounded,
+                        size: 20,
+                        color: lt.dim,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: PressScale(
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              tooltip: tr('Добавить подзадачу'),
+              onPressed: () => startAddSubtask(),
+              icon: Icon(Icons.add_rounded, size: 19, color: lt.dim),
+            ),
           ),
-          child: ListTile(
+        ),
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: Builder(
+            builder: (moreCtx) => PressScale(
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: tr('Действия с делом'),
+                onPressed: () {
+                  final box = moreCtx.findRenderObject() as RenderBox?;
+                  final pos = box != null
+                      ? box.localToGlobal(Offset(0, box.size.height + 4))
+                      : Offset.zero;
+                  unawaited(
+                    _showTaskContextMenu(
+                      context,
+                      task,
+                      pos,
+                      onAddSubtask: () => startAddSubtask(),
+                    ),
+                  );
+                },
+                icon: Icon(Icons.more_horiz_rounded, size: 19, color: lt.dim),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapUp: desktop
+            ? (d) => _showTaskContextMenu(
+                context,
+                task,
+                d.globalPosition,
+                onAddSubtask: () => startAddSubtask(),
+              )
+            : null,
+        child: PressScale(
+          downScale: 0.992,
+          child: Card(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: lt.edge),
             ),
-            onTap: () => _editTask(task),
-            leading: Checkbox(
-              value: isDone,
-              onChanged: (value) {
-                library.putTask({...task, 'Done': value == true});
-                showTopToast(
-                  context,
-                  value == true ? 'Дело выполнено.' : 'Дело возвращено.',
-                );
-              },
-            ),
-            title: Text(
-              task['Name'] as String? ?? '',
-              style: TextStyle(
-                color: isDone ? lt.dim : lt.ink,
-                fontWeight: FontWeight.w600,
-                decoration: isDone ? TextDecoration.lineThrough : null,
-              ),
-            ),
-            subtitle: Text(
-              due == 0 ? 'Без напоминания' : formatDate(fromTicks(due)),
-              style: TextStyle(
-                color: due > 0 && !isDone ? lt.accent : lt.dim,
-                fontSize: 12,
-              ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (hasBanner)
+                  InkWell(
+                    onTap: () => _editTask(context, task),
+                    child: TaskBannerImage(url: cover, height: 112),
+                  ),
+                InkWell(
+                  hoverColor: lt.hover.withValues(alpha: 0.45),
+                  onTap: () => _editTask(context, task),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: PressScale(
+                            downScale: 0.9,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              tooltip: isDone
+                                  ? tr('Вернуть в список')
+                                  : tr('Выполнить дело'),
+                              onPressed: () {
+                                library.setTaskDone(taskId, !isDone);
+                                showTopToast(
+                                  context,
+                                  !isDone
+                                      ? tr('Дело выполнено.')
+                                      : tr('Дело возвращено.'),
+                                );
+                              },
+                              icon: Icon(
+                                isDone
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked_rounded,
+                                color: isDone ? lt.accent : lt.dim,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                task['Name'] as String? ?? '',
+                                style: TextStyle(
+                                  color: isDone ? lt.dim : lt.ink,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: isDone
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    due == 0
+                                        ? tr('Без напоминания')
+                                        : formatDate(fromTicks(due)),
+                                    style: TextStyle(
+                                      color: due > 0 && !isDone
+                                          ? lt.accent
+                                          : lt.dim,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  if (subCounts.total > 0)
+                                    GestureDetector(
+                                      onTap: toggleExpand,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 1.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              subCounts.done == subCounts.total
+                                              ? lt.accent.withValues(
+                                                  alpha: 0.16,
+                                                )
+                                              : lt.raised,
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '${subCounts.done} / ${subCounts.total}',
+                                          style: TextStyle(
+                                            color:
+                                                subCounts.done ==
+                                                    subCounts.total
+                                                ? lt.accent
+                                                : lt.dim,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        rightControls,
+                      ],
+                    ),
+                  ),
+                ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: expanded
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Divider(
+                              color: lt.edge.withValues(alpha: 0.7),
+                              height: 1,
+                              indent: 14,
+                              endIndent: 14,
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                12,
+                                6,
+                                10,
+                                10,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildSubtaskTree(
+                                    context,
+                                    taskId: taskId,
+                                    nodes: subtasks,
+                                    depth: 0,
+                                    onAddChild: (parentId) =>
+                                        startAddSubtask(parentId: parentId),
+                                  ),
+                                  if (isAdding &&
+                                      _addingParentSubtaskId == null)
+                                    _inlineSubtaskField(
+                                      lt,
+                                      depth: 0,
+                                      hint: tr('Новая подзадача…'),
+                                      onSubmit: submitInlineSubtask,
+                                      onCancel: () => setState(() {
+                                        _addingSubtaskTaskId = null;
+                                        _addingParentSubtaskId = null;
+                                      }),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
         ),
@@ -1194,171 +2624,845 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  Future<void> _editTask([Fields? task]) async {
-    final edit = await showModalBottomSheet<Fields>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: context.lt.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+  Widget _inlineSubtaskField(
+    LettTheme lt, {
+    required int depth,
+    required String hint,
+    required VoidCallback onSubmit,
+    required VoidCallback onCancel,
+  }) => Padding(
+    padding: EdgeInsets.fromLTRB(depth * 20.0 + 4, 6, 4, 2),
+    child: Row(
+      children: [
+        Icon(Icons.radio_button_unchecked_rounded, size: 18, color: lt.quiet),
+        const SizedBox(width: 8),
+        Expanded(
+          child: TextField(
+            controller: _subtaskController,
+            autofocus: true,
+            onSubmitted: (_) => onSubmit(),
+            style: TextStyle(color: lt.ink, fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText: hint,
+              isDense: true,
+              filled: true,
+              fillColor: lt.raised,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 8,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: lt.edge),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: lt.edge),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: lt.accent),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: tr('Добавить'),
+          visualDensity: VisualDensity.compact,
+          onPressed: onSubmit,
+          icon: Icon(Icons.check_rounded, size: 18, color: lt.accent),
+        ),
+        IconButton(
+          tooltip: tr('Отмена'),
+          visualDensity: VisualDensity.compact,
+          onPressed: onCancel,
+          icon: Icon(Icons.close_rounded, size: 17, color: lt.dim),
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildSubtaskTree(
+    BuildContext context, {
+    required String taskId,
+    required List<Fields> nodes,
+    required int depth,
+    required ValueChanged<String> onAddChild,
+  }) {
+    final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final node in nodes) ...[
+          Builder(
+            builder: (context) {
+              final subId = node['Id'] as String;
+              final subDone = node['Done'] == true;
+              final subName = node['Name'] as String? ?? '';
+              final children = (node['Children'] as List<Fields>?) ?? const [];
+              final hasChildren = children.isNotEmpty;
+              final branchCollapsed = _collapsedSubtasks.contains(subId);
+              final addingHere =
+                  _addingSubtaskTaskId == taskId &&
+                  _addingParentSubtaskId == subId;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onSecondaryTapUp: desktop
+                        ? (d) => _showSubtaskContextMenu(
+                            context,
+                            taskId: taskId,
+                            subId: subId,
+                            name: subName,
+                            done: subDone,
+                            position: d.globalPosition,
+                            onAddChild: () => onAddChild(subId),
+                          )
+                        : null,
+                    child: Container(
+                      margin: EdgeInsets.only(left: depth * 20.0),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 3,
+                      ),
+                      decoration: depth > 0
+                          ? BoxDecoration(
+                              border: Border(
+                                left: BorderSide(color: lt.edge, width: 1),
+                              ),
+                            )
+                          : null,
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: PressScale(
+                              downScale: 0.9,
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                tooltip: subDone
+                                    ? tr('Снять отметку')
+                                    : tr('Выполнить'),
+                                onPressed: () => library.toggleSubtask(
+                                  taskId,
+                                  subId,
+                                  !subDone,
+                                ),
+                                icon: Icon(
+                                  subDone
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  size: 19,
+                                  color: subDone ? lt.accent : lt.dim,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () =>
+                                  library.toggleSubtask(taskId, subId, !subDone),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 4,
+                                ),
+                                child: Text(
+                                  subName,
+                                  style: TextStyle(
+                                    color: subDone ? lt.dim : lt.ink,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    decoration: subDone
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (hasChildren)
+                            SizedBox(
+                              width: 26,
+                              height: 26,
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                tooltip: branchCollapsed
+                                    ? tr('Развернуть ветку')
+                                    : tr('Свернуть ветку'),
+                                onPressed: () => setState(() {
+                                  if (branchCollapsed) {
+                                    _collapsedSubtasks.remove(subId);
+                                  } else {
+                                    _collapsedSubtasks.add(subId);
+                                  }
+                                }),
+                                icon: Icon(
+                                  branchCollapsed
+                                      ? Icons.chevron_right_rounded
+                                      : Icons.expand_more_rounded,
+                                  size: 17,
+                                  color: lt.dim,
+                                ),
+                              ),
+                            ),
+                          SizedBox(
+                            width: 26,
+                            height: 26,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              tooltip: tr('Добавить вложенную подзадачу'),
+                              onPressed: () => onAddChild(subId),
+                              icon: Icon(
+                                Icons.add_rounded,
+                                size: 16,
+                                color: lt.dim,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (addingHere)
+                    _inlineSubtaskField(
+                      lt,
+                      depth: depth + 1,
+                      hint: tr('Вложенная подзадача…'),
+                      onSubmit: () {
+                        final text = _subtaskController.text.trim();
+                        if (text.isNotEmpty) {
+                          library.addSubtask(
+                            taskId,
+                            parentSubtaskId: subId,
+                            name: text,
+                          );
+                        }
+                        _subtaskController.clear();
+                        setState(() {
+                          _addingSubtaskTaskId = null;
+                          _addingParentSubtaskId = null;
+                        });
+                      },
+                      onCancel: () => setState(() {
+                        _addingSubtaskTaskId = null;
+                        _addingParentSubtaskId = null;
+                      }),
+                    ),
+                  if (hasChildren && !branchCollapsed)
+                    _buildSubtaskTree(
+                      context,
+                      taskId: taskId,
+                      nodes: children,
+                      depth: depth + 1,
+                      onAddChild: onAddChild,
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _showSubtaskContextMenu(
+    BuildContext context, {
+    required String taskId,
+    required String subId,
+    required String name,
+    required bool done,
+    required Offset position,
+    required VoidCallback onAddChild,
+  }) async {
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'toggle',
+        label: done ? tr('Вернуть в список') : tr('Выполнить'),
+        icon: done ? Icons.undo_rounded : Icons.check_circle_outline_rounded,
       ),
+      DesktopMenuAction(
+        value: 'child',
+        label: tr('Добавить подзадачу'),
+        icon: Icons.subdirectory_arrow_right_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'rename',
+        label: tr('Переименовать'),
+        icon: Icons.edit_outlined,
+      ),
+      DesktopMenuAction(
+        value: 'delete',
+        label: tr('Удалить'),
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
+        dividerBefore: true,
+      ),
+    ]);
+    if (action == null || !mounted || !context.mounted) return;
+    switch (action) {
+      case 'toggle':
+        library.toggleSubtask(taskId, subId, !done);
+      case 'child':
+        onAddChild();
+      case 'rename':
+        final renamed = await _promptRenameSubtask(context, name);
+        if (renamed != null && mounted) {
+          library.renameSubtask(taskId, subId, renamed);
+        }
+      case 'delete':
+        library.removeSubtask(taskId, subId);
+    }
+  }
+
+  Future<String?> _promptRenameSubtask(BuildContext context, String initial) {
+    final lt = context.lt;
+    final ctrl = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: lt.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: lt.edge),
+        ),
+        title: Text(
+          tr('Переименовать подзадачу'),
+          style: TextStyle(color: lt.ink, fontWeight: FontWeight.w700),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          onSubmitted: (v) {
+            final t = v.trim();
+            if (t.isNotEmpty) Navigator.pop(dialogContext, t);
+          },
+          decoration: InputDecoration(
+            labelText: tr('Название'),
+            fillColor: lt.raised,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tr('Отмена')),
+          ),
+          PressScale(
+            child: FilledButton(
+              onPressed: () {
+                final t = ctrl.text.trim();
+                if (t.isNotEmpty) Navigator.pop(dialogContext, t);
+              },
+              child: Text(tr('Сохранить')),
+            ),
+          ),
+        ],
+      ),
+    ).whenComplete(ctrl.dispose);
+  }
+
+  Future<void> _showTaskContextMenu(
+    BuildContext context,
+    Fields task,
+    Offset position, {
+    VoidCallback? onAddSubtask,
+  }) async {
+    final isDone = task['Done'] == true;
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'toggle',
+        label: isDone ? tr('Вернуть в список') : tr('Выполнить'),
+        icon: isDone ? Icons.undo_rounded : Icons.check_circle_outline_rounded,
+      ),
+      if (onAddSubtask != null)
+        DesktopMenuAction(
+          value: 'subtask',
+          label: tr('Добавить подзадачу'),
+          icon: Icons.subdirectory_arrow_right_rounded,
+        ),
+      DesktopMenuAction(
+        value: 'edit',
+        label: tr('Изменить дело'),
+        icon: Icons.edit_outlined,
+      ),
+      DesktopMenuAction(
+        value: 'delete',
+        label: tr('Удалить'),
+        icon: Icons.delete_outline_rounded,
+        destructive: true,
+        dividerBefore: true,
+      ),
+    ]);
+    if (action == null || !mounted || !context.mounted) return;
+    final taskId = task['Id'] as String;
+    switch (action) {
+      case 'toggle':
+        library.setTaskDone(taskId, !isDone);
+        showTopToast(
+          context,
+          !isDone ? tr('Дело выполнено.') : tr('Дело возвращено.'),
+        );
+      case 'subtask':
+        onAddSubtask?.call();
+      case 'edit':
+        await _editTask(context, task);
+      case 'delete':
+        final ok = await showConfirmDialog(
+          context,
+          title: trDeleteTaskConfirm('${task['Name']}'),
+          confirmLabel: tr('Удалить'),
+          destructive: true,
+        );
+        if (ok && mounted && context.mounted) {
+          library.removeTask(taskId);
+          showTopToast(context, tr('Дело удалено.'));
+        }
+    }
+  }
+
+  Future<void> _editTask(BuildContext navContext, [Fields? task]) async {
+    final edit = await showAdaptiveModal<Fields>(
+      navContext,
+      maxWidth: 480,
       builder: (_) => TaskEditor(task: task),
     );
-    if (edit == null || !mounted) return;
+    if (edit == null || !mounted || !navContext.mounted) return;
     if (edit['removed'] == true) {
       final ok = await showConfirmDialog(
-        context,
-        title: 'Удалить дело «${task!['Name']}»?',
-        confirmLabel: 'Удалить',
+        navContext,
+        title: trDeleteTaskConfirm('${task!['Name']}'),
+        confirmLabel: tr('Удалить'),
         destructive: true,
       );
-      if (ok && mounted) {
+      if (ok && mounted && navContext.mounted) {
         library.removeTask(task['Id'] as String);
-        showTopToast(context, 'Дело удалено.');
+        showTopToast(navContext, tr('Дело удалено.'));
       }
       return;
     }
     if ((edit['Due'] as int?) != null && edit['Due'] != 0) await enableAlerts();
+    if (task != null) {
+      final current = library.task(task['Id'] as String);
+      if (current == null) return;
+      edit['Done'] = current['Done'] == true;
+      edit.remove('CompletedAt');
+      if (current['CompletedAt'] case final int completedAt) {
+        edit['CompletedAt'] = completedAt;
+      }
+    }
     library.putTask(edit);
-    if (mounted) {
+    if (mounted && navContext.mounted) {
       showTopToast(
-        context,
-        task == null ? 'Дело добавлено.' : 'Дело обновлено.',
+        navContext,
+        task == null ? tr('Дело добавлено.') : tr('Дело обновлено.'),
       );
     }
   }
 
   Widget _stats(BuildContext context) {
     final lt = context.lt;
-    final history = library.history
-      ..sort((a, b) => (b['At'] as int).compareTo(a['At'] as int));
-    final watchedCount = history
-        .where((entry) => entry['Action'] == 'watched')
-        .length;
-    final minutes = library.totalWatchedMinutes();
-    final opens = history.where((entry) => entry['Action'] == 'opened').length;
-
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final dayMinutes = List<int>.filled(7, 0);
-    final dayWatched = List<int>.filled(7, 0);
+    DateTime day(int offset) => DateTime(now.year, now.month, now.day + offset);
+    final today = day(0);
+    final until = day(1);
+    final starts = switch (_statsPeriod) {
+      _StatsPeriod.week => List.generate(7, (i) => day(i - 6)),
+      _StatsPeriod.month => List.generate(30, (i) => day(i - 29)),
+      _StatsPeriod.year => List.generate(
+        12,
+        (i) => DateTime(now.year, now.month + i - 11),
+      ),
+    };
+    final fromTicksUtc = starts.map(ticks).toList();
+    final untilTicks = ticks(until);
+    int bucket(int at) => at >= untilTicks
+        ? -1
+        : fromTicksUtc.lastIndexWhere((start) => start <= at);
+
+    final history = library.history.where((entry) {
+      final at = entry['At'];
+      return at is int && at >= fromTicksUtc.first && at < untilTicks;
+    }).toList()..sort((a, b) => (b['At'] as int).compareTo(a['At'] as int));
+    var watchedCount = 0;
+    var minutes = 0;
+    var opens = 0;
+    final watchedByPeriod = List<int>.filled(starts.length, 0);
+    final minutesByPeriod = List<int>.filled(starts.length, 0);
     for (final entry in history) {
-      final action = entry['Action'] as String?;
-      if (action != 'watched' && action != 'time') continue;
-      final at = fromTicks(entry['At'] as int);
-      final dayOnly = DateTime(at.year, at.month, at.day);
-      final offset = dayOnly.difference(today).inDays + 6;
-      if (offset < 0 || offset >= 7) continue;
-      final mins = entry['Minutes'] as int? ?? 0;
+      final action = entry['Action'];
+      final index = bucket(entry['At'] as int);
+      if (action == 'opened') opens++;
       if (action == 'watched') {
-        dayWatched[offset]++;
-        dayMinutes[offset] += mins;
-      } else {
-        dayMinutes[offset] += mins;
+        watchedCount++;
+        watchedByPeriod[index]++;
+      } else if (action == 'time') {
+        final retroEps = (entry['Episodes'] as num?)?.toInt() ?? 0;
+        if (retroEps > 0) {
+          watchedCount += retroEps;
+          watchedByPeriod[index] += retroEps;
+        }
+      }
+      if (action == 'watched' || action == 'time') {
+        final watchedMinutes = (entry['Minutes'] as num?)?.toInt() ?? 0;
+        minutes += watchedMinutes;
+        minutesByPeriod[index] += watchedMinutes;
       }
     }
-    final useMinutesAxis = dayMinutes.any((m) => m > 0);
-    final dayValues = List<int>.generate(
-      7,
-      (i) => useMinutesAxis
-          ? (dayMinutes[i] > 0 ? dayMinutes[i] : dayWatched[i])
-          : dayWatched[i],
+
+    var openTasks = 0;
+    var totalDone = 0;
+    var undated = 0;
+    final completedByPeriod = List<int>.filled(starts.length, 0);
+    for (final task in library.tasks) {
+      if (task['Done'] != true) {
+        openTasks++;
+        continue;
+      }
+      totalDone++;
+      final at = task['CompletedAt'];
+      if (at is! int || at <= 0 || at > 3155378975999999999) {
+        undated++;
+        continue;
+      }
+      final index = bucket(at);
+      if (index >= 0) completedByPeriod[index]++;
+    }
+    final completed = completedByPeriod.fold<int>(
+      0,
+      (total, count) => total + count,
     );
-    final maxValue = math.max(1, dayValues.reduce(math.max));
-    const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
-    final timeDisplay = minutes >= 60
-        ? '${minutes ~/ 60}ч ${(minutes % 60).toString().padLeft(2, '0')}м'
-        : '$minutes';
+    final timeDisplay = trDurationMinutes(minutes);
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        17,
-        8 + MediaQuery.paddingOf(context).top,
-        17,
-        20,
-      ),
-      children: [
-        _heading(context, 'Статистика', 'История просмотра'),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            _metric(context, '$watchedCount', 'Серий'),
-            const SizedBox(width: 8),
-            _metric(
-              context,
-              timeDisplay,
-              minutes >= 60 ? 'Просмотрено' : 'Минут',
-            ),
-            const SizedBox(width: 8),
-            _metric(context, '$opens', 'Открытий'),
+    Widget hint(String text) => Padding(
+      padding: const EdgeInsets.fromLTRB(kTextInset, 8, kTextInset, 0),
+      child: Text(text, style: TextStyle(color: lt.dim, fontSize: 12.5)),
+    );
+
+    Widget metrics(List<(String, String)> items) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            _metric(context, items[i].$1, items[i].$2),
           ],
+        ],
+      ),
+    );
+
+    String twoDigits(int n) => n.toString().padLeft(2, '0');
+
+    String chartTooltip(int index, int count) {
+      final start = starts[index];
+      final next = index + 1 == starts.length ? until : starts[index + 1];
+      final end = DateTime(next.year, next.month, next.day - 1);
+      return start == end
+          ? '${formatShortDate(start)}: $count'
+          : '${formatShortDate(start)} — ${formatShortDate(end)}: $count';
+    }
+
+    Widget chart(List<int> values) {
+      final maximum = math.max(1, values.reduce(math.max));
+      final count = starts.length;
+      final dense = count > 12;
+      return Card(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: lt.edge),
         ),
-        const SizedBox(height: 18),
-        Text(
-          'Последние 7 дней',
-          style: TextStyle(
-            color: lt.ink,
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: lt.edge),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < 7; i++)
-                  Expanded(
-                    child: _dayBar(
-                      context,
-                      label:
-                          weekdays[today
-                                  .subtract(Duration(days: 6 - i))
-                                  .weekday -
-                              1],
-                      valueLabel: useMinutesAxis
-                          ? (dayMinutes[i] > 0
-                                ? '${dayMinutes[i]}м'
-                                : dayWatched[i] > 0
-                                ? '${dayWatched[i]}с'
-                                : '0')
-                          : '${dayWatched[i]}',
-                      ratio: dayValues[i] / maxValue,
-                      active: dayValues[i] > 0,
-                      isToday: i == 6,
+        child: Padding(
+          padding: const EdgeInsets.all(kCardInset),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final avail = constraints.maxWidth;
+              if (dense) {
+                final fitsViewport = avail >= 420;
+                final barWidth = fitsViewport
+                    ? ((avail / count) * 0.56).clamp(6.0, 14.0)
+                    : 10.0;
+                final tickIndices = <int>[
+                  0,
+                  (count * 0.25).round(),
+                  (count * 0.5).round(),
+                  (count * 0.75).round(),
+                  count - 1,
+                ];
+                final barsRow = Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      if (fitsViewport)
+                        Expanded(
+                          child: Tooltip(
+                            message: chartTooltip(i, values[i]),
+                            child: _dayBar(
+                              context,
+                              label: '',
+                              valueLabel: '${values[i]}',
+                              ratio: values[i] / maximum,
+                              active: values[i] > 0,
+                              isToday: i == count - 1,
+                              barWidth: barWidth,
+                              showValueLabel: false,
+                              showDateLabel: false,
+                            ),
+                          ),
+                        )
+                      else
+                        SizedBox(
+                          width: 22,
+                          child: Tooltip(
+                            message: chartTooltip(i, values[i]),
+                            child: _dayBar(
+                              context,
+                              label:
+                                  (i == 0 || i == count - 1 || i % 5 == 0)
+                                  ? '${starts[i].day}'
+                                  : '',
+                              valueLabel: '${values[i]}',
+                              ratio: values[i] / maximum,
+                              active: values[i] > 0,
+                              isToday: i == count - 1,
+                              barWidth: barWidth,
+                              showValueLabel: false,
+                              labelFontSize: 10.5,
+                            ),
+                          ),
+                        ),
+                  ],
+                );
+                if (!fitsViewport) {
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: barsRow,
+                  );
+                }
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    barsRow,
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final idx in tickIndices)
+                          Text(
+                            '${twoDigits(starts[idx].day)}.${twoDigits(starts[idx].month)}',
+                            style: TextStyle(
+                              color: idx == count - 1 ? lt.accent : lt.dim,
+                              fontSize: 11,
+                              fontWeight: idx == count - 1
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                      ],
                     ),
+                  ],
+                );
+              }
+              final barWidth = ((avail / count) * 0.48).clamp(18.0, 38.0);
+              final groupMaxWidth = math.min(
+                avail,
+                count * (barWidth + 34),
+              );
+              return Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: groupMaxWidth),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var i = 0; i < count; i++)
+                        Expanded(
+                          child: Tooltip(
+                            message: chartTooltip(i, values[i]),
+                            child: _dayBar(
+                              context,
+                              label: _statsPeriod == _StatsPeriod.year
+                                  ? twoDigits(starts[i].month)
+                                  : '${twoDigits(starts[i].day)}.${twoDigits(starts[i].month)}',
+                              valueLabel: '${values[i]}',
+                              ratio: values[i] / maximum,
+                              active: values[i] > 0,
+                              isToday: i == count - 1,
+                              barWidth: barWidth,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
+                ),
+              );
+            },
           ),
         ),
-        const SizedBox(height: 20),
-        Text(
-          'Недавнее',
-          style: TextStyle(
-            color: lt.ink,
-            fontSize: 19,
-            fontWeight: FontWeight.w700,
+      );
+    }
+
+    final desktop = DesktopScope.isDesktop(context);
+    final periodChips = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final period in _StatsPeriod.values)
+          ChoiceChip(
+            label: Text(tr(period.label)),
+            selected: period == _statsPeriod,
+            onSelected: (selected) {
+              if (selected) setState(() => _statsPeriod = period);
+            },
           ),
-        ),
-        if (history.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              'История появится после открытия тайтла.',
-              style: TextStyle(color: lt.dim),
-            ),
-          ),
-        for (final entry in history.take(30)) _recentRow(context, entry),
       ],
+    );
+
+    final watchModeChips = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final (label, showMinutes) in [
+          (tr('Эпизоды'), false),
+          (tr('Минуты'), true),
+        ])
+          ChoiceChip(
+            label: Text(label),
+            selected: showMinutes == _chartWatchMinutes,
+            onSelected: (selected) {
+              if (selected) {
+                setState(() => _chartWatchMinutes = showMinutes);
+              }
+            },
+          ),
+      ],
+    );
+
+    final recentEntries = history.take(30).toList();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = desktop && constraints.maxWidth >= 900;
+        final tasksSection = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (wide)
+              SizedBox(
+                height: 40,
+                child: Row(
+                  children: [LettSectionLabel(tr('Дела'))],
+                ),
+              )
+            else
+              LettSectionLabel(tr('Дела')),
+            metrics([
+              ('$completed', tr('Выполнено за период')),
+              ('$openTasks', tr('Открыто сейчас')),
+              ('$totalDone', tr('Всего выполнено')),
+            ]),
+            const SizedBox(height: 8),
+            chart(completedByPeriod),
+            if (undated > 0) hint(trUndatedCompleted(undated)),
+          ],
+        );
+
+        final watchSection = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (wide)
+              SizedBox(
+                height: 40,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: LettSectionLabel(tr('История просмотра')),
+                    ),
+                    watchModeChips,
+                  ],
+                ),
+              )
+            else
+              LettSectionLabel(tr('История просмотра')),
+            metrics([
+              ('$watchedCount', tr('Просмотрено серий')),
+              (timeDisplay, tr('Время просмотра')),
+              ('$opens', tr('Открытий тайтлов')),
+            ]),
+            if (!wide) ...[
+              const SizedBox(height: 8),
+              watchModeChips,
+            ],
+            const SizedBox(height: 8),
+            chart(_chartWatchMinutes ? minutesByPeriod : watchedByPeriod),
+          ],
+        );
+
+        return ListView(
+          padding: desktop
+              ? const EdgeInsets.fromLTRB(16, 6, 24, 24)
+              : EdgeInsets.fromLTRB(
+                  kPageGutter,
+                  8 + MediaQuery.paddingOf(context).top,
+                  kPageGutter,
+                  20,
+                ),
+          children: [
+            if (desktop)
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 16,
+                runSpacing: 12,
+                children: [
+                  _heading(
+                    context,
+                    tr('Статистика'),
+                    tr('История просмотра и дела'),
+                  ),
+                  periodChips,
+                ],
+              )
+            else ...[
+              _heading(
+                context,
+                tr('Статистика'),
+                tr('История просмотра и дела'),
+              ),
+              const SizedBox(height: 16),
+              periodChips,
+            ],
+            hint(
+              '${formatShortDate(starts.first)} — ${formatShortDate(today)}',
+            ),
+            const SizedBox(height: kSectionGap),
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: tasksSection),
+                  const SizedBox(width: 16),
+                  Expanded(child: watchSection),
+                ],
+              )
+            else ...[
+              tasksSection,
+              const SizedBox(height: kSectionGap),
+              watchSection,
+            ],
+            const SizedBox(height: kSectionGap),
+            LettSectionLabel(tr('Недавнее')),
+            if (recentEntries.isEmpty)
+              hint(tr('За этот период записей просмотра нет.'))
+            else
+              for (final entry in recentEntries) _recentRow(context, entry),
+          ],
+        );
+      },
     );
   }
 
@@ -1369,65 +3473,78 @@ class _LibraryScreenState extends State<LibraryScreen>
     required double ratio,
     required bool active,
     required bool isToday,
+    double barWidth = 24,
+    bool showValueLabel = true,
+    bool showDateLabel = true,
+    double labelFontSize = 11.5,
   }) {
     final lt = context.lt;
     const barHeight = 82.0;
     final fillHeight = active ? math.max(6.0, ratio * barHeight) : 4.0;
+    final barRadius = barWidth <= 14 ? 5.0 : 8.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          valueLabel,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: active ? lt.ink : lt.quiet,
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+        if (showValueLabel) ...[
+          Text(
+            valueLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: active ? lt.ink : lt.quiet,
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
+          const SizedBox(height: 6),
+        ],
         Container(
-          width: 24,
+          width: barWidth,
           height: barHeight,
           decoration: BoxDecoration(
             color: lt.raised,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(barRadius),
           ),
           alignment: Alignment.bottomCenter,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
-            width: 24,
+            width: barWidth,
             height: fillHeight,
             decoration: BoxDecoration(
               color: active ? lt.accent : lt.edge,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(barRadius),
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: TextStyle(
-            color: isToday ? lt.accent : lt.dim,
-            fontSize: 11.5,
-            fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+        if (showDateLabel) ...[
+          const SizedBox(height: 6),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isToday ? lt.accent : lt.dim,
+              fontSize: labelFontSize,
+              fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
 
   Widget _recentRow(BuildContext context, Fields entry) {
     final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
     final action = entry['Action'] as String?;
     final mins = entry['Minutes'] as int? ?? 0;
+    final eps = (entry['Episodes'] as num?)?.toInt() ?? 0;
     final actionLabel = switch (action) {
-      'watched' => 'Просмотрено',
-      'time' => 'Просмотр · $mins мин',
-      'link' => 'Открыта ссылка',
-      _ => 'Открыто',
+      'watched' => tr('Просмотрено'),
+      'time' => eps > 0 ? tr('Просмотрено') : trWatchTimeViewBadge(mins),
+      'link' => tr('Открыта ссылка'),
+      _ => tr('Открыто'),
     };
     final subtitle = [
       actionLabel,
@@ -1439,30 +3556,53 @@ class _LibraryScreenState extends State<LibraryScreen>
         ? library.title(entry['TitleId'] as String)
         : null;
 
-    return PressScale(
-      downScale: 0.99,
-      enabled: saved != null,
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-        onTap: saved == null ? null : () => _detail(saved),
-        title: Text(
-          entry['TitleName'] as String? ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: lt.ink, fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: lt.dim, fontSize: 12),
-        ),
-        trailing: Text(
-          formatDate(fromTicks(entry['At'] as int)),
-          style: TextStyle(fontSize: 11, color: lt.dim),
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: desktop && saved != null
+          ? (d) => _showRecentContextMenu(context, saved, d.globalPosition)
+          : null,
+      child: PressScale(
+        downScale: 0.99,
+        enabled: saved != null,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+          onTap: saved == null ? null : () => _detail(context, saved),
+          title: Text(
+            entry['TitleName'] as String? ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: lt.ink, fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: lt.dim, fontSize: 12),
+          ),
+          trailing: Text(
+            formatDate(fromTicks(entry['At'] as int)),
+            style: TextStyle(fontSize: 11, color: lt.dim),
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _showRecentContextMenu(
+    BuildContext context,
+    Fields saved,
+    Offset position,
+  ) async {
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'open',
+        label: tr('Открыть карточку'),
+        icon: Icons.open_in_full_rounded,
+      ),
+    ]);
+    if (action == 'open' && mounted && context.mounted) {
+      _detail(context, saved);
+    }
   }
 }
 
@@ -1470,6 +3610,7 @@ class _FloatingContinueCard extends StatefulWidget {
   const _FloatingContinueCard({
     required this.library,
     required this.title,
+    required this.desktop,
     required this.expanded,
     required this.onToggleExpanded,
     required this.onContinue,
@@ -1478,6 +3619,7 @@ class _FloatingContinueCard extends StatefulWidget {
 
   final MobileLibrary library;
   final Fields title;
+  final bool desktop;
   final bool expanded;
   final VoidCallback onToggleExpanded;
   final VoidCallback onContinue;
@@ -1486,10 +3628,29 @@ class _FloatingContinueCard extends StatefulWidget {
   State<_FloatingContinueCard> createState() => _FloatingContinueCardState();
 }
 
-class _FloatingContinueCardState extends State<_FloatingContinueCard> {
+class _FloatingContinueCardState extends State<_FloatingContinueCard>
+    with SingleTickerProviderStateMixin {
   late final TextEditingController _notesController = TextEditingController(
     text: widget.title['Notes'] as String? ?? '',
   );
+  late final AnimationController _pulseController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final Animation<double> _pulse = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween(begin: 1.0, end: 0.965).chain(
+        CurveTween(curve: Curves.easeOutCubic),
+      ),
+      weight: 40,
+    ),
+    TweenSequenceItem(
+      tween: Tween(begin: 0.965, end: 1.0).chain(
+        CurveTween(curve: Curves.easeOutCubic),
+      ),
+      weight: 60,
+    ),
+  ]).animate(_pulseController);
   final FocusNode _notesFocus = FocusNode();
   Timer? _debounce;
   bool _dirty = false;
@@ -1503,6 +3664,10 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
   @override
   void didUpdateWidget(covariant _FloatingContinueCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.expanded != widget.expanded &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      _pulseController.forward(from: 0);
+    }
     final incoming = widget.title['Notes'] as String? ?? '';
     if (!_notesFocus.hasFocus && !_dirty && _notesController.text != incoming) {
       _notesController.text = incoming;
@@ -1535,10 +3700,53 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _pulseController.dispose();
     _notesFocus.removeListener(_onFocusChange);
     _notesFocus.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  Future<void> _showContinueContextMenu(
+    BuildContext context,
+    Offset position,
+  ) async {
+    final action = await showDesktopContextMenu<String>(context, position, [
+      DesktopMenuAction(
+        value: 'open',
+        label: tr('Открыть карточку'),
+        icon: Icons.open_in_full_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'toggle',
+        label: widget.expanded ? tr('Свернуть панель') : tr('Развернуть панель'),
+        icon: widget.expanded
+            ? Icons.keyboard_arrow_down_rounded
+            : Icons.keyboard_arrow_up_rounded,
+      ),
+      DesktopMenuAction(
+        value: 'edit',
+        label: tr('Редактировать тайтл'),
+        icon: Icons.edit_outlined,
+        dividerBefore: true,
+      ),
+      DesktopMenuAction(
+        value: 'sequel',
+        label: tr('Дата продолжения'),
+        icon: Icons.notifications_active_outlined,
+      ),
+    ]);
+    if (action == null || !mounted || !context.mounted) return;
+    switch (action) {
+      case 'open':
+        widget.onContinue();
+      case 'toggle':
+        widget.onToggleExpanded();
+      case 'edit':
+        await showEditTitleSheet(context, widget.library, widget.title);
+      case 'sequel':
+        await showSequelDateDialog(context, widget.library, widget.title);
+    }
   }
 
   @override
@@ -1551,7 +3759,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
     final sequelTicks = title['SequelDate'] as int? ?? 0;
     final sequelDate = sequelTicks > 0 ? fromTicks(sequelTicks) : null;
     final meta = [
-      title['Kind'],
+      if (title['Kind'] case final String kind when kind.isNotEmpty) tr(kind),
       title['Year'],
       title['Collection'],
     ].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
@@ -1559,25 +3767,11 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
         ? episodeLabel(next)
         : meta.isNotEmpty
         ? meta
-        : 'Продолжить просмотр';
+        : tr('Продолжить просмотр');
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: lt.surface,
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: lt.isLight ? 0.14 : 0.42),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
+    final cardContent = Padding(
+      padding: const EdgeInsets.all(8),
+      child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1597,7 +3791,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                                 style: TextStyle(color: lt.dim, fontSize: 12),
                               ),
                             Text(
-                              count > 0 ? 'Смотрю · $seen / $count' : 'Смотрю',
+                              trWatchingBadge(seen, count),
                               style: TextStyle(color: lt.dim, fontSize: 12),
                             ),
                             if (next != null &&
@@ -1626,7 +3820,8 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                               maxLength: 1000,
                               style: TextStyle(color: lt.ink, fontSize: 13),
                               decoration: InputDecoration(
-                                hintText: 'Заметки к тайтлу…',
+                                labelText: tr('Заметки'),
+                                hintText: tr('Заметки к тайтлу…'),
                                 counterText: '',
                                 fillColor: lt.raised,
                                 isDense: true,
@@ -1674,8 +3869,12 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                                             Flexible(
                                               child: Text(
                                                 sequelDate != null
-                                                    ? 'Продолжение · ${formatShortDate(sequelDate)}'
-                                                    : 'Продолжение будет',
+                                                    ? trSequelHeader(
+                                                        formatShortDate(
+                                                          sequelDate,
+                                                        ),
+                                                      )
+                                                    : tr('Продолжение будет'),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -1712,7 +3911,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                     child: PressScale(
                       downScale: 0.98,
                       child: Tooltip(
-                        message: 'Сведения о тайтле',
+                        message: tr('Сведения о тайтле'),
                         child: Material(
                           color: Colors.transparent,
                           borderRadius: BorderRadius.circular(16),
@@ -1802,7 +4001,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                'Продолжить',
+                                tr('Продолжить'),
                                 style: TextStyle(
                                   color: lt.darkInk,
                                   fontSize: 13,
@@ -1819,6 +4018,118 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard> {
               ),
             ],
           ),
+        );
+    final shadows = [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: lt.isLight ? 0.14 : 0.42),
+        blurRadius: 22,
+        offset: const Offset(0, 8),
+      ),
+    ];
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onSecondaryTapUp: widget.desktop
+          ? (d) => _showContinueContextMenu(context, d.globalPosition)
+          : null,
+      child: widget.desktop
+          ? ScaleTransition(
+              scale: _pulse,
+              child: PressScale(
+                downScale: 0.975,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: lt.surface.withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: lt.edge),
+                    boxShadow: shadows,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: cardContent,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: lt.surface,
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: shadows,
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: cardContent,
+              ),
+            ),
+    );
+  }
+}
+
+class _CollectionCardShell extends StatefulWidget {
+  const _CollectionCardShell({
+    required this.surfaceColor,
+    required this.borderColor,
+    required this.borderWidth,
+    required this.header,
+    required this.expandedBody,
+  });
+
+  final Color surfaceColor;
+  final Color borderColor;
+  final double borderWidth;
+  final Widget header;
+  final Widget? expandedBody;
+
+  @override
+  State<_CollectionCardShell> createState() => _CollectionCardShellState();
+}
+
+class _CollectionCardShellState extends State<_CollectionCardShell> {
+  bool _headerPressed = false;
+
+  void _setPressed(bool next) {
+    if (_headerPressed == next || !mounted) return;
+    setState(() => _headerPressed = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    return AnimatedScale(
+      scale: animate && _headerPressed ? 0.985 : 1.0,
+      duration: animate ? const Duration(milliseconds: 110) : Duration.zero,
+      curve: Curves.easeOutCubic,
+      child: Container(
+        decoration: BoxDecoration(
+          color: widget.surfaceColor,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: widget.borderColor,
+            width: widget.borderWidth,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => _setPressed(true),
+              onPointerUp: (_) => _setPressed(false),
+              onPointerCancel: (_) => _setPressed(false),
+              child: widget.header,
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: widget.expandedBody ?? const SizedBox.shrink(),
+            ),
+          ],
         ),
       ),
     );
@@ -1837,10 +4148,23 @@ class TitlePage extends StatefulWidget {
 class _TitlePageState extends State<TitlePage> {
   int? selectedSeason;
   String? selectedEpisode;
+  bool _ratingCriteriaExpanded = false;
+  double? _draftRating;
+  Map<String, double> _draftCriteria = {};
+  bool _ratingDirty = false;
+  bool _ratingInitialized = false;
   late final TextEditingController _notesController = TextEditingController(
     text: widget.library.title(widget.id)?['Notes'] as String? ?? '',
   );
   final FocusNode _notesFocus = FocusNode();
+  late final TextEditingController _ratingController = TextEditingController(
+    text: () {
+      final t = widget.library.title(widget.id);
+      final r = t == null ? null : widget.library.titleRating(t);
+      return r == null ? '' : formatRating(r);
+    }(),
+  );
+  final FocusNode _ratingFocus = FocusNode();
   Timer? _notesDebounce;
   bool _notesDirty = false;
   MobileLibrary get library => widget.library;
@@ -1849,27 +4173,120 @@ class _TitlePageState extends State<TitlePage> {
   void initState() {
     super.initState();
     _notesFocus.addListener(_onNotesFocus);
+    _ratingFocus.addListener(_onRatingFocus);
+  }
+
+  void _syncRatingDraftFromLibrary(Fields title) {
+    _draftRating = library.titleRating(title);
+    _draftCriteria = Map<String, double>.of(library.titleRatingCriteria(title));
+    _ratingDirty = false;
+    _ratingInitialized = true;
+    if (!_ratingFocus.hasFocus) {
+      final nextText = _draftRating == null ? '' : formatRating(_draftRating!);
+      if (_ratingController.text != nextText) {
+        _ratingController.text = nextText;
+      }
+    }
   }
 
   void _onNotesFocus() {
     if (!_notesFocus.hasFocus) _commitNotes();
   }
 
+  void _onRatingFocus() {
+    if (!_ratingFocus.hasFocus) _commitRatingText();
+  }
+
+  void _onRatingTextChanged(String raw) {
+    final trimmed = raw.trim().replaceAll(',', '.');
+    if (trimmed.isEmpty) {
+      setState(() {
+        _draftRating = null;
+        _ratingDirty = true;
+      });
+      return;
+    }
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || parsed.isNaN || !parsed.isFinite) {
+      if (!_ratingDirty) setState(() => _ratingDirty = true);
+      return;
+    }
+    final clamped = (parsed.clamp(0.0, 10.0) * 10).round() / 10.0;
+    setState(() {
+      _draftRating = clamped;
+      _ratingDirty = true;
+    });
+  }
+
+  void _commitRatingText() {
+    final raw = _ratingController.text.trim().replaceAll(',', '.');
+    if (raw.isEmpty) {
+      if (_draftRating != null || !_ratingDirty) {
+        setState(() {
+          _draftRating = null;
+          _ratingDirty = true;
+        });
+      }
+      return;
+    }
+    final parsed = double.tryParse(raw);
+    if (parsed == null || parsed.isNaN || !parsed.isFinite) {
+      _ratingController.text = _draftRating == null
+          ? ''
+          : formatRating(_draftRating!);
+      return;
+    }
+    final clamped = (parsed.clamp(0.0, 10.0) * 10).round() / 10.0;
+    _ratingController.text = formatRating(clamped);
+    if (_draftRating != clamped) {
+      setState(() {
+        _draftRating = clamped;
+        _ratingDirty = true;
+      });
+    }
+  }
+
+  void _saveRatingDraft(BuildContext context) {
+    _commitRatingText();
+    library.saveTitleRating(
+      widget.id,
+      rating: _draftRating,
+      criteria: _draftCriteria,
+    );
+    setState(() => _ratingDirty = false);
+    showTopToast(context, tr('Оценка сохранена.'));
+  }
+
+  void _discardRatingDraft(Fields title) {
+    _ratingFocus.unfocus();
+    setState(() => _syncRatingDraftFromLibrary(title));
+  }
+
   void _onNotesChanged(String _) {
+    final wasDirty = _notesDirty;
     _notesDirty = true;
+    if (!wasDirty && mounted) setState(() {});
     _notesDebounce?.cancel();
     _notesDebounce = Timer(const Duration(milliseconds: 450), _commitNotes);
   }
 
-  void _commitNotes() {
+  void _commitNotes({bool showToast = false, BuildContext? toastContext}) {
     _notesDebounce?.cancel();
-    if (!_notesDirty) return;
-    _notesDirty = false;
+    if (!_notesDirty && !showToast) return;
+    if (mounted) {
+      setState(() => _notesDirty = false);
+    } else {
+      _notesDirty = false;
+    }
     final current = (library.title(widget.id)?['Notes'] as String? ?? '')
         .trim();
     final next = _notesController.text.trim();
-    if (next == current) return;
-    library.setTitleNotes(widget.id, next.isEmpty ? null : next);
+    if (next != current) {
+      library.setTitleNotes(widget.id, next.isEmpty ? null : next);
+    }
+    if (showToast && toastContext != null && toastContext.mounted) {
+      showTopToast(toastContext, tr('Заметки сохранены.'));
+    }
   }
 
   @override
@@ -1878,6 +4295,9 @@ class _TitlePageState extends State<TitlePage> {
     _notesFocus.removeListener(_onNotesFocus);
     _notesFocus.dispose();
     _notesController.dispose();
+    _ratingFocus.removeListener(_onRatingFocus);
+    _ratingFocus.dispose();
+    _ratingController.dispose();
     super.dispose();
   }
 
@@ -1891,10 +4311,10 @@ class _TitlePageState extends State<TitlePage> {
         return Scaffold(
           body: ScrolledHeaderColumn(
             header: (scrolled) =>
-                LettSubpageHeader(title: 'Тайтл', scrolled: scrolled),
+                LettSubpageHeader(title: tr('Тайтл'), scrolled: scrolled),
             body: Center(
               child: Text(
-                'Тайтл удалён из очереди.',
+                tr('Тайтл удалён из очереди.'),
                 style: TextStyle(color: lt.dim),
               ),
             ),
@@ -1908,6 +4328,10 @@ class _TitlePageState extends State<TitlePage> {
           _notesController.text != storedNotes) {
         _notesController.text = storedNotes;
       }
+      if (!_ratingInitialized || !_ratingDirty) {
+        _syncRatingDraftFromLibrary(title);
+      }
+      final currentRating = _draftRating;
 
       final video = category(title) == 'Тайтлы';
       final episodes = library.releasedEpisodes(title);
@@ -1940,277 +4364,812 @@ class _TitlePageState extends State<TitlePage> {
       final sequelTicks = title['SequelDate'] as int? ?? 0;
       final sequelDate = sequelTicks > 0 ? fromTicks(sequelTicks) : null;
 
+      final desktop = DesktopScope.isDesktop(context);
       return Scaffold(
         body: ScrolledHeaderColumn(
           header: (scrolled) => LettSubpageHeader(
-            title: title['Kind'] as String? ?? 'Тайтл',
+            title: (title['Kind'] as String?)?.isNotEmpty == true
+                ? tr(title['Kind'] as String)
+                : tr('Тайтл'),
             scrolled: scrolled,
             actions: [
-              IconButton(
-                tooltip: 'Редактировать тайтл',
-                color: lt.ink,
-                onPressed: () => showEditTitleSheet(context, library, title),
-                icon: const Icon(Icons.edit_outlined),
+              PressScale(
+                child: IconButton(
+                  tooltip: tr('Редактировать тайтл'),
+                  color: lt.ink,
+                  onPressed: () => showEditTitleSheet(context, library, title),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
               ),
-              PopupMenuButton<String>(
-                iconColor: lt.ink,
-                onSelected: (action) => _edit(title, action),
-                itemBuilder: (_) => [
-                  const PopupMenuItem(
-                    value: 'edit',
-                    child: Text('Редактировать тайтл'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'sequel',
-                    child: Text('Дата продолжения'),
-                  ),
-                  if (video) ...[
-                    const PopupMenuItem(
-                      value: 'catalog',
-                      child: Text('Найти в каталоге'),
+              if (desktop)
+                Builder(
+                  builder: (moreCtx) => PressScale(
+                    child: IconButton(
+                      tooltip: tr('Действия с тайтлом'),
+                      color: lt.ink,
+                      icon: const Icon(Icons.more_vert_rounded),
+                      onPressed: () async {
+                        final box = moreCtx.findRenderObject() as RenderBox?;
+                        final pos = box != null
+                            ? box.localToGlobal(Offset(0, box.size.height + 6))
+                            : Offset.zero;
+                        final picked = await showDesktopContextMenu<String>(
+                          context,
+                          pos,
+                          [
+                            DesktopMenuAction(
+                              value: 'edit',
+                              label: tr('Редактировать тайтл'),
+                              icon: Icons.edit_outlined,
+                            ),
+                            DesktopMenuAction(
+                              value: 'sequel',
+                              label: tr('Дата продолжения'),
+                              icon: Icons.notifications_active_outlined,
+                            ),
+                            if (video) ...[
+                              DesktopMenuAction(
+                                value: 'catalog',
+                                label: tr('Найти в каталоге'),
+                                icon: Icons.search_rounded,
+                                dividerBefore: true,
+                              ),
+                              DesktopMenuAction(
+                                value: 'manual',
+                                label: tr('Сезоны вручную'),
+                                icon: Icons.playlist_add_rounded,
+                              ),
+                            ],
+                            DesktopMenuAction(
+                              value: 'delete',
+                              label: tr('Удалить из очереди'),
+                              icon: Icons.delete_outline_rounded,
+                              destructive: true,
+                              dividerBefore: true,
+                            ),
+                          ],
+                        );
+                        if (picked != null && mounted) {
+                          await _edit(title, picked);
+                        }
+                      },
                     ),
-                    const PopupMenuItem(
-                      value: 'manual',
-                      child: Text('Сезоны вручную'),
+                  ),
+                )
+              else
+                PopupMenuButton<String>(
+                  iconColor: lt.ink,
+                  onSelected: (action) => _edit(title, action),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text(tr('Редактировать тайтл')),
+                    ),
+                    PopupMenuItem(
+                      value: 'sequel',
+                      child: Text(tr('Дата продолжения')),
+                    ),
+                    if (video) ...[
+                      PopupMenuItem(
+                        value: 'catalog',
+                        child: Text(tr('Найти в каталоге')),
+                      ),
+                      PopupMenuItem(
+                        value: 'manual',
+                        child: Text(tr('Сезоны вручную')),
+                      ),
+                    ],
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text(tr('Удалить из очереди')),
                     ),
                   ],
-                  const PopupMenuItem(
-                    value: 'delete',
-                    child: Text('Удалить из очереди'),
-                  ),
-                ],
-              ),
+                ),
             ],
           ),
-          body: Builder(
-            builder: (context) => ListView(
-              padding: EdgeInsets.fromLTRB(
-                17,
-                10 + HeaderInset.of(context),
-                17,
-                28 + MediaQuery.paddingOf(context).bottom,
-              ),
-              children: [
-                Card(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(22),
-                    side: BorderSide(color: lt.edge),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = desktop && constraints.maxWidth >= 820;
+
+              final statusChips = video
+                  ? Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
-                        CachedPoster(
-                          url: title['Poster'] as String?,
-                          width: 76,
-                          height: 108,
-                          radius: 14,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title['Name'] as String? ?? '',
-                                style: TextStyle(
-                                  color: lt.ink,
-                                  fontSize: 22,
-                                  height: 1.15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                [
-                                      title['Year'],
-                                      title['Collection'],
-                                      title['Kind'],
-                                    ]
-                                    .whereType<String>()
-                                    .where((s) => s.isNotEmpty)
-                                    .join(' · '),
-                                style: TextStyle(color: lt.dim, fontSize: 12.5),
-                              ),
-                              if (video &&
-                                  (requiredCount > 0 ||
-                                      releaseSummary != null)) ...[
-                                if (requiredCount > 0) ...[
-                                  const SizedBox(height: 10),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(9),
-                                    child: LinearProgressIndicator(
-                                      value: seenCount / requiredCount,
-                                      minHeight: 6,
-                                      backgroundColor: lt.raised,
-                                      color: lt.accent,
+                        for (final entry in statuses.entries)
+                          PressScale(
+                            child: Material(
+                              color: currentStatus == entry.key
+                                  ? lt.accent
+                                  : lt.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () =>
+                                    library.setStatus(widget.id, entry.key),
+                                borderRadius: BorderRadius.circular(14),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 9,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: currentStatus == entry.key
+                                          ? lt.accent
+                                          : lt.edge,
                                     ),
                                   ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    '$seenCount из $requiredCount',
-                                    style: TextStyle(color: lt.dim, fontSize: 12),
-                                  ),
-                                ],
-                                if (releaseSummary != null) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    releaseSummary,
-                                    style: TextStyle(color: lt.dim, fontSize: 12),
-                                  ),
-                                ],
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                if (video) ...[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final entry in statuses.entries)
-                        PressScale(
-                          child: Material(
-                            color: currentStatus == entry.key
-                                ? lt.accent
-                                : lt.surface,
-                            borderRadius: BorderRadius.circular(14),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: () =>
-                                  library.setStatus(widget.id, entry.key),
-                              borderRadius: BorderRadius.circular(14),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 9,
-                                ),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: currentStatus == entry.key
-                                        ? lt.accent
-                                        : lt.edge,
-                                  ),
-                                ),
-                                child: Text(
-                                  entry.value,
-                                  style: TextStyle(
-                                    color: currentStatus == entry.key
-                                        ? lt.darkInk
-                                        : lt.ink,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
+                                  child: Text(
+                                    tr(entry.value),
+                                    style: TextStyle(
+                                      color: currentStatus == entry.key
+                                          ? lt.darkInk
+                                          : lt.ink,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
+                      ],
+                    )
+                  : const SizedBox.shrink();
+
+              final hasLinks =
+                  (link is String && link.isNotEmpty) ||
+                  (title['CatalogUrl'] is String &&
+                      (title['CatalogUrl'] as String).isNotEmpty);
+
+              final linksWrap = Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (link is String && link.isNotEmpty)
+                    PressScale(
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                        label: Text(tr('Открыть ссылку')),
+                        onPressed: () => _launch(link),
+                      ),
+                    ),
+                  if (title['CatalogUrl'] is String &&
+                      (title['CatalogUrl'] as String).isNotEmpty)
+                    PressScale(
+                      child: TextButton(
+                        onPressed: () =>
+                            _launch(title['CatalogUrl'] as String),
+                        child: Text(tr('Карточка TVmaze')),
+                      ),
+                    ),
+                ],
+              );
+
+              final heroCard = Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  side: BorderSide(color: lt.edge),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      CachedPoster(
+                        url: title['Poster'] as String?,
+                        width: wide ? 88 : 76,
+                        height: wide ? 124 : 108,
+                        radius: 14,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title['Name'] as String? ?? '',
+                              style: TextStyle(
+                                color: lt.ink,
+                                fontSize: 22,
+                                height: 1.15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              [
+                                    title['Year'],
+                                    title['Collection'],
+                                    if (title['Kind'] case final String kind
+                                        when kind.isNotEmpty)
+                                      tr(kind),
+                                    if (title['WatchedDate'] is String &&
+                                        (title['WatchedDate'] as String)
+                                            .trim()
+                                            .isNotEmpty)
+                                      trWatchedDateBadge(
+                                        (title['WatchedDate'] as String).trim(),
+                                      ),
+                                  ]
+                                  .whereType<String>()
+                                  .where((s) => s.isNotEmpty)
+                                  .join(' · '),
+                              style: TextStyle(color: lt.dim, fontSize: 12.5),
+                            ),
+                            if (video &&
+                                (requiredCount > 0 ||
+                                    releaseSummary != null)) ...[
+                              if (requiredCount > 0) ...[
+                                const SizedBox(height: 10),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: LinearProgressIndicator(
+                                    value: seenCount / requiredCount,
+                                    minHeight: 6,
+                                    backgroundColor: lt.raised,
+                                    color: lt.accent,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  trCountOf(seenCount, requiredCount),
+                                  style: TextStyle(color: lt.dim, fontSize: 12),
+                                ),
+                              ],
+                              if (releaseSummary != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  releaseSummary,
+                                  style: TextStyle(color: lt.dim, fontSize: 12),
+                                ),
+                              ],
+                            ],
+                            if (wide && (video || hasLinks)) ...[
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (video) statusChips,
+                                  if (hasLinks) linksWrap,
+                                ],
+                              ),
+                            ],
+                          ],
                         ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                ],
-                PressScale(
-                  downScale: 0.99,
-                  child: Card(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18),
-                      side: BorderSide(color: lt.edge),
-                    ),
-                    child: ListTile(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
+                ),
+              );
+
+              final criteria = _draftCriteria;
+              final criteriaAvg = MobileLibrary.averageRatingCriteria(criteria);
+
+              final ratingCard = Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(color: lt.edge),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.star_rounded,
+                            size: 20,
+                            color: currentRating != null ? lt.accent : lt.dim,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 2,
+                              children: [
+                                Text(
+                                  tr('Оценка'),
+                                  style: TextStyle(
+                                    color: lt.ink,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  currentRating != null
+                                      ? '★ ${formatRating(currentRating)} / 10'
+                                      : tr('Не оценено'),
+                                  style: TextStyle(
+                                    color: currentRating != null
+                                        ? lt.accent
+                                        : lt.dim,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 72,
+                            child: TextField(
+                              controller: _ratingController,
+                              focusNode: _ratingFocus,
+                              textAlign: TextAlign.center,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              onChanged: _onRatingTextChanged,
+                              onSubmitted: (_) => _commitRatingText(),
+                              style: TextStyle(
+                                color: lt.ink,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: '0.0–10',
+                                fillColor: lt.raised,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (currentRating != null || criteria.isNotEmpty) ...[
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: tr('Убрать оценку'),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setState(() {
+                                _draftRating = null;
+                                _draftCriteria.clear();
+                                _ratingController.clear();
+                                _ratingDirty = true;
+                              }),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: lt.dim,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      leading: Icon(
-                        Icons.notifications_active_outlined,
-                        color: sequelDate != null ? lt.accent : lt.dim,
+                      Slider(
+                        value: currentRating ?? 0,
+                        min: 0,
+                        max: 10,
+                        divisions: 100,
+                        label: formatRating(currentRating ?? 0),
+                        onChanged: (v) => setState(() {
+                          final nextVal = (v * 10).round() / 10.0;
+                          _draftRating = nextVal;
+                          _ratingController.text = formatRating(nextVal);
+                          _ratingDirty = true;
+                        }),
                       ),
-                      title: Text(
-                        sequelDate != null
-                            ? 'Продолжение · ${formatShortDate(sequelDate)}'
-                            : 'Продолжение будет',
-                        style: TextStyle(
-                          color: lt.ink,
-                          fontWeight: FontWeight.w600,
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(
+                          () => _ratingCriteriaExpanded =
+                              !_ratingCriteriaExpanded,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  criteria.isEmpty
+                                      ? tr('Оценка по 5 критериям')
+                                      : trCriteriaHeader(
+                                          criteria.length,
+                                          kRatingCriteria.length,
+                                        ),
+                                  style: TextStyle(
+                                    color: lt.dim,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                _ratingCriteriaExpanded
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                size: 18,
+                                color: lt.dim,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      subtitle: Text(
-                        sequelDate != null
-                            ? sequelCountdownLabel(sequelDate)
-                            : 'Напомнить за 3 дня до выхода',
-                        style: TextStyle(
-                          color: sequelDate != null ? lt.accent : lt.dim,
-                          fontSize: 12,
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        child: !_ratingCriteriaExpanded
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Divider(height: 12, color: lt.edge),
+                                    for (final c in kRatingCriteria)
+                                      Builder(
+                                        builder: (context) {
+                                          final val = criteria[c.key];
+                                          return Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 74,
+                                                child: Text(
+                                                  tr(c.label),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: lt.dim,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: SliderTheme(
+                                                  data: SliderTheme.of(context)
+                                                      .copyWith(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 4,
+                                                            ),
+                                                      ),
+                                                  child: Slider(
+                                                    value: val ?? 0,
+                                                    min: 0,
+                                                    max: 10,
+                                                    divisions: 100,
+                                                    label: formatRating(val ?? 0),
+                                                    onChanged: (v) => setState(() {
+                                                      final rounded =
+                                                          (v * 10).round() / 10.0;
+                                                      _draftCriteria[c.key] =
+                                                          rounded;
+                                                      final avg =
+                                                          MobileLibrary.averageRatingCriteria(
+                                                            _draftCriteria,
+                                                          );
+                                                      _draftRating = avg;
+                                                      _ratingController.text =
+                                                          avg == null
+                                                          ? ''
+                                                          : formatRating(avg);
+                                                      _ratingDirty = true;
+                                                    }),
+                                                  ),
+                                                ),
+                                              ),
+                                              SizedBox(
+                                                width: 30,
+                                                child: Text(
+                                                  val != null
+                                                      ? formatRating(val)
+                                                      : '—',
+                                                  textAlign: TextAlign.right,
+                                                  style: TextStyle(
+                                                    color: val != null
+                                                        ? lt.ink
+                                                        : lt.quiet,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    fontFeatures: const [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              SizedBox(
+                                                width: 24,
+                                                child: val != null
+                                                    ? IconButton(
+                                                        tooltip: tr('Сбросить'),
+                                                        visualDensity:
+                                                            VisualDensity
+                                                                .compact,
+                                                        padding:
+                                                            EdgeInsets.zero,
+                                                        iconSize: 15,
+                                                        onPressed: () =>
+                                                            setState(() {
+                                                              _draftCriteria
+                                                                  .remove(
+                                                                    c.key,
+                                                                  );
+                                                              if (_draftCriteria
+                                                                  .isNotEmpty) {
+                                                                final avg =
+                                                                    MobileLibrary.averageRatingCriteria(
+                                                                      _draftCriteria,
+                                                                    );
+                                                                _draftRating =
+                                                                    avg;
+                                                                _ratingController
+                                                                        .text =
+                                                                    avg == null
+                                                                    ? ''
+                                                                    : formatRating(
+                                                                        avg,
+                                                                      );
+                                                              }
+                                                              _ratingDirty =
+                                                                  true;
+                                                            }),
+                                                        icon: Icon(
+                                                          Icons.close_rounded,
+                                                          color: lt.dim,
+                                                        ),
+                                                      )
+                                                    : null,
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    if (criteriaAvg != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: 4,
+                                          left: 2,
+                                        ),
+                                        child: Text(
+                                          trCriteriaAverage(
+                                            criteria.length,
+                                            formatRating(criteriaAvg),
+                                          ),
+                                          style: TextStyle(
+                                            color: lt.accent,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                      if (_ratingDirty) ...[
+                        Divider(height: 14, color: lt.edge),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        color: lt.accent,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      tr('Изменено'),
+                                      style: TextStyle(
+                                        color: lt.dim,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        minimumSize: const Size(0, 32),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                      ),
+                                      onPressed: () =>
+                                          _discardRatingDraft(title),
+                                      child: Text(tr('Отменить')),
+                                    ),
+                                    PressScale(
+                                      child: FilledButton(
+                                        style: FilledButton.styleFrom(
+                                          minimumSize: const Size(0, 32),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 6,
+                                          ),
+                                        ),
+                                        onPressed: () =>
+                                            _saveRatingDraft(context),
+                                        child: Text(tr('Сохранить')),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                      trailing: Icon(
-                        Icons.chevron_right_rounded,
-                        color: lt.quiet,
-                      ),
-                      onTap: () =>
-                          showSequelDateDialog(context, library, title),
-                    ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(height: 14),
-                Card(
+              );
+
+              final sequelCard = PressScale(
+                downScale: 0.99,
+                child: Card(
+                  clipBehavior: Clip.antiAlias,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
                     side: BorderSide(color: lt.edge),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Заметки',
-                          style: TextStyle(
-                            color: lt.ink,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => showSequelDateDialog(context, library, title),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.notifications_active_outlined,
+                            color: sequelDate != null ? lt.accent : lt.dim,
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _notesController,
-                          focusNode: _notesFocus,
-                          onChanged: _onNotesChanged,
-                          onEditingComplete: _commitNotes,
-                          minLines: 2,
-                          maxLines: 5,
-                          maxLength: 1000,
-                          decoration: InputDecoration(
-                            hintText: 'Заметки к тайтлу…',
-                            fillColor: lt.raised,
-                            counterText: '',
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  sequelDate != null
+                                      ? trSequelHeader(
+                                          formatShortDate(sequelDate),
+                                        )
+                                      : tr('Продолжение будет'),
+                                  style: TextStyle(
+                                    color: lt.ink,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  sequelDate != null
+                                      ? sequelCountdownLabel(sequelDate)
+                                      : tr('Напомнить за 3 дня до выхода'),
+                                  style: TextStyle(
+                                    color: sequelDate != null
+                                        ? lt.accent
+                                        : lt.dim,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                          Icon(Icons.chevron_right_rounded, color: lt.quiet),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-                if (video) ...[
-                  const SizedBox(height: 18),
+              );
+
+              final notesCard = Card(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(color: lt.edge),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              tr('Заметки'),
+                              style: TextStyle(
+                                color: lt.ink,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (_notesDirty)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 28),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 2,
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onPressed: () => _commitNotes(
+                                showToast: true,
+                                toastContext: context,
+                              ),
+                              child: Text(tr('Сохранить')),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _notesController,
+                        focusNode: _notesFocus,
+                        onChanged: _onNotesChanged,
+                        onEditingComplete: _commitNotes,
+                        minLines: wide ? 4 : 2,
+                        maxLines: wide ? 7 : 5,
+                        maxLength: 4000,
+                        decoration: InputDecoration(
+                          hintText: tr('Заметки к тайтлу…'),
+                          fillColor: lt.raised,
+                          counterText: '',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+
+              final episodesBody = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    'Эпизоды',
+                    tr('Эпизоды'),
                     style: TextStyle(
                       color: lt.ink,
-                      fontSize: 20,
+                      fontSize: wide ? 15 : 20,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 8),
                   if (picked == null) ...[
                     Text(
-                      'Привяжи каталог или задай количество серий.',
+                      tr('Привяжи каталог или задай количество серий.'),
                       style: TextStyle(color: lt.dim),
                     ),
                     const SizedBox(height: 10),
@@ -2221,62 +5180,79 @@ class _TitlePageState extends State<TitlePage> {
                         PressScale(
                           child: FilledButton.tonal(
                             onPressed: () => _edit(title, 'catalog'),
-                            child: const Text('Найти в каталоге'),
+                            child: Text(tr('Найти в каталоге')),
                           ),
                         ),
                         PressScale(
                           child: TextButton(
                             onPressed: () => _edit(title, 'manual'),
-                            child: const Text('Сезоны вручную'),
+                            child: Text(tr('Сезоны вручную')),
                           ),
                         ),
                       ],
                     ),
-                  ] else ...[
-                    DropdownButtonFormField<int>(
-                      key: ValueKey(season),
-                      initialValue: season,
-                      menuMaxHeight: 290,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Сезон'),
-                      items: [
+                  ] else if (desktop && season != null) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        tr('Сезон'),
+                        style: TextStyle(
+                          color: lt.dim,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    LettFrostedDropdown<int>(
+                      label: tr('Сезон'),
+                      expanded: true,
+                      maxMenuWidth: 520,
+                      selectedValue: season,
+                      selectedLabel: library.seasonLabel(title, season),
+                      options: [
                         for (final item in seasons)
-                          DropdownMenuItem(
+                          LettDropdownOption(
                             value: item,
-                            child: Text(
-                              library.seasonLabel(title, item),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            label: library.seasonLabel(title, item),
                           ),
                       ],
-                      onChanged: (value) => setState(() {
+                      onSelected: (value) => setState(() {
                         selectedSeason = value;
                         selectedEpisode = null;
                       }),
                     ),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(picked['Key']),
-                      initialValue: picked['Key'] as String,
-                      menuMaxHeight: 335,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Серия'),
-                      items: [
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        tr('Серия'),
+                        style: TextStyle(
+                          color: lt.dim,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    LettFrostedDropdown<String>(
+                      label: tr('Серия'),
+                      expanded: true,
+                      maxMenuWidth: 520,
+                      selectedValue: picked['Key'] as String,
+                      selectedLabel: [
+                        episodeLabel(picked),
+                        picked['Name'],
+                      ].whereType<String>().join(' · '),
+                      options: [
                         for (final item in available)
-                          DropdownMenuItem(
+                          LettDropdownOption(
                             value: item['Key'] as String,
-                            child: Text(
-                              [
-                                episodeLabel(item),
-                                item['Name'],
-                              ].whereType<String>().join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            label: [
+                              episodeLabel(item),
+                              item['Name'],
+                            ].whereType<String>().join(' · '),
                           ),
                       ],
-                      onChanged: (value) =>
+                      onSelected: (value) =>
                           setState(() => selectedEpisode = value),
                     ),
                     const SizedBox(height: 12),
@@ -2297,46 +5273,83 @@ class _TitlePageState extends State<TitlePage> {
                           showTopToast(
                             context,
                             seen
-                                ? 'Отметка снята.'
-                                : 'Отмечено: ${episodeLabel(picked)}.',
+                                ? tr('Отметка снята.')
+                                : trMarkedToast(episodeLabel(picked)),
                           );
                         },
                         icon: const Icon(Icons.check_rounded),
                         label: Text(
                           library.watched(widget.id, picked['Key'])
-                              ? 'Снять отметку'
-                              : 'Серия просмотрена',
+                              ? tr('Снять отметку')
+                              : tr('Серия просмотрена'),
                         ),
                       ),
                     ),
                   ],
                 ],
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    if (link is String && link.isNotEmpty)
-                      PressScale(
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                          label: const Text('Открыть ссылку'),
-                          onPressed: () => _launch(link),
-                        ),
+              );
+
+              final episodesSection = wide
+                  ? Card(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        side: BorderSide(color: lt.edge),
                       ),
-                    if (title['CatalogUrl'] is String &&
-                        (title['CatalogUrl'] as String).isNotEmpty)
-                      PressScale(
-                        child: TextButton(
-                          onPressed: () =>
-                              _launch(title['CatalogUrl'] as String),
-                          child: const Text('Карточка TVmaze'),
-                        ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: episodesBody,
                       ),
+                    )
+                  : episodesBody;
+
+              return ListView(
+                padding: desktop
+                    ? const EdgeInsets.fromLTRB(16, 6, 24, 28)
+                    : EdgeInsets.fromLTRB(
+                        kPageGutter,
+                        10 + HeaderInset.of(context),
+                        kPageGutter,
+                        28 + MediaQuery.paddingOf(context).bottom,
+                      ),
+                children: [
+                  heroCard,
+                  const SizedBox(height: 14),
+                  if (wide) ...[
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: ratingCard),
+                          const SizedBox(width: 14),
+                          Expanded(child: sequelCard),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (video)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: episodesSection),
+                          const SizedBox(width: 14),
+                          Expanded(child: notesCard),
+                        ],
+                      )
+                    else
+                      notesCard,
+                  ] else ...[
+                    if (video) ...[statusChips, const SizedBox(height: 14)],
+                    ratingCard,
+                    const SizedBox(height: 14),
+                    sequelCard,
+                    const SizedBox(height: 14),
+                    notesCard,
+                    if (video) ...[const SizedBox(height: 18), episodesSection],
+                    if (hasLinks) ...[const SizedBox(height: 12), linksWrap],
                   ],
-                ),
-              ],
-            ),
+                ],
+              );
+            },
           ),
         ),
       );
@@ -2348,7 +5361,7 @@ class _TitlePageState extends State<TitlePage> {
       await device.invokeMethod<void>('openUrl', address);
     } catch (_) {
       if (mounted) {
-        showTopToast(context, 'Не удалось открыть ссылку.', error: true);
+        showTopToast(context, tr('Не удалось открыть ссылку.'), error: true);
       }
     }
   }
@@ -2361,28 +5374,28 @@ class _TitlePageState extends State<TitlePage> {
         );
         if (found != null && mounted) {
           library.replaceTitle(found, matchEpisodes: true);
-          showTopToast(context, 'Список серий обновлён.');
+          showTopToast(context, tr('Список серий обновлён.'));
         }
       case 'edit':
         await showEditTitleSheet(context, library, title);
       case 'sequel':
         await showSequelDateDialog(context, library, title);
       case 'manual':
-        final result = await showDialog<List<int>>(
+        final result = await showDialog<({List<int> counts, int minutes})>(
           context: context,
           builder: (_) => const _ManualSeasonsDialog(),
         );
         if (result == null || !mounted) return;
         final episodes = <Fields>[
-          for (var index = 0; index < result.length; index++)
-            for (var number = 1; number <= result[index]; number++)
+          for (var index = 0; index < result.counts.length; index++)
+            for (var number = 1; number <= result.counts[index]; number++)
               {
                 'Key': 'manual:${index + 1}:$number',
                 'Season': index + 1,
                 'Number': number,
                 'Name': null,
                 'Date': null,
-                'Minutes': 0,
+                'Minutes': result.minutes,
               },
         ];
         library.replaceTitle({
@@ -2391,17 +5404,17 @@ class _TitlePageState extends State<TitlePage> {
           'WatchParts': const <Fields>[],
           'ManualEpisodes': true,
         }, matchEpisodes: true);
-        showTopToast(context, 'Сезоны сохранены.');
+        showTopToast(context, tr('Сезоны сохранены.'));
       case 'delete':
         final confirm = await showConfirmDialog(
           context,
-          title: 'Удалить «${title['Name']}»?',
-          confirmLabel: 'Удалить',
+          title: trDeleteTitleConfirm('${title['Name']}'),
+          confirmLabel: tr('Удалить'),
           destructive: true,
         );
         if (!confirm || !mounted) return;
         library.removeTitle(widget.id);
-        showTopToast(context, 'Тайтл удалён из очереди.');
+        showTopToast(context, tr('Тайтл удалён из очереди.'));
         Navigator.of(context).pop();
     }
   }
@@ -2416,11 +5429,13 @@ class _ManualSeasonsDialog extends StatefulWidget {
 
 class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
   final TextEditingController _controller = TextEditingController();
+  final TextEditingController _minutesController = TextEditingController();
   String? _error;
 
   @override
   void dispose() {
     _controller.dispose();
+    _minutesController.dispose();
     super.dispose();
   }
 
@@ -2433,11 +5448,21 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
     if (counts.any((count) => count < 1 || count > 1000) ||
         counts.fold(0, (a, b) => a + b) > 5000) {
       setState(
-        () => _error = 'Укажи от 1 до 1000 серий на сезон и до 5000 всего.',
+        () => _error = tr('Укажи от 1 до 1000 серий на сезон и до 5000 всего.'),
       );
       return;
     }
-    Navigator.of(context).pop(counts);
+    final rawMinutes = _minutesController.text.trim();
+    var minutes = 0;
+    if (rawMinutes.isNotEmpty) {
+      final parsed = int.tryParse(rawMinutes);
+      if (parsed == null || parsed < 0 || parsed > 600) {
+        setState(() => _error = tr('Укажи от 0 до 600 минут на серию.'));
+        return;
+      }
+      minutes = parsed;
+    }
+    Navigator.of(context).pop((counts: counts, minutes: minutes));
   }
 
   @override
@@ -2445,7 +5470,7 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
     final lt = context.lt;
     return AlertDialog(
       backgroundColor: lt.surface,
-      title: Text('Сезоны вручную', style: TextStyle(color: lt.ink)),
+      title: Text(tr('Сезоны вручную'), style: TextStyle(color: lt.ink)),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2454,7 +5479,7 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Text(
-                'Количество серий в каждом сезоне через запятую, например 12, 24.',
+                tr('Количество серий в каждом сезоне через запятую, например 12, 24.'),
                 style: TextStyle(color: lt.dim, fontSize: 13),
               ),
             ),
@@ -2464,7 +5489,18 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
               keyboardType: TextInputType.text,
               onSubmitted: (_) => _save(),
               decoration: InputDecoration(
-                labelText: 'Серии по сезонам',
+                labelText: tr('Серии по сезонам'),
+                fillColor: lt.raised,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _minutesController,
+              keyboardType: TextInputType.number,
+              onSubmitted: (_) => _save(),
+              decoration: InputDecoration(
+                labelText: tr('Минут на серию (необязательно)'),
+                hintText: tr('Например 24'),
                 fillColor: lt.raised,
               ),
             ),
@@ -2478,10 +5514,13 @@ class _ManualSeasonsDialogState extends State<_ManualSeasonsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Отмена'),
+          child: Text(tr('Отмена')),
         ),
         PressScale(
-          child: FilledButton(onPressed: _save, child: const Text('Сохранить')),
+          child: FilledButton(
+            onPressed: _save,
+            child: Text(tr('Сохранить')),
+          ),
         ),
       ],
     );
@@ -2508,46 +5547,6 @@ Widget _heading(BuildContext context, String name, String caption) {
   );
 }
 
-Widget _choices(
-  BuildContext context,
-  String label,
-  String selected,
-  List<String> options,
-  ValueChanged<String> onChange,
-) {
-  final lt = context.lt;
-  return PopupMenuButton<String>(
-    tooltip: label,
-    onSelected: onChange,
-    itemBuilder: (_) => options
-        .map((name) => PopupMenuItem(value: name, child: Text(name)))
-        .toList(),
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: lt.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: lt.edge),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            selected,
-            style: TextStyle(
-              color: lt.ink,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const SizedBox(width: 4),
-          Icon(Icons.expand_more_rounded, size: 17, color: lt.dim),
-        ],
-      ),
-    ),
-  );
-}
-
 Widget _metric(BuildContext context, String count, String label) {
   final lt = context.lt;
   return Expanded(
@@ -2561,14 +5560,16 @@ Widget _metric(BuildContext context, String count, String label) {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              count,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: lt.ink,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                count,
+                maxLines: 1,
+                style: TextStyle(
+                  color: lt.ink,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const SizedBox(height: 2),
@@ -2644,16 +5645,16 @@ class _BridgePageState extends State<BridgePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Подключить мост?'),
+        title: Text(tr('Подключить мост?')),
         content: Text(offer.server.toString()),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Подключить'),
+            child: Text(tr('Подключить')),
           ),
         ],
       ),
@@ -2674,7 +5675,7 @@ class _BridgePageState extends State<BridgePage> {
     final offer = await showDialog<(String, String)>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Подключить по коду'),
+        title: Text(tr('Подключить по коду')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2683,7 +5684,7 @@ class _BridgePageState extends State<BridgePage> {
                 initialValue: server,
                 onChanged: (value) => server = value,
                 keyboardType: TextInputType.url,
-                decoration: const InputDecoration(labelText: 'Адрес сервера'),
+                decoration: InputDecoration(labelText: tr('Адрес сервера')),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -2691,7 +5692,7 @@ class _BridgePageState extends State<BridgePage> {
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 maxLength: 6,
-                decoration: const InputDecoration(labelText: 'Код с ПК'),
+                decoration: InputDecoration(labelText: tr('Код с ПК')),
               ),
             ],
           ),
@@ -2699,11 +5700,11 @@ class _BridgePageState extends State<BridgePage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, (server, code)),
-            child: const Text('Подключить'),
+            child: Text(tr('Подключить')),
           ),
         ],
       ),
@@ -2724,7 +5725,7 @@ class _BridgePageState extends State<BridgePage> {
       remoteAddress.text = widget.library.remoteAddress;
       key.text = widget.library.key;
       if (widget.library.syncError == null) {
-        showTopToast(context, 'Синхронизировано.');
+        showTopToast(context, tr('Синхронизировано.'));
       }
     } on FormatException catch (error) {
       if (mounted) setState(() => formError = error.message);
@@ -2745,7 +5746,7 @@ class _BridgePageState extends State<BridgePage> {
   Widget build(BuildContext context) => Scaffold(
     body: ScrolledHeaderColumn(
       header: (scrolled) =>
-          LettSubpageHeader(title: 'Мост LettList', scrolled: scrolled),
+          LettSubpageHeader(title: tr('Мост LettList'), scrolled: scrolled),
       body: Builder(
         builder: (context) => ListenableBuilder(
           listenable: widget.library,
@@ -2754,9 +5755,9 @@ class _BridgePageState extends State<BridgePage> {
             final library = widget.library;
             return ListView(
               padding: EdgeInsets.fromLTRB(
-                17,
+                kPageGutter,
                 12 + HeaderInset.of(context),
-                17,
+                kPageGutter,
                 18 + MediaQuery.paddingOf(context).bottom,
               ),
               children: [
@@ -2770,7 +5771,7 @@ class _BridgePageState extends State<BridgePage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Подключись по QR-коду, коду с ПК или введи адрес и ключ моста.',
+                  tr('Подключись по QR-коду, коду с ПК или введи адрес и ключ моста.'),
                   style: TextStyle(color: lt.dim),
                 ),
                 const SizedBox(height: 13),
@@ -2781,19 +5782,19 @@ class _BridgePageState extends State<BridgePage> {
                     OutlinedButton.icon(
                       onPressed: pairing || library.busy ? null : _scanQr,
                       icon: const Icon(Icons.qr_code_scanner_rounded),
-                      label: const Text('Сканировать QR-код'),
+                      label: Text(tr('Сканировать QR-код')),
                     ),
                     OutlinedButton.icon(
                       onPressed: pairing || library.busy ? null : _enterCode,
                       icon: const Icon(Icons.pin_outlined),
-                      label: const Text('Подключить по коду'),
+                      label: Text(tr('Подключить по коду')),
                     ),
                     OutlinedButton.icon(
                       onPressed: pairing || library.busy
                           ? null
                           : () => openLettHubPage(context, library),
                       icon: const Icon(Icons.hub_outlined),
-                      label: const Text('Войти через LettID'),
+                      label: Text(tr('Войти через LettID')),
                     ),
                   ],
                 ),
@@ -2801,8 +5802,8 @@ class _BridgePageState extends State<BridgePage> {
                 TextField(
                   controller: address,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Адрес моста',
+                  decoration: InputDecoration(
+                    labelText: tr('Адрес моста'),
                     hintText: 'http://192.168.1.20:4535',
                   ),
                 ),
@@ -2810,8 +5811,8 @@ class _BridgePageState extends State<BridgePage> {
                 TextField(
                   controller: remoteAddress,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Удалённый адрес (необязательно)',
+                  decoration: InputDecoration(
+                    labelText: tr('Удалённый адрес (необязательно)'),
                   ),
                 ),
                 const SizedBox(height: 9),
@@ -2821,9 +5822,9 @@ class _BridgePageState extends State<BridgePage> {
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: InputDecoration(
-                    labelText: 'Ключ моста',
+                    labelText: tr('Ключ моста'),
                     suffixIcon: IconButton(
-                      tooltip: hidden ? 'Показать ключ' : 'Скрыть ключ',
+                      tooltip: hidden ? tr('Показать ключ') : tr('Скрыть ключ'),
                       onPressed: () => setState(() => hidden = !hidden),
                       icon: Icon(
                         hidden
@@ -2848,7 +5849,7 @@ class _BridgePageState extends State<BridgePage> {
                               );
                               if (context.mounted &&
                                   library.syncError == null) {
-                                showTopToast(context, 'Синхронизировано.');
+                                showTopToast(context, tr('Синхронизировано.'));
                               }
                             } on FormatException catch (error) {
                               if (mounted) {
@@ -2858,7 +5859,7 @@ class _BridgePageState extends State<BridgePage> {
                           },
                     icon: const Icon(Icons.sync_rounded),
                     label: Text(
-                      library.connected ? 'Синхронизировать' : 'Подключить',
+                      library.connected ? tr('Синхронизировать') : tr('Подключить'),
                     ),
                   ),
                 ),
@@ -2875,7 +5876,7 @@ class _BridgePageState extends State<BridgePage> {
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Text(
-                      'Синхронизировано · ${formatDate(date)}',
+                      trSyncAtDate(formatDate(date)),
                       style: TextStyle(color: lt.dim),
                     ),
                   ),
@@ -2887,9 +5888,9 @@ class _BridgePageState extends State<BridgePage> {
                       key.clear();
                       address.clear();
                       remoteAddress.clear();
-                      showTopToast(context, 'Мост отключён.');
+                      showTopToast(context, tr('Мост отключён.'));
                     },
-                    child: const Text('Отключить мост'),
+                    child: Text(tr('Отключить мост')),
                   ),
                 ],
               ],
@@ -2914,6 +5915,15 @@ String formatDate(DateTime value) {
   return '${two(value.day)}.${two(value.month)}  ${two(value.hour)}:${two(value.minute)}';
 }
 
+bool _isTaskCoverUrl(String value) {
+  final trimmed = value.trim();
+  if (LocalImageStore.isLocalUri(trimmed)) return true;
+  final url = Uri.tryParse(trimmed);
+  return url != null &&
+      (url.scheme == 'https' || url.scheme == 'http') &&
+      url.host.isNotEmpty;
+}
+
 class TaskEditor extends StatefulWidget {
   const TaskEditor({required this.task, super.key});
   final Fields? task;
@@ -2926,6 +5936,9 @@ class _TaskEditorState extends State<TaskEditor> {
   late final name = TextEditingController(
     text: widget.task?['Name'] as String?,
   );
+  late final cover = TextEditingController(
+    text: widget.task?['CoverUrl'] as String?,
+  );
   late DateTime? due = (widget.task?['Due'] as int? ?? 0) == 0
       ? null
       : fromTicks(widget.task!['Due'] as int);
@@ -2934,6 +5947,7 @@ class _TaskEditorState extends State<TaskEditor> {
   @override
   void dispose() {
     name.dispose();
+    cover.dispose();
     super.dispose();
   }
 
@@ -2963,123 +5977,391 @@ class _TaskEditorState extends State<TaskEditor> {
     );
   }
 
+  Future<void> _pickBannerFile() async {
+    final bytes = await LocalImageStore.pickImageBytes();
+    if (bytes == null || !mounted) return;
+    final savedUri = await LocalImageStore.saveBytes(bytes, bucket: 'banners');
+    if (!mounted) return;
+    if (savedUri == null) {
+      setState(
+        () => error = tr('Поддерживаются PNG, JPEG, WebP или BMP до 10 МБ.'),
+      );
+      return;
+    }
+    cover.text = savedUri;
+    setState(() => error = null);
+  }
+
+  Future<void> _pasteBannerClipboard() async {
+    final bytes = await LocalImageStore.readClipboardImageBytes();
+    if (bytes != null) {
+      final savedUri = await LocalImageStore.saveBytes(bytes, bucket: 'banners');
+      if (!mounted) return;
+      if (savedUri != null) {
+        cover.text = savedUri;
+        setState(() => error = null);
+        return;
+      }
+    }
+    final clip = await Clipboard.getData('text/plain');
+    final text = clip?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (_isTaskCoverUrl(text)) {
+      cover.text = text;
+      setState(() => error = null);
+      return;
+    }
+    setState(() => error = tr('В буфере нет изображения или ссылки http(s)://.'));
+  }
+
+  void _save() {
+    if (name.text.trim().isEmpty) {
+      setState(() => error = tr('Введите название дела.'));
+      return;
+    }
+    final coverUrl = cover.text.trim();
+    if (coverUrl.isNotEmpty && !_isTaskCoverUrl(coverUrl)) {
+      setState(() {
+        error = tr('Введите ссылку на изображение с https:// или http://.');
+      });
+      return;
+    }
+    final task = <String, dynamic>{
+      ...?widget.task,
+      'Id': widget.task?['Id'] ?? id(),
+      'Name': name.text.trim(),
+      'Done': widget.task?['Done'] ?? false,
+      'Due': due == null ? 0 : ticks(due!),
+      'FocusMinutes': widget.task?['FocusMinutes'] ?? 25,
+      if (coverUrl.isNotEmpty) 'CoverUrl': coverUrl,
+    };
+    if (coverUrl.isEmpty) task.remove('CoverUrl');
+    Navigator.pop(context, task);
+  }
+
+  Widget _fieldLabel(LettTheme lt, String label) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      label,
+      style: TextStyle(
+        color: lt.dim,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+
+  InputDecoration _compactInput(LettTheme lt, String hint) => InputDecoration(
+    hintText: hint,
+    filled: true,
+    fillColor: lt.raised,
+    isDense: true,
+    counterText: '',
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: lt.edge),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: lt.edge),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: lt.accent, width: 1.4),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final lt = context.lt;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        19,
-        14,
-        19,
-        18 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: lt.edge,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              widget.task == null ? 'Новое дело' : 'Изменить дело',
-              style: TextStyle(
-                color: lt.ink,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: name,
-              maxLength: 256,
-              decoration: InputDecoration(
-                labelText: 'Название',
-                fillColor: lt.raised,
-              ),
-            ),
-            const SizedBox(height: 6),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                Icons.notifications_outlined,
-                color: due != null ? lt.accent : lt.dim,
-              ),
-              title: Text(
-                due == null ? 'Назначить напоминание' : formatDate(due!),
-                style: TextStyle(color: lt.ink, fontWeight: FontWeight.w600),
-              ),
-              onTap: _pickDate,
-              trailing: due == null
-                  ? null
-                  : IconButton(
-                      tooltip: 'Очистить напоминание',
-                      onPressed: () => setState(() => due = null),
-                      icon: Icon(Icons.close_rounded, color: lt.dim),
+    final desktop = DesktopScope.isDesktop(context);
+    final coverUrl = cover.text.trim();
+    final hasValidBanner = coverUrl.isNotEmpty && _isTaskCoverUrl(coverUrl);
+    return CallbackShortcuts(
+      bindings: desktop
+          ? {
+              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                  () {
+                    if (FocusManager.instance.primaryFocus?.context?.widget
+                        is! EditableText) {
+                      unawaited(_pasteBannerClipboard());
+                    }
+                  },
+            }
+          : const {},
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 24 : kPageGutter,
+          desktop ? 20 : 14,
+          desktop ? 24 : kPageGutter,
+          18 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!desktop) ...[
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: lt.edge,
+                      borderRadius: BorderRadius.circular(999),
                     ),
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _presetChip(
-                  context,
-                  'Через час',
-                  () => setState(
-                    () => due = DateTime.now().add(const Duration(hours: 1)),
                   ),
                 ),
-                _presetChip(context, 'Завтра в 09:00', () {
-                  final now = DateTime.now();
-                  setState(
-                    () => due = DateTime(now.year, now.month, now.day + 1, 9),
-                  );
-                }),
-                _presetChip(
-                  context,
-                  'Без напоминания',
-                  () => setState(() => due = null),
-                ),
+                const SizedBox(height: 12),
               ],
-            ),
-            if (error case final err?) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.task == null ? tr('Новое дело') : tr('Изменить дело'),
+                      style: TextStyle(
+                        color: lt.ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  PressScale(
+                    child: IconButton(
+                      tooltip: tr('Закрыть'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.pop(context),
+                      icon: Icon(Icons.close_rounded, color: lt.dim, size: 20),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (desktop) ...[
+                _fieldLabel(lt, tr('Название')),
+                TextField(
+                  controller: name,
+                  maxLength: 256,
+                  decoration: _compactInput(lt, tr('Что нужно сделать?')),
+                ),
+              ] else
+                TextField(
+                  controller: name,
+                  maxLength: 256,
+                  decoration: InputDecoration(
+                    labelText: tr('Название'),
+                    fillColor: lt.raised,
+                  ),
+                ),
+              const SizedBox(height: 12),
+              if (hasValidBanner) ...[
+                TaskBannerImage(
+                  url: coverUrl,
+                  height: 88,
+                  topRadius: 14,
+                  bottomRadius: 14,
+                  fadeIntoSurface: false,
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (desktop) ...[
+                _fieldLabel(lt, tr('Баннер')),
+                TextField(
+                  controller: cover,
+                  keyboardType: TextInputType.url,
+                  maxLength: 2048,
+                  onChanged: (_) => setState(() => error = null),
+                  style: TextStyle(color: lt.ink, fontSize: 13),
+                  decoration: _compactInput(
+                    lt,
+                    tr('Ссылка на обложку (необязательно)'),
+                  ),
+                ),
+              ] else
+                TextField(
+                  controller: cover,
+                  keyboardType: TextInputType.url,
+                  maxLength: 2048,
+                  onChanged: (_) => setState(() => error = null),
+                  decoration: InputDecoration(
+                    labelText: tr('Ссылка на обложку (необязательно)'),
+                    hintText: 'https://example.com/image.jpg',
+                    counterText: '',
+                  ),
+                ),
               const SizedBox(height: 8),
-              Text(err, style: TextStyle(color: lt.error)),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  PressScale(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        shape: const StadiumBorder(),
+                        textStyle: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: _pickBannerFile,
+                      child: Text(tr('Выбрать файл…')),
+                    ),
+                  ),
+                  if (desktop)
+                    PressScale(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          shape: const StadiumBorder(),
+                          textStyle: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        onPressed: _pasteBannerClipboard,
+                        child: Text(tr('Вставить')),
+                      ),
+                    ),
+                  if (coverUrl.isNotEmpty)
+                    PressScale(
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 32),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          textStyle: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        onPressed: () {
+                          cover.clear();
+                          setState(() => error = null);
+                        },
+                        child: Text(tr('Убрать')),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.notifications_outlined,
+                  color: due != null ? lt.accent : lt.dim,
+                ),
+                title: Text(
+                  due == null ? tr('Назначить напоминание') : formatDate(due!),
+                  style: TextStyle(color: lt.ink, fontWeight: FontWeight.w600),
+                ),
+                onTap: _pickDate,
+                trailing: due == null
+                    ? null
+                    : IconButton(
+                        tooltip: tr('Очистить напоминание'),
+                        onPressed: () => setState(() => due = null),
+                        icon: Icon(Icons.close_rounded, color: lt.dim),
+                      ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _presetChip(
+                    context,
+                    tr('Через час'),
+                    () => setState(
+                      () => due = DateTime.now().add(const Duration(hours: 1)),
+                    ),
+                  ),
+                  _presetChip(context, tr('Завтра в 09:00'), () {
+                    final now = DateTime.now();
+                    setState(
+                      () => due = DateTime(now.year, now.month, now.day + 1, 9),
+                    );
+                  }),
+                  _presetChip(
+                    context,
+                    tr('Без напоминания'),
+                    () => setState(() => due = null),
+                  ),
+                ],
+              ),
+              if (error case final err?) ...[
+                const SizedBox(height: 8),
+                Text(err, style: TextStyle(color: lt.error)),
+              ],
+              const SizedBox(height: 16),
+              if (desktop)
+                Row(
+                  children: [
+                    if (widget.task != null)
+                      TextButton(
+                        onPressed: () => Navigator.pop(
+                          context,
+                          <String, dynamic>{'removed': true},
+                        ),
+                        child: Text(
+                          tr('Удалить'),
+                          style: TextStyle(color: lt.error),
+                        ),
+                      ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(tr('Отмена')),
+                    ),
+                    const SizedBox(width: 8),
+                    PressScale(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 11,
+                          ),
+                        ),
+                        onPressed: _save,
+                        icon: const Icon(Icons.check_rounded, size: 17),
+                        label: Text(tr('Сохранить')),
+                      ),
+                    ),
+                  ],
+                )
+              else ...[
+                PressScale(
+                  child: FilledButton(
+                    onPressed: _save,
+                    child: Text(tr('Сохранить')),
+                  ),
+                ),
+                if (widget.task != null)
+                  TextButton(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      <String, dynamic>{'removed': true},
+                    ),
+                    child: Text(
+                      tr('Удалить дело'),
+                      style: TextStyle(color: lt.error),
+                    ),
+                  ),
+              ],
             ],
-            const SizedBox(height: 14),
-            PressScale(
-              child: FilledButton(
-                onPressed: () {
-                  if (name.text.trim().isEmpty) {
-                    setState(() => error = 'Введи название дела.');
-                    return;
-                  }
-                  Navigator.pop(context, <String, dynamic>{
-                    'Id': widget.task?['Id'] ?? id(),
-                    'Name': name.text.trim(),
-                    'Done': widget.task?['Done'] ?? false,
-                    'Due': due == null ? 0 : ticks(due!),
-                    'FocusMinutes': widget.task?['FocusMinutes'] ?? 25,
-                  });
-                },
-                child: const Text('Сохранить'),
-              ),
-            ),
-            if (widget.task != null)
-              TextButton(
-                onPressed: () =>
-                    Navigator.pop(context, <String, dynamic>{'removed': true}),
-                child: Text('Удалить дело', style: TextStyle(color: lt.error)),
-              ),
-          ],
+          ),
         ),
       ),
     );

@@ -6,10 +6,483 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
+import 'local_images.dart';
 import 'poster_cache.dart';
 import 'profile_section.dart';
 import 'themes.dart';
 import 'updates.dart';
+
+/// Carries desktop shell context (layout mode and shell-level navigation
+/// callbacks) down to adaptive screens, headers, and modals.
+class DesktopScope extends InheritedWidget {
+  const DesktopScope({
+    required this.enabled,
+    required super.child,
+    this.onOpenSignIn,
+    this.onOpenSettings,
+    super.key,
+  });
+
+  final bool enabled;
+  final VoidCallback? onOpenSignIn;
+  final VoidCallback? onOpenSettings;
+
+  static DesktopScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DesktopScope>();
+
+  static bool isDesktop(BuildContext context) =>
+      maybeOf(context)?.enabled ?? false;
+
+  @override
+  bool updateShouldNotify(DesktopScope oldWidget) =>
+      enabled != oldWidget.enabled ||
+      onOpenSignIn != oldWidget.onOpenSignIn ||
+      onOpenSettings != oldWidget.onOpenSettings;
+}
+
+/// Единая стеклянная подложка с GPU-размытием (`BackdropFilter` + `RepaintBoundary`)
+/// для меню окна, поповера LettID и контекстных меню.
+class FrostedSurface extends StatelessWidget {
+  const FrostedSurface({
+    required this.child,
+    this.radius = 18,
+    this.tintColor,
+    this.borderColor,
+    this.shadows,
+    super.key,
+  });
+
+  static const double menuRadius = 16;
+
+  static List<BoxShadow> menuShadows(LettTheme lt) => [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: lt.isLight ? 0.16 : 0.42),
+      blurRadius: 24,
+      offset: const Offset(0, 8),
+    ),
+  ];
+
+  final Widget child;
+  final double radius;
+  final Color? tintColor;
+  final Color? borderColor;
+  final List<BoxShadow>? shadows;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    final bg = tintColor ?? lt.surface.withValues(alpha: 0.88);
+    final edge = borderColor ?? lt.edge;
+    final shape = BorderRadius.circular(radius);
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: shape, boxShadow: shadows),
+        child: ClipRRect(
+          borderRadius: shape,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: shape,
+                border: Border.all(color: edge),
+              ),
+              child: Material(type: MaterialType.transparency, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows a centered rounded dialog on desktop and a bottom sheet on mobile,
+/// propagating [DesktopScope] across root-navigator routes.
+Future<T?> showAdaptiveModal<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  double maxWidth = 460,
+}) {
+  final scope = DesktopScope.maybeOf(context);
+  final lt = context.lt;
+  if (scope?.enabled == true) {
+    return showDialog<T>(
+      context: context,
+      useRootNavigator: true,
+      barrierColor: Colors.black.withValues(alpha: 0.34),
+      builder: (dialogContext) {
+        final maxHeight = MediaQuery.sizeOf(dialogContext).height * 0.86;
+        return DesktopScope(
+          enabled: true,
+          onOpenSignIn: scope?.onOpenSignIn,
+          onOpenSettings: scope?.onOpenSettings,
+          child: Dialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 24,
+            ),
+            child: FrostedSurface(
+              radius: 20,
+              shadows: FrostedSurface.menuShadows(lt),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: maxWidth,
+                  maxHeight: maxHeight,
+                ),
+                child: builder(dialogContext),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: lt.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    constraints: BoxConstraints(maxWidth: maxWidth),
+    builder: builder,
+  );
+}
+
+class DesktopMenuAction<T> {
+  const DesktopMenuAction({
+    required this.value,
+    required this.label,
+    this.icon,
+    this.destructive = false,
+    this.checked = false,
+    this.dividerBefore = false,
+  });
+
+  final T value;
+  final String label;
+  final IconData? icon;
+  final bool destructive;
+  final bool checked;
+  final bool dividerBefore;
+}
+
+/// Displays a frosted glass context menu anchored at [globalPosition],
+/// clamped inside the window viewport.
+Future<T?> showDesktopContextMenu<T>(
+  BuildContext context,
+  Offset globalPosition,
+  List<DesktopMenuAction<T>> items, {
+  double minWidth = 204,
+  double maxWidth = 264,
+  double maxHeight = 340,
+}) {
+  if (items.isEmpty) return Future<T?>.value();
+  final scope = DesktopScope.maybeOf(context);
+  return showGeneralDialog<T>(
+    context: context,
+    useRootNavigator: true,
+    barrierDismissible: true,
+    barrierLabel: tr('Закрыть меню'),
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 110),
+    pageBuilder: (menuContext, _, _) {
+      final lt = menuContext.lt;
+      final content = CustomSingleChildLayout(
+        delegate: _ContextMenuLayoutDelegate(globalPosition),
+        child: Material(
+          type: MaterialType.transparency,
+          child: FrostedSurface(
+            radius: FrostedSurface.menuRadius,
+            shadows: FrostedSurface.menuShadows(lt),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: minWidth,
+                maxWidth: maxWidth,
+                maxHeight: maxHeight,
+              ),
+              child: IntrinsicWidth(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < items.length; i++) ...[
+                        if (items[i].dividerBefore && i > 0)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            child: Divider(height: 1, color: lt.edge),
+                          ),
+                        _ContextMenuRow<T>(
+                          item: items[i],
+                          onSelect: () =>
+                              Navigator.pop(menuContext, items[i].value),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      if (scope == null) return content;
+      return DesktopScope(
+        enabled: scope.enabled,
+        onOpenSignIn: scope.onOpenSignIn,
+        onOpenSettings: scope.onOpenSettings,
+        child: content,
+      );
+    },
+    transitionBuilder: (_, animation, _, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
+class LettDropdownOption<T> {
+  const LettDropdownOption({required this.value, required this.label});
+
+  final T value;
+  final String label;
+}
+
+/// Unified frosted dropdown trigger + scrollable `FrostedSurface` popup menu.
+class LettFrostedDropdown<T> extends StatelessWidget {
+  const LettFrostedDropdown({
+    required this.label,
+    required this.selectedLabel,
+    required this.selectedValue,
+    required this.options,
+    required this.onSelected,
+    this.expanded = false,
+    this.minMenuWidth = 180,
+    this.maxMenuWidth = 320,
+    super.key,
+  });
+
+  final String label;
+  final String selectedLabel;
+  final T? selectedValue;
+  final List<LettDropdownOption<T>> options;
+  final ValueChanged<T> onSelected;
+  final bool expanded;
+  final double minMenuWidth;
+  final double maxMenuWidth;
+
+  Future<void> _open(BuildContext anchorContext) async {
+    if (options.isEmpty) return;
+    final box = anchorContext.findRenderObject() as RenderBox?;
+    final origin = box != null
+        ? box.localToGlobal(Offset(0, box.size.height + 6))
+        : Offset.zero;
+    final width = box != null
+        ? box.size.width.clamp(minMenuWidth, maxMenuWidth)
+        : minMenuWidth;
+    final picked = await showDesktopContextMenu<T>(
+      anchorContext,
+      origin,
+      [
+        for (final item in options)
+          DesktopMenuAction<T>(
+            value: item.value,
+            label: item.label,
+            checked: item.value == selectedValue,
+          ),
+      ],
+      minWidth: width,
+      maxWidth: maxMenuWidth,
+      maxHeight: 340,
+    );
+    if (picked != null) {
+      onSelected(picked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    return Tooltip(
+      message: label,
+      child: PressScale(
+        child: Builder(
+          builder: (anchorContext) => Material(
+            color: lt.surface,
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => unawaited(_open(anchorContext)),
+              borderRadius: BorderRadius.circular(14),
+              hoverColor: lt.hover,
+              child: Container(
+                width: expanded ? double.infinity : null,
+                padding: EdgeInsets.symmetric(
+                  horizontal: expanded ? 16 : 12,
+                  vertical: expanded ? 12 : 8,
+                ),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: lt.edge),
+                ),
+                child: Row(
+                  mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+                  children: [
+                    if (expanded)
+                      Expanded(
+                        child: Text(
+                          selectedLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: lt.ink,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        selectedLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: lt.ink,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    Icon(Icons.expand_more_rounded, size: 17, color: lt.dim),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ContextMenuLayoutDelegate extends SingleChildLayoutDelegate {
+  const _ContextMenuLayoutDelegate(this.anchor);
+
+  final Offset anchor;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(
+        Size(
+          (constraints.maxWidth - 16).clamp(120.0, double.infinity),
+          (constraints.maxHeight - 16).clamp(120.0, double.infinity),
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    const margin = 8.0;
+    var dx = anchor.dx;
+    var dy = anchor.dy;
+    if (dx + childSize.width > size.width - margin) {
+      dx = anchor.dx - childSize.width;
+    }
+    if (dy + childSize.height > size.height - margin) {
+      dy = anchor.dy - childSize.height;
+    }
+    final maxX = (size.width - childSize.width - margin).clamp(
+      margin,
+      double.infinity,
+    );
+    final maxY = (size.height - childSize.height - margin).clamp(
+      margin,
+      double.infinity,
+    );
+    return Offset(dx.clamp(margin, maxX), dy.clamp(margin, maxY));
+  }
+
+  @override
+  bool shouldRelayout(_ContextMenuLayoutDelegate oldDelegate) =>
+      oldDelegate.anchor != anchor;
+}
+
+class _ContextMenuRow<T> extends StatelessWidget {
+  const _ContextMenuRow({required this.item, required this.onSelect});
+
+  final DesktopMenuAction<T> item;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    final fg = item.destructive ? lt.error : lt.ink;
+    final iconColor = item.destructive
+        ? lt.error
+        : (item.checked ? lt.accent : lt.dim);
+    return PressScale(
+      downScale: 0.98,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onSelect,
+          borderRadius: BorderRadius.circular(10),
+          hoverColor: item.destructive
+              ? lt.error.withValues(alpha: 0.14)
+              : lt.hover,
+          child: SizedBox(
+            height: 34,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                children: [
+                  if (item.icon != null) ...[
+                    Icon(item.icon, size: 16, color: iconColor),
+                    const SizedBox(width: 9),
+                  ],
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (item.checked) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.check_rounded, size: 15, color: lt.accent),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Wraps any child with a subtle tactile press-scale animation without
 /// competing in the gesture arena.
@@ -20,6 +493,16 @@ class PressScale extends StatefulWidget {
     this.enabled = true,
     super.key,
   });
+
+  static const double menuRadius = 16;
+
+  static List<BoxShadow> menuShadows(LettTheme lt) => [
+    BoxShadow(
+      color: Colors.black.withValues(alpha: lt.isLight ? 0.16 : 0.42),
+      blurRadius: 24,
+      offset: const Offset(0, 8),
+    ),
+  ];
 
   final Widget child;
   final double downScale;
@@ -79,7 +562,7 @@ class LettListTabs extends StatelessWidget {
     final indicator = Color.lerp(theme.raised, theme.ink, 0.08)!;
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.symmetric(horizontal: 16),
+      minimum: const EdgeInsets.symmetric(horizontal: kPageGutter),
       child: Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Material(
@@ -135,7 +618,7 @@ class LettListTabs extends StatelessWidget {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            label,
+                            tr(label),
                             maxLines: 1,
                             softWrap: false,
                             style: TextStyle(
@@ -347,10 +830,7 @@ String sequelCountdownLabel(DateTime when) {
   final today = DateTime(now.year, now.month, now.day);
   final target = DateTime(when.year, when.month, when.day);
   final days = target.difference(today).inDays;
-  if (days > 1) return 'через $days дн.';
-  if (days == 1) return 'завтра';
-  if (days == 0) return 'сегодня';
-  return 'уже вышло';
+  return trSequelDaysLeft(days);
 }
 
 String formatShortDate(DateTime value) {
@@ -380,22 +860,20 @@ Future<bool> showConfirmDialog(
   BuildContext context, {
   required String title,
   String? message,
-  String confirmLabel = 'Подтвердить',
+  String? confirmLabel,
   bool destructive = false,
 }) async {
   final lt = context.lt;
+  final desktop = DesktopScope.isDesktop(context);
+  final resolvedConfirmLabel = confirmLabel ?? tr('Подтвердить');
   final result = await showDialog<bool>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      backgroundColor: lt.surface,
-      title: Text(title, style: TextStyle(color: lt.ink)),
-      content: message == null
-          ? null
-          : Text(message, style: TextStyle(color: lt.dim)),
-      actions: [
+    barrierColor: desktop ? Colors.black.withValues(alpha: 0.34) : null,
+    builder: (dialogContext) {
+      final buttons = <Widget>[
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Отмена'),
+          child: Text(tr('Отмена')),
         ),
         PressScale(
           child: FilledButton(
@@ -406,13 +884,80 @@ Future<bool> showConfirmDialog(
                   )
                 : null,
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(confirmLabel),
+            child: Text(resolvedConfirmLabel),
           ),
         ),
-      ],
-    ),
+      ];
+      if (desktop) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          child: FrostedSurface(
+            radius: 20,
+            shadows: FrostedSurface.menuShadows(lt),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: lt.ink,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (message != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        message,
+                        style: TextStyle(color: lt.dim, fontSize: 13.5),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        buttons[0],
+                        const SizedBox(width: 8),
+                        buttons[1],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      return AlertDialog(
+        backgroundColor: lt.surface,
+        title: Text(title, style: TextStyle(color: lt.ink)),
+        content: message == null
+            ? null
+            : Text(message, style: TextStyle(color: lt.dim)),
+        actions: buttons,
+      );
+    },
   );
   return result ?? false;
+}
+
+class LettSectionLabel extends StatelessWidget {
+  const LettSectionLabel(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: kTextInset, vertical: 8),
+    child: Text(title.toUpperCase(), style: context.lt.sectionLabelStyle),
+  );
 }
 
 class MoreMenu extends StatelessWidget {
@@ -425,115 +970,207 @@ class MoreMenu extends StatelessWidget {
   final MobileLibrary library;
   final VoidCallback onOpenBridge;
 
-  @override
-  Widget build(BuildContext context) {
-    final lt = context.lt;
-    final profileSubtitle = library.hubConnected
-        ? (library.profileName.isNotEmpty
-              ? library.profileName
-              : (library.profileHandle.isNotEmpty
-                    ? '@${library.profileHandle}'
-                    : 'Подключено'))
-        : 'Войти';
-    final actions = <(IconData, String, String?, VoidCallback)>[
-      (
-        Icons.person_outline_rounded,
-        'Профиль',
-        profileSubtitle,
-        () => Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) =>
-                ProfilePage(library: library, onOpenBridge: onOpenBridge),
-          ),
-        ),
-      ),
-      (
-        Icons.palette_outlined,
-        'Темы',
-        themeById(library.themeId).name,
-        () => Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => ThemesPage(library: library)),
-        ),
-      ),
-      (
-        Icons.system_update_rounded,
-        'Обновления',
-        null,
-        () => Navigator.of(context)
-            .push<void>(MaterialPageRoute(builder: (_) => const UpdatesPage())),
-      ),
+  Future<void> _showLanguagePicker(BuildContext context) {
+    final options = <(String, String)>[
+      ('ru', 'Русский'),
+      ('en', 'English'),
+      ('system', tr('Системный')),
     ];
-    final avatar = library.profileAvatarBytes;
-    final profileLabel = library.profileName.isNotEmpty
-        ? library.profileName
-        : (library.profileHandle.isNotEmpty ? library.profileHandle : 'LL');
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        17,
-        8 + MediaQuery.paddingOf(context).top,
-        17,
-        18,
-      ),
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text('ЕЩЁ', style: lt.sectionLabelStyle),
-        ),
-        const SizedBox(height: 10),
-        Material(
-          color: lt.surface,
-          borderRadius: BorderRadius.circular(28),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (final (icon, label, subtitle, open) in actions)
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                  leading: label == 'Профиль' && avatar != null
-                      ? CircleAvatar(
-                          radius: 13,
-                          backgroundImage: MemoryImage(avatar),
-                        )
-                      : label == 'Профиль' && library.hubConnected
-                      ? Container(
-                          width: 26,
-                          height: 26,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [lt.raised, lt.accent],
-                            ),
-                          ),
-                          child: Text(
-                            profileInitials(profileLabel),
-                            style: TextStyle(
-                              color: lt.darkInk,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        )
-                      : Icon(icon, size: 22, color: lt.dim),
-                  title: Text(label),
-                  subtitle: subtitle == null
-                      ? null
-                      : Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                  trailing: Icon(Icons.chevron_right_rounded, color: lt.dim),
-                  onTap: open,
+    return showAdaptiveModal<void>(
+      context,
+      maxWidth: 420,
+      builder: (sheetContext) {
+        final lt = sheetContext.lt;
+        final desktop = DesktopScope.isDesktop(sheetContext);
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(16, desktop ? 18 : 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!desktop) ...[
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: lt.edge,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    tr('Язык'),
+                    style: TextStyle(
+                      color: lt.ink,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-            ],
+                const SizedBox(height: 6),
+                for (final (code, label) in options)
+                  PressScale(
+                    downScale: 0.99,
+                    child: ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      title: Text(
+                        label,
+                        style: TextStyle(
+                          color: lt.ink,
+                          fontWeight: library.language == code
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      trailing: library.language == code
+                          ? Icon(Icons.check_rounded, color: lt.accent)
+                          : null,
+                      onTap: () {
+                        library.setLanguage(code);
+                        Navigator.pop(sheetContext);
+                      },
+                    ),
+                  ),
+              ],
+            ),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: library,
+    builder: (context, _) {
+      final lt = context.lt;
+      final profileSubtitle = library.hubConnected
+          ? (library.profileName.isNotEmpty
+                ? library.profileName
+                : (library.profileHandle.isNotEmpty
+                      ? '@${library.profileHandle}'
+                      : tr('Подключено')))
+          : tr('Войти');
+      final actions =
+          <(bool, IconData, String, String?, VoidCallback)>[
+            (
+              true,
+              Icons.person_outline_rounded,
+              tr('Профиль'),
+              profileSubtitle,
+              () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      ProfilePage(library: library, onOpenBridge: onOpenBridge),
+                ),
+              ),
+            ),
+            (
+              false,
+              Icons.palette_outlined,
+              tr('Темы'),
+              tr(themeById(library.themeId).name),
+              () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => ThemesPage(library: library)),
+              ),
+            ),
+            (
+              false,
+              Icons.language_rounded,
+              tr('Язык'),
+              trLanguageModeName(library.language),
+              () => unawaited(_showLanguagePicker(context)),
+            ),
+            (
+              false,
+              Icons.system_update_rounded,
+              tr('Обновления'),
+              null,
+              () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => const UpdatesPage()),
+              ),
+            ),
+          ];
+      final avatar = library.profileAvatarBytes;
+      final profileLabel = library.profileName.isNotEmpty
+          ? library.profileName
+          : (library.profileHandle.isNotEmpty ? library.profileHandle : 'LL');
+      return ListView(
+        padding: EdgeInsets.fromLTRB(
+          kPageGutter,
+          8 + MediaQuery.paddingOf(context).top,
+          kPageGutter,
+          18,
+        ),
+        children: [
+          LettSectionLabel(tr('Ещё')),
+          Material(
+            color: lt.surface,
+            borderRadius: BorderRadius.circular(28),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (final (isProfile, icon, label, subtitle, open) in actions)
+                  ListTile(
+                    minTileHeight: 64,
+                    leading: isProfile && avatar != null
+                        ? CircleAvatar(
+                            radius: 13,
+                            backgroundImage: MemoryImage(avatar),
+                          )
+                        : isProfile && library.hubConnected
+                        ? Container(
+                            width: 26,
+                            height: 26,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [lt.raised, lt.accent],
+                              ),
+                            ),
+                            child: Text(
+                              profileInitials(profileLabel),
+                              style: TextStyle(
+                                color: lt.darkInk,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          )
+                        : Icon(icon, size: 22, color: lt.dim),
+                    title: Text(label),
+                    subtitle: subtitle == null
+                        ? null
+                        : Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: lt.dim),
+                    onTap: open,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class ThemesPage extends StatefulWidget {
@@ -579,15 +1216,15 @@ class _ThemesPageState extends State<ThemesPage> {
       return Scaffold(
         body: ScrolledHeaderColumn(
           header: (scrolled) =>
-              LettSubpageHeader(title: 'Темы', scrolled: scrolled),
+              LettSubpageHeader(title: tr('Темы'), scrolled: scrolled),
           body: Builder(
             builder: (context) => CustomScrollView(
               slivers: [
                 SliverPadding(
                   padding: EdgeInsets.fromLTRB(
-                    17,
+                    kPageGutter,
                     10 + HeaderInset.of(context),
-                    17,
+                    kPageGutter,
                     0,
                   ),
                   sliver: grid(0, previewCount),
@@ -595,8 +1232,12 @@ class _ThemesPageState extends State<ThemesPage> {
                 if (extraCount > 0) ...[
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Center(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: kPageGutter,
+                        vertical: 12,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
                         child: OutlinedButton.icon(
                           onPressed: () => setState(() => _showAll = !_showAll),
                           icon: Icon(
@@ -604,14 +1245,16 @@ class _ThemesPageState extends State<ThemesPage> {
                                 ? Icons.keyboard_arrow_up_rounded
                                 : Icons.keyboard_arrow_down_rounded,
                           ),
-                          label: Text(_showAll ? 'Свернуть' : 'Все темы'),
+                          label: Text(_showAll ? tr('Свернуть') : tr('Все темы')),
                         ),
                       ),
                     ),
                   ),
                   if (_showAll)
                     SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 17),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: kPageGutter,
+                      ),
                       sliver: grid(previewCount, extraCount),
                     ),
                 ],
@@ -720,7 +1363,7 @@ class _ThemePreviewCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        preset.name,
+                        tr(preset.name),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -761,7 +1404,9 @@ Future<void> showSequelDateDialog(
     if (picked == null) {
       library.setSequelDate(titleId, 0);
       if (sheetContext.mounted) Navigator.pop(sheetContext);
-      if (context.mounted) showTopToast(context, 'Дата продолжения убрана.');
+      if (context.mounted) {
+        showTopToast(context, tr('Дата продолжения убрана.'));
+      }
       return;
     }
     final local = DateTime(picked.year, picked.month, picked.day, 10);
@@ -771,26 +1416,22 @@ Future<void> showSequelDateDialog(
     if (context.mounted) {
       showTopToast(
         context,
-        'Напоминание о продолжении: ${formatShortDate(local)}.',
+        trReminderAboutSequel(formatShortDate(local)),
       );
     }
   }
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: context.lt.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
+  await showAdaptiveModal<void>(
+    context,
+    maxWidth: 460,
     builder: (sheetContext) {
       final lt = sheetContext.lt;
+      final desktop = DesktopScope.isDesktop(sheetContext);
       final now = DateTime.now();
-      return Padding(
+      return SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           20,
-          14,
+          desktop ? 20 : 14,
           20,
           20 + MediaQuery.viewInsetsOf(sheetContext).bottom,
         ),
@@ -798,19 +1439,21 @@ Future<void> showSequelDateDialog(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: lt.edge,
-                  borderRadius: BorderRadius.circular(999),
+            if (!desktop) ...[
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: lt.edge,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
+              const SizedBox(height: 14),
+            ],
             Text(
-              'Продолжение тайтла',
+              tr('Продолжение тайтла'),
               style: TextStyle(
                 color: lt.ink,
                 fontSize: 21,
@@ -830,7 +1473,7 @@ Future<void> showSequelDateDialog(
             ),
             const SizedBox(height: 4),
             Text(
-              'Укажите дату выхода продолжения — приложение напомнит за 3 дня до неё.',
+              tr('Укажите дату выхода продолжения — приложение напомнит за 3 дня до неё.'),
               style: TextStyle(color: lt.dim, fontSize: 13),
             ),
             if (currentDate != null) ...[
@@ -873,13 +1516,13 @@ Future<void> showSequelDateDialog(
               children: [
                 _quickPill(
                   sheetContext,
-                  label: 'Через неделю',
+                  label: tr('Через неделю'),
                   onTap: () =>
                       applyDate(sheetContext, now.add(const Duration(days: 7))),
                 ),
                 _quickPill(
                   sheetContext,
-                  label: 'Через месяц',
+                  label: tr('Через месяц'),
                   onTap: () => applyDate(
                     sheetContext,
                     DateTime(now.year, now.month + 1, now.day),
@@ -887,7 +1530,7 @@ Future<void> showSequelDateDialog(
                 ),
                 _quickPill(
                   sheetContext,
-                  label: 'Через 3 месяца',
+                  label: tr('Через 3 месяца'),
                   onTap: () => applyDate(
                     sheetContext,
                     DateTime(now.year, now.month + 3, now.day),
@@ -895,7 +1538,7 @@ Future<void> showSequelDateDialog(
                 ),
                 _quickPill(
                   sheetContext,
-                  label: 'Выбрать дату…',
+                  label: tr('Выбрать дату…'),
                   emphasized: true,
                   icon: Icons.calendar_today_rounded,
                   onTap: () async {
@@ -920,7 +1563,7 @@ Future<void> showSequelDateDialog(
                 if (currentDate != null)
                   _quickPill(
                     sheetContext,
-                    label: 'Убрать дату',
+                    label: tr('Убрать дату'),
                     destructive: true,
                     onTap: () => applyDate(sheetContext, null),
                   ),
@@ -992,14 +1635,9 @@ Future<Fields?> showEditTitleSheet(
   Fields? title, {
   String? defaultCollection,
 }) async {
-  final saved = await showModalBottomSheet<Fields>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: context.lt.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
+  final saved = await showAdaptiveModal<Fields>(
+    context,
+    maxWidth: 480,
     builder: (_) =>
         _EditTitleSheet(title: title, defaultCollection: defaultCollection),
   );
@@ -1008,23 +1646,84 @@ Future<Fields?> showEditTitleSheet(
   if (context.mounted) {
     showTopToast(
       context,
-      title == null ? 'Запись добавлена.' : 'Карточка обновлена.',
+      title == null ? tr('Запись добавлена.') : tr('Карточка обновлена.'),
     );
   }
   return saved;
 }
 
+Future<Fields?> showAddWatchedTitleSheet(
+  BuildContext context,
+  MobileLibrary library,
+) async {
+  final saved = await showAdaptiveModal<Fields>(
+    context,
+    maxWidth: 500,
+    builder: (_) => _EditTitleSheet(
+      library: library,
+      defaultCollection: 'просмотренное',
+      retroactiveWatched: true,
+    ),
+  );
+  if (saved == null) return null;
+  final retroEpisodes = (saved['_retroEpisodes'] as int?) ?? 0;
+  final retroMinutes = (saved['_retroMinutes'] as int?) ?? 0;
+  final countInStats = saved['_retroCountInStats'] == true;
+  final clean = Map<String, dynamic>.of(saved)
+    ..remove('_retroEpisodes')
+    ..remove('_retroMinutes')
+    ..remove('_retroCountInStats');
+  library.putTitleWithStatus(clean, 'done');
+  if (countInStats && (retroEpisodes > 0 || retroMinutes > 0)) {
+    final at = parseWatchedDate(clean['WatchedDate'] as String?) ?? DateTime.now();
+    library.recordRetroactiveWatch(
+      title: clean,
+      at: at,
+      episodesCount: retroEpisodes,
+      totalMinutes: retroMinutes,
+      populateEpisodes: true,
+    );
+  } else if (retroEpisodes > 0) {
+    library.populateRetroactiveEpisodes(
+      title: clean,
+      episodesCount: retroEpisodes,
+      totalMinutes: retroMinutes,
+      notify: true,
+    );
+  }
+  if (context.mounted) {
+    showTopToast(context, tr('Просмотренный тайтл добавлен.'));
+  }
+  return clean;
+}
+
 class _EditTitleSheet extends StatefulWidget {
-  const _EditTitleSheet({this.title, this.defaultCollection});
+  const _EditTitleSheet({
+    this.title,
+    this.library,
+    this.defaultCollection,
+    this.retroactiveWatched = false,
+  });
 
   final Fields? title;
+  final MobileLibrary? library;
   final String? defaultCollection;
+  final bool retroactiveWatched;
 
   @override
   State<_EditTitleSheet> createState() => _EditTitleSheetState();
 }
 
 class _EditTitleSheetState extends State<_EditTitleSheet> {
+  static const List<String> _kinds = [
+    'Аниме',
+    'Анимация',
+    'Сериал',
+    'Фильм',
+    'Манга',
+    'Ранобэ',
+  ];
+
   late final TextEditingController _name = TextEditingController(
     text: widget.title?['Name'] as String? ?? '',
   );
@@ -1040,9 +1739,32 @@ class _EditTitleSheetState extends State<_EditTitleSheet> {
         widget.defaultCollection ??
         '',
   );
+  late final TextEditingController _watchedDate = TextEditingController(
+    text: widget.title?['WatchedDate'] as String? ?? '',
+  );
+  late final TextEditingController _rating = TextEditingController(
+    text: () {
+      final raw = widget.title?['Rating'];
+      if (raw is! num || raw.isNaN || !raw.isFinite) return '';
+      return formatRating(raw.toDouble());
+    }(),
+  );
   late final TextEditingController _notes = TextEditingController(
     text: widget.title?['Notes'] as String? ?? '',
   );
+  late final TextEditingController _episodesCount = TextEditingController();
+  late final TextEditingController _totalMinutes = TextEditingController();
+  bool _countInStats = true;
+  bool _autofilling = false;
+  String? _autofillNote;
+  String? _autofillYear;
+  int? _autofillCatalogId;
+  String? _autofillCatalogUrl;
+  late String _kind = () {
+    final k = widget.title?['Kind'] as String?;
+    if (k != null && _kinds.contains(k)) return k;
+    return 'Аниме';
+  }();
   String? _error;
 
   @override
@@ -1051,6 +1773,10 @@ class _EditTitleSheetState extends State<_EditTitleSheet> {
     _poster.dispose();
     _source.dispose();
     _collection.dispose();
+    _watchedDate.dispose();
+    _rating.dispose();
+    _episodesCount.dispose();
+    _totalMinutes.dispose();
     _notes.dispose();
     super.dispose();
   }
@@ -1060,176 +1786,683 @@ class _EditTitleSheetState extends State<_EditTitleSheet> {
     final poster = _poster.text.trim();
     final source = _source.text.trim();
     final collection = _collection.text.trim();
+    final watchedDate = _watchedDate.text.trim();
+    final rawRating = _rating.text.trim().replaceAll(',', '.');
     final notes = _notes.text.trim();
 
     if (name.isEmpty) {
-      setState(() => _error = 'Введи название тайтла.');
+      setState(() => _error = tr('Введи название тайтла.'));
       return;
     }
-    if (poster.isNotEmpty && !_isValidHttpUrl(poster)) {
+    if (poster.isNotEmpty &&
+        !_isValidHttpUrl(poster) &&
+        !LocalImageStore.isLocalUri(poster)) {
       setState(
-        () => _error = 'Обложка должна быть ссылкой http:// или https://.',
+        () => _error = tr(
+          'Обложка должна быть ссылкой http(s):// или локальным файлом.',
+        ),
       );
       return;
     }
     if (source.isNotEmpty && !_isValidHttpUrl(source)) {
       setState(
-        () => _error = 'Ссылка на страницу должна быть http:// или https://.',
+        () => _error = tr(
+          'Ссылка на страницу должна быть http:// или https://.',
+        ),
       );
       return;
     }
+    double? parsedRating;
+    if (rawRating.isNotEmpty) {
+      final value = double.tryParse(rawRating);
+      if (value == null ||
+          value.isNaN ||
+          !value.isFinite ||
+          value < 0 ||
+          value > 10) {
+        setState(
+          () => _error = tr('Оценка должна быть числом от 0 до 10.'),
+        );
+        return;
+      }
+      parsedRating = (value * 10).round() / 10.0;
+    }
+
+    var retroEpisodes = 0;
+    var retroMinutes = 0;
+    if (widget.retroactiveWatched) {
+      final rawEp = _episodesCount.text.trim();
+      final rawMin = _totalMinutes.text.trim();
+      if (rawEp.isNotEmpty) {
+        final v = int.tryParse(rawEp);
+        if (v == null || v < 0 || v > 10000) {
+          setState(() => _error = tr('Укажи корректное число серий.'));
+          return;
+        }
+        retroEpisodes = v;
+      }
+      if (rawMin.isNotEmpty) {
+        final v = int.tryParse(rawMin);
+        if (v == null || v < 0 || v > 500000) {
+          setState(() => _error = tr('Укажи корректное число минут.'));
+          return;
+        }
+        retroMinutes = v;
+      }
+    }
 
     final base = widget.title ?? newTitle(name);
-    Navigator.pop(context, <String, dynamic>{
+    final result = <String, dynamic>{
       ...base,
       'Name': name,
+      'Kind': widget.retroactiveWatched || widget.title == null
+          ? _kind
+          : (base['Kind'] ?? _kind),
+      if (_autofillYear != null &&
+          ((base['Year'] as String?)?.trim().isEmpty ?? true))
+        'Year': _autofillYear,
+      if (_autofillCatalogId != null &&
+          ((base['CatalogId'] as num?)?.toInt() ?? 0) == 0)
+        'CatalogId': _autofillCatalogId,
+      if (_autofillCatalogUrl != null &&
+          ((base['CatalogUrl'] as String?)?.trim().isEmpty ?? true))
+        'CatalogUrl': _autofillCatalogUrl,
       'Poster': poster.isEmpty ? null : poster,
       'SourceUrl': source.isEmpty ? null : source,
       'Collection': collection.isEmpty ? null : collection,
+      'WatchedDate': watchedDate.isEmpty ? null : watchedDate,
       'Notes': notes.isEmpty ? null : notes,
-    });
+      if (widget.retroactiveWatched) '_retroEpisodes': retroEpisodes,
+      if (widget.retroactiveWatched) '_retroMinutes': retroMinutes,
+      if (widget.retroactiveWatched) '_retroCountInStats': _countInStats,
+    };
+    if (parsedRating == null) {
+      result.remove('Rating');
+    } else {
+      result['Rating'] = parsedRating;
+    }
+    Navigator.pop(context, result);
   }
+
+  Future<void> _pickWatchedDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: DateTime(1990),
+      lastDate: now,
+    );
+    if (picked == null || !mounted) return;
+    final dd = picked.day.toString().padLeft(2, '0');
+    final mm = picked.month.toString().padLeft(2, '0');
+    _watchedDate.text = '$dd.$mm.${picked.year}';
+    setState(() => _error = null);
+  }
+
+  Future<void> _pickPosterFile() async {
+    final bytes = await LocalImageStore.pickImageBytes();
+    if (bytes == null || !mounted) return;
+    final savedUri = await LocalImageStore.saveBytes(bytes, bucket: 'covers');
+    if (!mounted) return;
+    if (savedUri == null) {
+      setState(
+        () => _error = tr('Поддерживаются PNG, JPEG, WebP или BMP до 10 МБ.'),
+      );
+      return;
+    }
+    _poster.text = savedUri;
+    setState(() => _error = null);
+  }
+
+  Future<void> _pastePosterClipboard() async {
+    final bytes = await LocalImageStore.readClipboardImageBytes();
+    if (bytes != null) {
+      final savedUri = await LocalImageStore.saveBytes(bytes, bucket: 'covers');
+      if (!mounted) return;
+      if (savedUri != null) {
+        _poster.text = savedUri;
+        setState(() => _error = null);
+        return;
+      }
+    }
+    final clip = await Clipboard.getData('text/plain');
+    final text = clip?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (_isValidHttpUrl(text)) {
+      _poster.text = text;
+      setState(() => _error = null);
+      return;
+    }
+    setState(
+      () => _error = tr('В буфере нет изображения или ссылки http(s)://.'),
+    );
+  }
+
+  Future<void> _autofillFromCatalog() async {
+    final lib = widget.library;
+    if (lib == null || _autofilling) return;
+    final name = _name.text.trim();
+    if (name.length < 2) {
+      setState(() => _autofillNote = tr('Сначала введи название тайтла.'));
+      return;
+    }
+    setState(() {
+      _autofilling = true;
+      _autofillNote = null;
+      _error = null;
+    });
+    try {
+      final res = await lib.lookupCatalogMetadata(name, kind: _kind);
+      if (!mounted) return;
+      if (res == null) {
+        setState(
+          () => _autofillNote = tr(
+            'Ничего не нашлось — проверь название или заполни вручную.',
+          ),
+        );
+        return;
+      }
+      if (_poster.text.trim().isEmpty && res.poster != null) {
+        _poster.text = res.poster!;
+      }
+      if (_source.text.trim().isEmpty && res.catalogUrl != null) {
+        _source.text = res.catalogUrl!;
+      }
+      if (res.episodes > 0) {
+        _episodesCount.text = '${res.episodes}';
+        if (res.durationMinutes > 0) {
+          _totalMinutes.text = '${res.episodes * res.durationMinutes}';
+        }
+      }
+      _autofillYear = res.year;
+      _autofillCatalogId = res.catalogId;
+      _autofillCatalogUrl = res.catalogUrl;
+      final totalMins = res.episodes * res.durationMinutes;
+      setState(() {
+        _autofillNote = trAutofillFound(
+          res.source,
+          res.name,
+          res.episodes,
+          totalMins,
+        );
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _autofillNote = tr('Каталог временно недоступен.'));
+      }
+    } finally {
+      if (mounted) setState(() => _autofilling = false);
+    }
+  }
+
+  Widget _fieldLabel(LettTheme lt, String label) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      label,
+      style: TextStyle(
+        color: lt.dim,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+
+  InputDecoration _compactInput(LettTheme lt, String hint) => InputDecoration(
+    hintText: hint,
+    filled: true,
+    fillColor: lt.raised,
+    isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: lt.edge),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: lt.edge),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide(color: lt.accent, width: 1.4),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final lt = context.lt;
+    final desktop = DesktopScope.isDesktop(context);
     final previewUrl = _poster.text.trim();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        14,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SingleChildScrollView(
+    final hasValidPoster =
+        _isValidHttpUrl(previewUrl) || LocalImageStore.isLocalUri(previewUrl);
+    return CallbackShortcuts(
+      bindings: desktop
+          ? {
+              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                  () {
+                    if (FocusManager.instance.primaryFocus?.context?.widget
+                        is! EditableText) {
+                      unawaited(_pastePosterClipboard());
+                    }
+                  },
+            }
+          : const {},
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          desktop ? 24 : 20,
+          desktop ? 18 : 14,
+          desktop ? 24 : 20,
+          18 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: lt.edge,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              widget.title == null ? 'Новая запись' : 'Редактировать тайтл',
-              style: TextStyle(
-                color: lt.ink,
-                fontSize: 21,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                CachedPoster(
-                  url: _isValidHttpUrl(previewUrl) ? previewUrl : null,
-                  width: 48,
-                  height: 64,
-                  radius: 10,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Предпросмотр обложки',
-                        style: TextStyle(
-                          color: lt.ink,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        previewUrl.isEmpty
-                            ? 'Вставьте прямую ссылку на изображение'
-                            : 'Обновляется по мере ввода ссылки',
-                        style: TextStyle(color: lt.dim, fontSize: 12),
-                      ),
-                    ],
+            if (!desktop) ...[
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: lt.edge,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                if (previewUrl.isNotEmpty)
-                  PressScale(
-                    child: TextButton(
-                      onPressed: () {
-                        _poster.clear();
-                        setState(() => _error = null);
-                      },
-                      child: const Text('Убрать'),
+              ),
+              const SizedBox(height: 12),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.retroactiveWatched
+                        ? tr('Просмотренный тайтл')
+                        : (widget.title == null
+                              ? tr('Новая запись')
+                              : tr('Редактировать тайтл')),
+                    style: TextStyle(
+                      color: lt.ink,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                ),
+                PressScale(
+                  child: IconButton(
+                    tooltip: tr('Закрыть'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close_rounded, color: lt.dim, size: 20),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _name,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Название',
-                fillColor: lt.raised,
-              ),
-            ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _poster,
-              keyboardType: TextInputType.url,
-              onChanged: (_) => setState(() => _error = null),
-              decoration: InputDecoration(
-                labelText: 'Обложка (ссылка http(s)://)',
-                fillColor: lt.raised,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _source,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(
-                labelText: 'Ссылка на страницу',
-                fillColor: lt.raised,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _collection,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                labelText: 'Подборка',
-                fillColor: lt.raised,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _notes,
-              minLines: 2,
-              maxLines: 4,
-              maxLength: 1000,
-              decoration: InputDecoration(
-                labelText: 'Заметки',
-                hintText: 'Заметки к тайтлу…',
-                fillColor: lt.raised,
-                counterText: '',
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _fieldLabel(lt, tr('Название')),
+                    TextField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: _compactInput(lt, tr('Название тайтла')),
+                    ),
+                    if (widget.retroactiveWatched &&
+                        widget.library != null) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: PressScale(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 34),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              shape: const StadiumBorder(),
+                              textStyle: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            onPressed: _autofilling
+                                ? null
+                                : _autofillFromCatalog,
+                            icon: _autofilling
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 16,
+                                  ),
+                            label: Text(tr('Заполнить автоматически')),
+                          ),
+                        ),
+                      ),
+                      if (_autofillNote != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          _autofillNote!,
+                          style: TextStyle(color: lt.dim, fontSize: 12),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 10),
+                    _fieldLabel(lt, tr('Обложка')),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        CachedPoster(
+                          url: hasValidPoster ? previewUrl : null,
+                          width: 48,
+                          height: 66,
+                          radius: 10,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextField(
+                                controller: _poster,
+                                keyboardType: TextInputType.url,
+                                onChanged: (_) => setState(() => _error = null),
+                                style: TextStyle(color: lt.ink, fontSize: 13),
+                                decoration: _compactInput(
+                                  lt,
+                                  tr('Ссылка https://... или локальный файл'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  PressScale(
+                                    child: OutlinedButton(
+                                      style: OutlinedButton.styleFrom(
+                                        minimumSize: const Size(0, 32),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 6,
+                                        ),
+                                        shape: const StadiumBorder(),
+                                        textStyle: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      onPressed: _pickPosterFile,
+                                      child: Text(tr('Выбрать файл…')),
+                                    ),
+                                  ),
+                                  if (desktop)
+                                    PressScale(
+                                      child: OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          minimumSize: const Size(0, 32),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 6,
+                                          ),
+                                          shape: const StadiumBorder(),
+                                          textStyle: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        onPressed: _pastePosterClipboard,
+                                        child: Text(tr('Вставить')),
+                                      ),
+                                    ),
+                                  if (previewUrl.isNotEmpty)
+                                    PressScale(
+                                      child: TextButton(
+                                        style: TextButton.styleFrom(
+                                          minimumSize: const Size(0, 32),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          textStyle: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        onPressed: () {
+                                          _poster.clear();
+                                          setState(() => _error = null);
+                                        },
+                                        child: Text(tr('Убрать')),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _fieldLabel(lt, tr('Ссылка на страницу')),
+                    TextField(
+                      controller: _source,
+                      keyboardType: TextInputType.url,
+                      decoration: _compactInput(lt, 'https://...'),
+                    ),
+                    const SizedBox(height: 10),
+                    _fieldLabel(lt, tr('Подборка')),
+                    TextField(
+                      controller: _collection,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: _compactInput(lt, tr('Например: очередь')),
+                    ),
+                    if (widget.retroactiveWatched || widget.title == null) ...[
+                      const SizedBox(height: 10),
+                      _fieldLabel(lt, tr('Тип')),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final kind in _kinds)
+                            ChoiceChip(
+                              label: Text(tr(kind)),
+                              selected: _kind == kind,
+                              onSelected: (selected) {
+                                if (selected) setState(() => _kind = kind);
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (widget.retroactiveWatched || widget.title != null) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _fieldLabel(lt, tr('Дата просмотра')),
+                                TextField(
+                                  controller: _watchedDate,
+                                  decoration:
+                                      _compactInput(
+                                        lt,
+                                        tr('15.12.2026 или до марта 2019'),
+                                      ).copyWith(
+                                        suffixIcon: IconButton(
+                                          tooltip: tr('Выбрать дату'),
+                                          onPressed: _pickWatchedDate,
+                                          icon: Icon(
+                                            Icons.calendar_today_rounded,
+                                            size: 16,
+                                            color: lt.dim,
+                                          ),
+                                        ),
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            flex: 2,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _fieldLabel(lt, tr('Оценка (0–10)')),
+                                TextField(
+                                  controller: _rating,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  onChanged: (_) =>
+                                      setState(() => _error = null),
+                                  decoration: _compactInput(
+                                    lt,
+                                    tr('Например 8.5'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (widget.retroactiveWatched) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _fieldLabel(lt, tr('Серии (необязательно)')),
+                                TextField(
+                                  controller: _episodesCount,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) =>
+                                      setState(() => _error = null),
+                                  decoration: _compactInput(
+                                    lt,
+                                    tr('Например 12'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _fieldLabel(
+                                  lt,
+                                  tr('Минуты всего (необязательно)'),
+                                ),
+                                TextField(
+                                  controller: _totalMinutes,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) =>
+                                      setState(() => _error = null),
+                                  decoration: _compactInput(
+                                    lt,
+                                    tr('Например 288'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () =>
+                            setState(() => _countInStats = !_countInStats),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: Checkbox(
+                                  value: _countInStats,
+                                  onChanged: (v) =>
+                                      setState(() => _countInStats = v == true),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  tr('Зачесть в статистику на дату просмотра'),
+                                  style: TextStyle(color: lt.dim, fontSize: 12.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    _fieldLabel(lt, tr('Заметки')),
+                    TextField(
+                      controller: _notes,
+                      minLines: 2,
+                      maxLines: 3,
+                      maxLength: 4000,
+                      decoration: _compactInput(
+                        lt,
+                        tr('Заметки к тайтлу…'),
+                      ).copyWith(counterText: ''),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (_error case final err?) ...[
               const SizedBox(height: 8),
               Text(err, style: TextStyle(color: lt.error, fontSize: 13)),
             ],
-            const SizedBox(height: 14),
-            PressScale(
-              child: FilledButton(
-                onPressed: _save,
-                child: const Text('Сохранить'),
-              ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr('Отмена')),
+                ),
+                const SizedBox(width: 8),
+                PressScale(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 11,
+                      ),
+                    ),
+                    onPressed: _save,
+                    icon: const Icon(Icons.check_rounded, size: 17),
+                    label: Text(tr('Сохранить')),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -1253,34 +2486,33 @@ Future<void> showCollectionActionsSheet(
         : col == name;
   }).length;
 
-  final action = await showModalBottomSheet<String>(
-    context: context,
-    useSafeArea: true,
-    backgroundColor: context.lt.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
+  final action = await showAdaptiveModal<String>(
+    context,
+    maxWidth: 440,
     builder: (sheetContext) {
       final lt = sheetContext.lt;
+      final desktop = DesktopScope.isDesktop(sheetContext);
       return SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(16, desktop ? 18 : 12, 16, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: lt.edge,
-                    borderRadius: BorderRadius.circular(999),
+              if (!desktop) ...[
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: lt.edge,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 14),
+                const SizedBox(height: 14),
+              ],
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Row(
@@ -1303,7 +2535,7 @@ Future<void> showCollectionActionsSheet(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            isUnnamed ? 'Без подборки' : name,
+                            isUnnamed ? tr('Без подборки') : name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1313,7 +2545,7 @@ Future<void> showCollectionActionsSheet(
                             ),
                           ),
                           Text(
-                            'Записей: $matchingCount',
+                            trFolderCountLabel(matchingCount),
                             style: TextStyle(color: lt.dim, fontSize: 12),
                           ),
                         ],
@@ -1329,32 +2561,32 @@ Future<void> showCollectionActionsSheet(
                 _sheetAction(
                   sheetContext,
                   icon: Icons.drive_file_rename_outline_rounded,
-                  label: 'Назначить подборку',
+                  label: tr('Назначить подборку'),
                   onTap: () => Navigator.pop(sheetContext, 'assign'),
                 )
               else ...[
                 _sheetAction(
                   sheetContext,
                   icon: Icons.drive_file_rename_outline_rounded,
-                  label: 'Переименовать подборку',
+                  label: tr('Переименовать подборку'),
                   onTap: () => Navigator.pop(sheetContext, 'rename'),
                 ),
                 _sheetAction(
                   sheetContext,
                   icon: Icons.add_rounded,
-                  label: 'Добавить запись в подборку',
+                  label: tr('Добавить запись в подборку'),
                   onTap: () => Navigator.pop(sheetContext, 'add'),
                 ),
                 _sheetAction(
                   sheetContext,
                   icon: Icons.folder_off_outlined,
-                  label: 'Убрать подборку',
+                  label: tr('Убрать подборку'),
                   onTap: () => Navigator.pop(sheetContext, 'clear'),
                 ),
                 _sheetAction(
                   sheetContext,
                   icon: Icons.delete_outline_rounded,
-                  label: 'Удалить подборку и записи',
+                  label: tr('Удалить подборку и записи'),
                   destructive: true,
                   onTap: () => Navigator.pop(sheetContext, 'remove'),
                 ),
@@ -1382,7 +2614,7 @@ Future<void> showCollectionActionsSheet(
         result.name,
         onlyCategory: result.onlyCategory ? currentCategory : null,
       );
-      showTopToast(context, 'Назначена подборка «${result.name}».');
+      showTopToast(context, trAssignedFolderToast(result.name));
     case 'rename':
       final result = await _showRenameCollectionDialog(
         context,
@@ -1396,32 +2628,30 @@ Future<void> showCollectionActionsSheet(
         result.name,
         onlyCategory: result.onlyCategory ? currentCategory : null,
       );
-      showTopToast(context, 'Подборка переименована в «${result.name}».');
+      showTopToast(context, trRenamedFolderToast(result.name));
     case 'add':
       await showEditTitleSheet(context, library, null, defaultCollection: name);
     case 'clear':
       final ok = await showConfirmDialog(
         context,
-        title: 'Убрать подборку «$name»?',
-        message:
-            'Подборка будет снята у $matchingCount записей. Сами записи останутся в списке.',
-        confirmLabel: 'Убрать',
+        title: trClearFolderConfirmTitle(name),
+        message: trClearFolderConfirmBody(matchingCount),
+        confirmLabel: tr('Убрать'),
       );
       if (!ok || !context.mounted) return;
       library.clearCollection(name);
-      showTopToast(context, 'Подборка «$name» убрана.');
+      showTopToast(context, trClearFolderDone(name));
     case 'remove':
       final ok = await showConfirmDialog(
         context,
-        title: 'Удалить подборку «$name»?',
-        message:
-            'Подборка и все $matchingCount записей в ней будут удалены без возможности восстановления.',
-        confirmLabel: 'Удалить',
+        title: trDeleteFolderConfirmTitle(name),
+        message: trDeleteFolderConfirmBody(matchingCount),
+        confirmLabel: tr('Удалить'),
         destructive: true,
       );
       if (!ok || !context.mounted) return;
       library.removeCollection(name);
-      showTopToast(context, 'Удалена подборка «$name».');
+      showTopToast(context, trDeleteFolderDone(name));
   }
 }
 
@@ -1500,7 +2730,7 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
   void _submit() {
     final next = _controller.text.trim();
     if (next.isEmpty) {
-      setState(() => _error = 'Введи название подборки.');
+      setState(() => _error = tr('Введи название подборки.'));
       return;
     }
     Navigator.pop(context, _RenameResult(next, _onlyCurrentCategory));
@@ -1512,7 +2742,9 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
     return AlertDialog(
       backgroundColor: lt.surface,
       title: Text(
-        widget.assignMode ? 'Назначить подборку' : 'Переименовать подборку',
+        widget.assignMode
+            ? tr('Назначить подборку')
+            : tr('Переименовать подборку'),
         style: TextStyle(color: lt.ink),
       ),
       content: SingleChildScrollView(
@@ -1526,7 +2758,7 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
               textCapitalization: TextCapitalization.sentences,
               onSubmitted: (_) => _submit(),
               decoration: InputDecoration(
-                labelText: 'Название подборки',
+                labelText: tr('Название подборки'),
                 fillColor: lt.raised,
               ),
             ),
@@ -1537,7 +2769,7 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
               onChanged: (value) =>
                   setState(() => _onlyCurrentCategory = value == true),
               title: Text(
-                'Только в разделе «${widget.currentCategory}»',
+                trOnlyInSection(widget.currentCategory),
                 style: TextStyle(color: lt.dim, fontSize: 13),
               ),
               controlAffinity: ListTileControlAffinity.leading,
@@ -1550,12 +2782,12 @@ class _RenameCollectionDialogState extends State<_RenameCollectionDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Отмена'),
+          child: Text(tr('Отмена')),
         ),
         PressScale(
           child: FilledButton(
             onPressed: _submit,
-            child: const Text('Сохранить'),
+            child: Text(tr('Сохранить')),
           ),
         ),
       ],
@@ -1629,8 +2861,8 @@ class ScrolledHeaderColumn extends StatefulWidget {
     super.key,
   });
 
-  /// `scrolled`: 0 — содержимое вверху, 1 — прокручено, 2 — прокручено далеко.
-  final Widget Function(ValueListenable<int> scrolled) header;
+  /// Нормализованный прогресс прокрутки `0.0..1.0` для плавного появления подложки.
+  final Widget Function(ValueListenable<double> scrolled) header;
   final Widget body;
 
   @override
@@ -1638,7 +2870,7 @@ class ScrolledHeaderColumn extends StatefulWidget {
 }
 
 class _ScrolledHeaderColumnState extends State<ScrolledHeaderColumn> {
-  final _scrolled = ValueNotifier(0);
+  final _scrolled = ValueNotifier<double>(0);
 
   @override
   void dispose() {
@@ -1649,13 +2881,27 @@ class _ScrolledHeaderColumnState extends State<ScrolledHeaderColumn> {
   bool _onScroll(ScrollNotification notification) {
     if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
       final px = notification.metrics.pixels;
-      _scrolled.value = px > 56 ? 2 : (px > 2 ? 1 : 0);
+      final next = ((px - 12.0) / 48.0).clamp(0.0, 1.0);
+      if ((next - _scrolled.value).abs() >= 0.01 ||
+          next == 0 ||
+          next == 1) {
+        _scrolled.value = next;
+      }
     }
     return false;
   }
 
   @override
   Widget build(BuildContext context) {
+    if (DesktopScope.isDesktop(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          widget.header(_scrolled),
+          Expanded(child: HeaderInset(top: 0, child: widget.body)),
+        ],
+      );
+    }
     final body = NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
       child: widget.body,
@@ -1690,15 +2936,13 @@ class LettPageHeader extends StatelessWidget {
     required this.scrolled,
     this.actions = const [],
     this.back = true,
-    this.alwaysRaised = false,
     super.key,
   });
 
   final String title;
-  final ValueListenable<int> scrolled;
+  final ValueListenable<double> scrolled;
   final List<Widget> actions;
   final bool back;
-  final bool alwaysRaised;
 
   @override
   Widget build(BuildContext context) {
@@ -1713,46 +2957,40 @@ class LettPageHeader extends StatelessWidget {
         color: lt.ink,
       ),
     );
-    return ValueListenableBuilder<int>(
+    return ValueListenableBuilder<double>(
       valueListenable: scrolled,
-      builder: (context, stage, _) {
-        final raised = alwaysRaised || stage > 0;
-        final blur = raised && !MediaQuery.disableAnimationsOf(context);
-        final raisedColor = lt.isLight
-            ? lt.surface.withValues(alpha: blur ? 0.86 : 1)
-            : Color.lerp(
-                lt.raised,
-                Colors.black,
-                0.4,
-              )!.withValues(alpha: blur ? 0.78 : 1);
+      builder: (context, progress, _) {
+        final t = progress.clamp(0.0, 1.0);
+        final animate = !MediaQuery.disableAnimationsOf(context);
+        final blur = t > 0.02 && animate;
+        final raisedColor = (lt.isLight ? lt.surface : lt.raised).withValues(
+          alpha: blur ? 0.86 : 1,
+        );
+        final chipColor = Color.lerp(lt.ground, raisedColor, t) ?? lt.ground;
 
         Widget chip(Widget child, {EdgeInsets padding = EdgeInsets.zero}) {
-          Widget pill = AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            height: pageHeaderPill,
-            constraints: const BoxConstraints(minWidth: pageHeaderPill),
-            padding: padding,
-            decoration: ShapeDecoration(
-              color: raised ? raisedColor : lt.ground,
-              shape: const StadiumBorder(),
-            ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              widthFactor: 1,
-              child: child,
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(pageHeaderPill / 2),
+            child: BackdropFilter.grouped(
+              enabled: blur,
+              filter: ImageFilter.blur(sigmaX: 12 * t, sigmaY: 12 * t),
+              child: AnimatedContainer(
+                duration: animate
+                    ? const Duration(milliseconds: 90)
+                    : Duration.zero,
+                curve: Curves.easeOutCubic,
+                height: pageHeaderPill,
+                constraints: const BoxConstraints(minWidth: pageHeaderPill),
+                padding: padding,
+                color: chipColor,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 1,
+                  child: child,
+                ),
+              ),
             ),
           );
-          if (blur) {
-            pill = ClipRRect(
-              borderRadius: BorderRadius.circular(pageHeaderPill / 2),
-              child: BackdropFilter.grouped(
-                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                child: pill,
-              ),
-            );
-          }
-          return pill;
         }
 
         final row = Row(
@@ -1778,7 +3016,7 @@ class LettPageHeader extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: chip(
                   titleText,
-                  padding: const EdgeInsets.fromLTRB(14, 0, 18, 0),
+                  padding: const EdgeInsets.symmetric(horizontal: kTextInset),
                 ),
               ),
             ),
@@ -1792,8 +3030,8 @@ class LettPageHeader extends StatelessWidget {
           ],
         );
         return AnimatedSlide(
-          offset: Offset(0, stage == 2 ? -0.14 : 0),
-          duration: const Duration(milliseconds: 200),
+          offset: Offset(0, -0.14 * t),
+          duration: animate ? const Duration(milliseconds: 120) : Duration.zero,
           curve: Curves.easeOutCubic,
           child: BackdropGroup(child: row),
         );
@@ -1808,25 +3046,51 @@ class LettSubpageHeader extends StatelessWidget {
     required this.scrolled,
     this.actions = const [],
     this.back = true,
-    this.alwaysRaised = false,
     super.key,
   });
 
   final String title;
-  final ValueListenable<int> scrolled;
+  final ValueListenable<double> scrolled;
   final List<Widget> actions;
   final bool back;
-  final bool alwaysRaised;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-    child: LettPageHeader(
-      title: title,
-      scrolled: scrolled,
-      actions: actions,
-      back: back,
-      alwaysRaised: alwaysRaised,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final desktop = DesktopScope.isDesktop(context);
+    if (desktop) {
+      final lt = context.lt;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 24, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: lt.ink,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Row(mainAxisSize: MainAxisSize.min, children: actions),
+            ],
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(kPageGutter, 8, kPageGutter, 0),
+      child: LettPageHeader(
+        title: title,
+        scrolled: scrolled,
+        actions: actions,
+        back: back,
+      ),
+    );
+  }
 }

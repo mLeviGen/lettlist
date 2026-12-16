@@ -409,7 +409,7 @@ void main() {
       await tester.tap(find.text('Профиль'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Войти'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Войти через LettID'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Логин и пароль'));
       await tester.pumpAndSettle();
@@ -473,7 +473,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(FilledButton, 'Войти'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilledButton, 'Войти через LettID'),
+        findsOneWidget,
+      );
 
       await tester.pumpWidget(const SizedBox());
       lib.dispose();
