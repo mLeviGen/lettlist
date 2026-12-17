@@ -267,6 +267,9 @@ class LettDropdownOption<T> {
 }
 
 /// Unified frosted dropdown trigger + scrollable `FrostedSurface` popup menu.
+/// Высота фильтров-«таблеток» (режимы и выпадающие списки) в одной строке.
+const double kFilterControlHeight = 36;
+
 class LettFrostedDropdown<T> extends StatelessWidget {
   const LettFrostedDropdown({
     required this.label,
@@ -321,26 +324,28 @@ class LettFrostedDropdown<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lt = context.lt;
+    final radius = expanded ? 14.0 : 999.0;
     return Tooltip(
       message: label,
       child: PressScale(
         child: Builder(
           builder: (anchorContext) => Material(
             color: lt.surface,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(radius),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () => unawaited(_open(anchorContext)),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(radius),
               hoverColor: lt.hover,
               child: Container(
                 width: expanded ? double.infinity : null,
+                height: expanded ? null : kFilterControlHeight,
                 padding: EdgeInsets.symmetric(
-                  horizontal: expanded ? 16 : 12,
-                  vertical: expanded ? 12 : 8,
+                  horizontal: expanded ? 16 : 14,
+                  vertical: expanded ? 12 : 0,
                 ),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(radius),
                   border: Border.all(color: lt.edge),
                 ),
                 child: Row(

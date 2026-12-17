@@ -590,6 +590,9 @@ class _LibraryScreenState extends State<LibraryScreen>
         child: TextField(
           controller: _searchController,
           onChanged: (value) => setState(() => query = value),
+          expands: true,
+          maxLines: null,
+          textAlignVertical: TextAlignVertical.center,
           style: TextStyle(color: lt.ink, fontSize: 13),
           decoration: InputDecoration(
             hintText: tr('Найти в списке'),
@@ -863,6 +866,18 @@ class _LibraryScreenState extends State<LibraryScreen>
                                       child: compact
                                           ? IconButton.filled(
                                               tooltip: tr('Добавить тайтл'),
+                                              style: IconButton.styleFrom(
+                                                fixedSize: const Size.square(
+                                                  40,
+                                                ),
+                                                minimumSize: const Size.square(
+                                                  40,
+                                                ),
+                                                padding: EdgeInsets.zero,
+                                                tapTargetSize:
+                                                    MaterialTapTargetSize
+                                                        .shrinkWrap,
+                                              ),
                                               onPressed: () =>
                                                   _addTitle(context),
                                               icon: const Icon(
@@ -870,6 +885,15 @@ class _LibraryScreenState extends State<LibraryScreen>
                                               ),
                                             )
                                           : FilledButton.icon(
+                                              style: FilledButton.styleFrom(
+                                                fixedSize: const Size.fromHeight(
+                                                  40,
+                                                ),
+                                                minimumSize: const Size(0, 40),
+                                                tapTargetSize:
+                                                    MaterialTapTargetSize
+                                                        .shrinkWrap,
+                                              ),
                                               onPressed: () =>
                                                   _addTitle(context),
                                               icon: const Icon(
@@ -885,6 +909,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                                         child: IconButton(
                                           tooltip: tr('Дополнительно'),
                                           style: IconButton.styleFrom(
+                                            fixedSize: const Size.square(40),
+                                            minimumSize: const Size.square(40),
+                                            padding: EdgeInsets.zero,
+                                            tapTargetSize:
+                                                MaterialTapTargetSize
+                                                    .shrinkWrap,
                                             backgroundColor: lt.surface,
                                             foregroundColor: lt.ink,
                                             side: BorderSide(color: lt.edge),
@@ -1224,24 +1254,28 @@ class _LibraryScreenState extends State<LibraryScreen>
     return PressScale(
       child: Material(
         color: selected ? lt.accent : lt.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(999),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(999),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            height: kFilterControlHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(999),
               border: Border.all(color: selected ? lt.accent : lt.edge),
             ),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: selected ? lt.darkInk : lt.ink,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? lt.darkInk : lt.ink,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -3465,6 +3499,9 @@ class _LibraryScreenState extends State<LibraryScreen>
       children: [
         for (final period in _StatsPeriod.values)
           ChoiceChip(
+            shape: const StadiumBorder(),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             label: Text(tr(period.label)),
             selected: period == _statsPeriod,
             onSelected: (selected) {
@@ -3483,6 +3520,9 @@ class _LibraryScreenState extends State<LibraryScreen>
           (tr('Минуты'), true),
         ])
           ChoiceChip(
+            shape: const StadiumBorder(),
+            visualDensity: VisualDensity.compact,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             label: Text(label),
             selected: showMinutes == _chartWatchMinutes,
             onSelected: (selected) {
@@ -3504,7 +3544,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           children: [
             if (wide)
               SizedBox(
-                height: 40,
+                height: 46,
                 child: Row(
                   children: [LettSectionLabel(tr('Дела'))],
                 ),
@@ -3527,7 +3567,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           children: [
             if (wide)
               SizedBox(
-                height: 40,
+                height: 46,
                 child: Row(
                   children: [
                     Expanded(

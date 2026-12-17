@@ -71,6 +71,9 @@ class Win32Window {
   bool exiting_ = false;
   bool tray_added_ = false;
   NOTIFYICONDATAW tray_data_{};
+  // Hidden helper window that owns the tray menu, so a right click does not
+  // activate (and bring forward) the main window.
+  HWND tray_menu_owner_ = nullptr;
 
   HWND window_handle_ = nullptr;
   HWND child_content_ = nullptr;

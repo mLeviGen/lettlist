@@ -211,12 +211,21 @@ void Win32Window::CreateTrayIcon() {
       LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON));
   wcscpy_s(tray_data_.szTip, L"LettList");
   tray_added_ = Shell_NotifyIconW(NIM_ADD, &tray_data_) != FALSE;
+  if (!tray_menu_owner_) {
+    tray_menu_owner_ =
+        CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0,
+                        nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
+  }
 }
 
 void Win32Window::RemoveTrayIcon() {
   if (!tray_added_) return;
   Shell_NotifyIconW(NIM_DELETE, &tray_data_);
   tray_added_ = false;
+  if (tray_menu_owner_) {
+    DestroyWindow(tray_menu_owner_);
+    tray_menu_owner_ = nullptr;
+  }
 }
 
 void Win32Window::ShowTrayMenu() {
@@ -229,10 +238,15 @@ void Win32Window::ShowTrayMenu() {
   AppendMenuW(menu, MF_STRING, kTrayCommandExit, L"\u0412\u044B\u0445\u043E\u0434");
   POINT cursor{};
   GetCursorPos(&cursor);
-  SetForegroundWindow(window_handle_);
+  // The menu needs a foreground owner to close on an outside click. Use the
+  // hidden helper so the main window stays where it is (hidden, minimized or
+  // behind other windows) until "Open" is chosen.
+  HWND owner = tray_menu_owner_ ? tray_menu_owner_ : window_handle_;
+  SetForegroundWindow(owner);
   UINT cmd = static_cast<UINT>(TrackPopupMenu(
       menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, cursor.x, cursor.y,
-      0, window_handle_, nullptr));
+      0, owner, nullptr));
+  PostMessageW(owner, WM_NULL, 0, 0);
   DestroyMenu(menu);
   if (cmd == kTrayCommandOpen) {
     Reveal();
