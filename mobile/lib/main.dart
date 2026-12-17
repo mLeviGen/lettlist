@@ -812,115 +812,141 @@ class _LibraryScreenState extends State<LibraryScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (desktop) ...[
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    tr('Очередь просмотра'),
+                      if (desktop)
+                        LayoutBuilder(
+                          builder: (headerCtx, constraints) {
+                            final compact = constraints.maxWidth < 760;
+                            final sectionHeading = sectionTitle.isEmpty
+                                ? null
+                                : Text(
+                                    sectionTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: lt.ink,
-                                      fontSize: 27,
-                                      height: 1.12,
+                                      fontSize: 20,
                                       fontWeight: FontWeight.w700,
                                     ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  QueueSummaryBar(
-                                    library: library,
-                                    onOpenTitle: _detail,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Flexible(child: buildSearchField()),
-                            const SizedBox(width: 8),
-                            PressScale(
-                              child: FilledButton.icon(
-                                onPressed: () => _addTitle(context),
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                                label: Text(tr('Добавить тайтл')),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Builder(
-                              builder: (moreCtx) => PressScale(
-                                child: IconButton(
-                                  tooltip: tr('Дополнительно'),
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: lt.surface,
-                                    foregroundColor: lt.ink,
-                                    side: BorderSide(color: lt.edge),
-                                  ),
-                                  onPressed: () {
-                                    final box =
-                                        moreCtx.findRenderObject()
-                                            as RenderBox?;
-                                    final anchor = box != null
-                                        ? box.localToGlobal(
-                                            Offset(0, box.size.height + 6),
-                                          )
-                                        : Offset.zero;
-                                    unawaited(
-                                      _showQueueMoreMenu(context, anchor),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.more_horiz_rounded),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (sectionTitle.isNotEmpty) ...[
-                                    Text(
-                                      sectionTitle,
-                                      style: TextStyle(
-                                        color: lt.ink,
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w700,
+                                  );
+                            final filters = Wrap(
+                              alignment: WrapAlignment.end,
+                              spacing: 7,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: filterControls,
+                            );
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        tr('Очередь просмотра'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: lt.ink,
+                                          fontSize: compact ? 23 : 27,
+                                          height: 1.12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
-                                    if (shown.isNotEmpty)
-                                      const SizedBox(height: 2),
+                                    const SizedBox(width: 12),
+                                    SizedBox(
+                                      width: compact ? 180 : 240,
+                                      child: buildSearchField(),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    PressScale(
+                                      child: compact
+                                          ? IconButton.filled(
+                                              tooltip: tr('Добавить тайтл'),
+                                              onPressed: () =>
+                                                  _addTitle(context),
+                                              icon: const Icon(
+                                                Icons.add_rounded,
+                                              ),
+                                            )
+                                          : FilledButton.icon(
+                                              onPressed: () =>
+                                                  _addTitle(context),
+                                              icon: const Icon(
+                                                Icons.add_rounded,
+                                                size: 18,
+                                              ),
+                                              label: Text(tr('Добавить тайтл')),
+                                            ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Builder(
+                                      builder: (moreCtx) => PressScale(
+                                        child: IconButton(
+                                          tooltip: tr('Дополнительно'),
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: lt.surface,
+                                            foregroundColor: lt.ink,
+                                            side: BorderSide(color: lt.edge),
+                                          ),
+                                          onPressed: () {
+                                            final box =
+                                                moreCtx.findRenderObject()
+                                                    as RenderBox?;
+                                            final anchor = box != null
+                                                ? box.localToGlobal(
+                                                    Offset(
+                                                      0,
+                                                      box.size.height + 6,
+                                                    ),
+                                                  )
+                                                : Offset.zero;
+                                            unawaited(
+                                              _showQueueMoreMenu(
+                                                context,
+                                                anchor,
+                                              ),
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.more_horiz_rounded,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ],
-                                  if (shown.isNotEmpty)
-                                    Text(
-                                      tr('Дважды щёлкните по строке, чтобы открыть · Перетаскивайте для порядка · ПКМ для действий'),
-                                      style: TextStyle(
-                                        color: lt.dim,
-                                        fontSize: 12,
+                                ),
+                                const SizedBox(height: 8),
+                                QueueSummaryBar(
+                                  library: library,
+                                  onOpenTitle: _detail,
+                                ),
+                                const SizedBox(height: 12),
+                                if (sectionHeading == null)
+                                  filters
+                                else if (compact) ...[
+                                  filters,
+                                  const SizedBox(height: 8),
+                                  sectionHeading,
+                                ] else
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(child: sectionHeading),
+                                      const SizedBox(width: 16),
+                                      Flexible(
+                                        flex: 2,
+                                        fit: FlexFit.tight,
+                                        child: filters,
                                       ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Flexible(
-                              flex: 3,
-                              child: Wrap(
-                                alignment: WrapAlignment.end,
-                                spacing: 7,
-                                runSpacing: 6,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: filterControls,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ] else
+                                    ],
+                                  ),
+                              ],
+                            );
+                          },
+                        )
+                      else
                         QueueSummaryBar(
                           library: library,
                           onOpenTitle: _detail,
