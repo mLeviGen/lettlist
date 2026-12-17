@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lettlist/library.dart';
 import 'package:lettlist/main.dart';
 import 'package:lettlist/haptics.dart';
-import 'package:lettlist/quick_search.dart';
+import 'package:lettlist/queue_summary.dart';
 import 'package:material_ui/material_ui.dart';
 
 Fields _title(String id, String name, int count, {int minutes = 24}) => {
@@ -43,17 +43,7 @@ void main() {
     library.dispose();
   });
 
-  test('quick search matches titles and tasks, ё = е', () {
-    final library = _library();
-    final hits = quickSearch(library, 'елк');
-    expect(hits.map((h) => h.kind), contains(QuickSearchKind.task));
-    expect(quickSearch(library, 'фри'), isEmpty);
-    expect(quickSearch(library, 'frie').single.item['Id'], 'b');
-    expect(quickSearch(library, 'ёлочка').first.item['Id'], 'a');
-    library.dispose();
-  });
-
-  testWidgets('mobile queue shows summary and quick search opens a title', (
+  testWidgets('mobile queue shows summary and has no global search', (
     tester,
   ) async {
     final library = _library();
@@ -61,20 +51,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(QueueSummaryBar), findsOneWidget);
     expect(find.textContaining('осталось 5 серий'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Быстрый поиск'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'frie');
-    await tester.pumpAndSettle();
-    await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pumpAndSettle();
-    expect(find.byType(TitlePage), findsOneWidget);
+    expect(find.byTooltip('Быстрый поиск'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     library.dispose();
   });
 
-  testWidgets('desktop Ctrl+K opens quick search and finds a task', (
+  testWidgets('desktop queue shows summary and Ctrl+K does nothing', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -84,16 +67,13 @@ void main() {
     await tester.pumpWidget(LettListApp(library: library, forceDesktop: true));
     await tester.pumpAndSettle();
     expect(find.byType(QueueSummaryBar), findsOneWidget);
+    expect(find.text('Ctrl K'), findsNothing);
+    final fields = find.byType(TextField).evaluate().length;
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'ёлк');
-    await tester.pumpAndSettle();
-    expect(find.text('Купить ёлку'), findsWidgets);
-    await tester.tap(find.text('Купить ёлку').last);
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(FilledButton, 'Сохранить'), findsOneWidget);
+    expect(find.byType(TextField).evaluate().length, fields);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     library.dispose();

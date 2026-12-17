@@ -13,7 +13,7 @@ import 'letthub_sheet.dart';
 import 'library.dart';
 import 'local_images.dart';
 import 'poster_cache.dart';
-import 'quick_search.dart';
+import 'queue_summary.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
 import 'updates.dart';
@@ -238,7 +238,6 @@ class _LibraryScreenState extends State<LibraryScreen>
           },
           onQuickAdd: (navCtx) =>
               tab == 1 ? _editTask(navCtx) : _addTitle(navCtx),
-          onQuickSearch: _openQuickSearch,
           nativeWindowControls:
               !Platform.environment.containsKey('FLUTTER_TEST'),
         );
@@ -1161,14 +1160,6 @@ class _LibraryScreenState extends State<LibraryScreen>
         scrolled: scrolled,
         back: false,
         actions: [
-          PressScale(
-            child: IconButton(
-              tooltip: trQuickSearch(),
-              color: lt.ink,
-              onPressed: () => unawaited(_openQuickSearch(context)),
-              icon: const Icon(Icons.search_rounded),
-            ),
-          ),
           PressScale(
             child: IconButton(
               tooltip: tr('Добавить просмотренный'),
@@ -2245,28 +2236,6 @@ class _LibraryScreenState extends State<LibraryScreen>
         onTap: onTap,
       ),
     );
-  }
-
-  Future<void> _openQuickSearch(BuildContext navContext) async {
-    final hit = await showQuickSearch(navContext, library);
-    if (hit == null || !mounted || !navContext.mounted) return;
-    switch (hit.kind) {
-      case QuickSearchKind.title:
-        _detail(navContext, hit.item);
-      case QuickSearchKind.collection:
-        setState(() {
-          tab = 0;
-          section = category(hit.item);
-          showCollections = false;
-          collection = hit.collection;
-          filter = 'all';
-          query = '';
-          _searchController.clear();
-        });
-      case QuickSearchKind.task:
-        setState(() => tab = 1);
-        await _editTask(navContext, hit.item);
-    }
   }
 
   void _detail(BuildContext navContext, Fields title) {
