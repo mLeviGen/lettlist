@@ -403,6 +403,8 @@ void main() {
       await tester.runAsync(lib.load);
 
       await tester.pumpWidget(LettListApp(library: lib));
+      // Первая синхронизация стартует через 1,5 с после запуска.
+      await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Ещё'));
@@ -678,6 +680,8 @@ void main() {
       await tester.runAsync(lib.load);
 
       await tester.pumpWidget(LettListApp(library: lib));
+      // Первая синхронизация стартует через 1,5 с после запуска.
+      await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Ещё'));

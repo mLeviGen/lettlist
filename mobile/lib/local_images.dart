@@ -185,18 +185,19 @@ class LocalImageStore {
     if (ext == null) return null;
     if (ext != 'bmp' && bytes.length <= limit) return bytes;
 
+    // Ширину берём из заголовка файла, не декодируя картинку целиком.
     int origWidth;
-    ui.Codec? probeCodec;
-    ui.FrameInfo? probeFrame;
+    ui.ImmutableBuffer? probeBuffer;
+    ui.ImageDescriptor? probe;
     try {
-      probeCodec = await ui.instantiateImageCodec(bytes);
-      probeFrame = await probeCodec.getNextFrame();
-      origWidth = probeFrame.image.width;
+      probeBuffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      probe = await ui.ImageDescriptor.encoded(probeBuffer);
+      origWidth = probe.width;
     } catch (_) {
       return bytes.length <= hardMaxSyncBytes ? bytes : null;
     } finally {
-      probeFrame?.image.dispose();
-      probeCodec?.dispose();
+      probe?.dispose();
+      probeBuffer?.dispose();
     }
 
     if (origWidth <= 0) {

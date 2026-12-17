@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' show Locale;
 
 import 'package:flutter/foundation.dart';
@@ -252,6 +253,17 @@ class MobileLibrary extends ChangeNotifier {
   String? _pendingHubName;
   bool _hubAuthInProgress = false;
   bool _mediaSyncInFlight = false;
+  // Синхронизация картинок тяжёлая (чтение файлов, декодирование и пережатие),
+  // поэтому она не идёт сразу после запуска и не повторяется каждые 45 с,
+  // если список картинок не изменился.
+  DateTime? _startedAt;
+  DateTime? _mediaSyncAt;
+  int? _mediaSyncSignature;
+  // Картинки, которые уже пробовали пережать и не отправили (не влезли в квоту
+  // или не сжались): ключ — uri, размер и время изменения файла.
+  final Set<String> _mediaSkipped = {};
+  Timer? _firstSync;
+  Timer? _firstAlerts;
   Future<CatalogAutofillResult?> Function(String name, String kind)?
   lookupMetadataOverride;
   File get _hubAvatarFile => File('${file.parent.path}/cache/avatar.bin');
@@ -959,13 +971,18 @@ class MobileLibrary extends ChangeNotifier {
   }
 
   void start() {
+    _startedAt ??= DateTime.now();
     _poll ??= Timer.periodic(const Duration(seconds: 45), (_) {
       if (_active) unawaited(sync());
     });
-    scheduleMicrotask(() {
+    // Первая синхронизация — чуть позже первого кадра, чтобы запуск (особенно
+    // сразу после включения ПК) не делил CPU, диск и сеть с отрисовкой.
+    _firstSync ??= Timer(const Duration(milliseconds: 1500), () {
       if (!_disposed) unawaited(sync());
     });
-    unawaited(_alerts());
+    _firstAlerts ??= Timer(const Duration(seconds: 3), () {
+      if (!_disposed) unawaited(_alerts());
+    });
   }
 
   void active(bool active) {
@@ -1542,12 +1559,29 @@ class MobileLibrary extends ChangeNotifier {
     if (_mediaSyncInFlight || _disposed || config != _config || !_hub.connected) {
       return;
     }
+    final started = _startedAt;
+    if (started != null &&
+        DateTime.now().difference(started) < const Duration(seconds: 20)) {
+      return; // подхватит следующий проход синхронизации
+    }
     final refs = _collectReferencedLocalUris();
     if (refs.banners.isEmpty &&
         refs.activeCovers.isEmpty &&
         refs.archiveCovers.isEmpty) {
       return;
     }
+    final signature = Object.hashAllUnordered([
+      ...refs.banners.map((u) => 'b$u'),
+      ...refs.activeCovers.map((u) => 'a$u'),
+      ...refs.archiveCovers.map((u) => 'c$u'),
+    ]);
+    // Скачивание недостающих картинок дешёвое и идёт каждый проход, а отправка
+    // (с пережатием) — только если список картинок изменился или раз в 15 мин.
+    final last = _mediaSyncAt;
+    final uploadsDue =
+        last == null ||
+        signature != _mediaSyncSignature ||
+        DateTime.now().difference(last) >= const Duration(minutes: 15);
 
     const priorityQuotaCeiling = 26 * 1024 * 1024;
     const archiveQuotaCeiling = 20 * 1024 * 1024;
@@ -1601,6 +1635,7 @@ class MobileLibrary extends ChangeNotifier {
         required int quotaCeiling,
         int? maxCount,
       }) async {
+        if (!uploadsDue) return;
         final filesByUri = <String, File>{};
         final mtimes = <String, int>{};
         for (final uri in uris) {
@@ -1627,9 +1662,18 @@ class MobileLibrary extends ChangeNotifier {
         for (final uri in sorted) {
           if (_disposed || config != _config) return;
           if (maxCount != null && uploads >= maxCount) break;
+          if (totalUsed >= quotaCeiling) break;
           final docName = LocalImageStore.docNameForUri(uri);
           if (docName == null || remoteByName.containsKey(docName)) continue;
           final file = filesByUri[uri]!;
+          int size;
+          try {
+            size = file.lengthSync();
+          } catch (_) {
+            continue;
+          }
+          final skipKey = '$uri|$size|${mtimes[uri] ?? 0}';
+          if (_mediaSkipped.contains(skipKey)) continue;
           final raw = await file.readAsBytes();
           if (_disposed || config != _config) return;
           final optimized = await LocalImageStore.optimizeBytes(
@@ -1637,9 +1681,15 @@ class MobileLibrary extends ChangeNotifier {
             bucket: bucket,
           );
           if (_disposed || config != _config) return;
-          if (optimized == null) continue;
+          if (optimized == null) {
+            _mediaSkipped.add(skipKey);
+            continue;
+          }
           final est = (optimized.length * 4 ~/ 3) + 160;
-          if (totalUsed + est > quotaCeiling) continue;
+          if (totalUsed + est > quotaCeiling) {
+            _mediaSkipped.add(skipKey);
+            continue;
+          }
           final mime =
               LocalImageStore.mimeForExtension(
                 LocalImageStore.detectExtension(optimized),
@@ -1711,6 +1761,10 @@ class MobileLibrary extends ChangeNotifier {
         await _hub.deleteDocQuietly(doc.name, doc.version);
         if (_disposed || config != _config) return;
       }
+      if (uploadsDue) {
+        _mediaSyncAt = DateTime.now();
+        _mediaSyncSignature = signature;
+      }
     } catch (_) {
       /* media sync is non-fatal */
     } finally {
@@ -1729,14 +1783,14 @@ class MobileLibrary extends ChangeNotifier {
     HttpClientResponse response, {
     Duration timeout = const Duration(seconds: 8),
   }) async {
-    final buffer = <int>[];
+    final buffer = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(timeout)) {
       if (buffer.length + chunk.length > 16 * 1024 * 1024) {
         throw FormatException(tr('Список слишком велик.'));
       }
-      buffer.addAll(chunk);
+      buffer.add(chunk);
     }
-    return utf8.decode(buffer);
+    return utf8.decode(buffer.takeBytes());
   }
 
   void _invalidateDecodedCache() {
@@ -3222,6 +3276,8 @@ class MobileLibrary extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _poll?.cancel();
+    _firstSync?.cancel();
+    _firstAlerts?.cancel();
     _push?.cancel();
     _hub.close();
     _client.close(force: true);
