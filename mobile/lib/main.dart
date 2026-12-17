@@ -832,7 +832,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     ),
                                   );
                             final filters = Wrap(
-                              alignment: WrapAlignment.end,
+                              alignment: WrapAlignment.start,
                               spacing: 7,
                               runSpacing: 6,
                               crossAxisAlignment: WrapCrossAlignment.center,
@@ -952,26 +952,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   onOpenTitle: _detail,
                                 ),
                                 const SizedBox(height: 12),
-                                if (sectionHeading == null)
-                                  filters
-                                else if (compact) ...[
-                                  filters,
-                                  const SizedBox(height: 8),
+                                filters,
+                                if (sectionHeading != null) ...[
+                                  const SizedBox(height: 12),
                                   sectionHeading,
-                                ] else
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      Expanded(child: sectionHeading),
-                                      const SizedBox(width: 16),
-                                      Flexible(
-                                        flex: 2,
-                                        fit: FlexFit.tight,
-                                        child: filters,
-                                      ),
-                                    ],
-                                  ),
+                                ],
                               ],
                             );
                           },
