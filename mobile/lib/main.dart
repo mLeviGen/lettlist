@@ -2898,7 +2898,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                     onLongPressStart: desktop
                         ? null
                         : (d) {
-                            HapticFeedback.mediumImpact();
+                            LettHaptics.tap();
                             unawaited(
                               _showSubtaskContextMenu(
                                 context,
@@ -2911,8 +2911,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                               ),
                             );
                           },
-                    child: Container(
-                      margin: EdgeInsets.only(left: depth * 20.0),
+                    child: Padding(
+                      padding: EdgeInsets.only(left: depth * 20.0),
+                      child: PressFill(
+                      child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 4,
                         vertical: 3,
@@ -3037,6 +3039,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                           ),
                         ],
                       ),
+                    ),
+                    ),
                     ),
                   ),
                   if (addingHere)

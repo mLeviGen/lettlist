@@ -893,7 +893,12 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                   onTap: () => unawaited(_actions.openConnection(context)),
                 ),
-                Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                Divider(
+                  color: lt.ink.withValues(alpha: .06),
+                  height: 1,
+                  indent: 16,
+                  endIndent: 16,
+                ),
                 ListTile(
                   leading: Icon(Icons.devices_rounded, color: lt.dim),
                   title: Text(tr('Устройства')),
@@ -913,7 +918,12 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                   onTap: () => unawaited(_actions.manageDevices(context)),
                 ),
-                Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                Divider(
+                  color: lt.ink.withValues(alpha: .06),
+                  height: 1,
+                  indent: 16,
+                  endIndent: 16,
+                ),
                 ListTile(
                   leading: Icon(Icons.open_in_new_rounded, color: lt.dim),
                   title: Text(tr('Управлять аккаунтом')),
@@ -924,7 +934,12 @@ class _ProfileSectionState extends State<ProfileSection> {
                   ),
                   onTap: () => unawaited(_actions.openLettHubWeb(context)),
                 ),
-                Divider(color: lt.ink.withValues(alpha: .06), height: 1),
+                Divider(
+                  color: lt.ink.withValues(alpha: .06),
+                  height: 1,
+                  indent: 16,
+                  endIndent: 16,
+                ),
                 ListTile(
                   leading: Icon(Icons.logout_rounded, color: lt.error),
                   title: Text(

@@ -25,6 +25,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Показать подзадачи').first);
     await tester.pumpAndSettle();
+    // Пока палец держит подпункт, строка подсвечивается.
+    final hold = await tester.startGesture(
+      tester.getCenter(find.text('Покрасить')),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    final fill = tester.widget<AnimatedContainer>(
+      find
+          .ancestor(
+            of: find.text('Покрасить'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    expect(
+      (fill.decoration! as BoxDecoration).color,
+      isNot(Colors.transparent),
+    );
+    await hold.cancel();
+    await tester.pumpAndSettle();
     final second = library.subtasksOf(library.task('t1')!)[1]['Id'] as String;
     await tester.tap(find.byKey(ValueKey('subtask-delete-$second')));
     await tester.pumpAndSettle();

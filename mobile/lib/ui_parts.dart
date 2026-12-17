@@ -493,6 +493,74 @@ class _ContextMenuRow<T> extends StatelessWidget {
 
 /// Wraps any child with a subtle tactile press-scale animation without
 /// competing in the gesture arena.
+/// Заливка строки, пока по ней держат палец (или кнопку мыши): показывает,
+/// что долгое нажатие откроет меню. Прокрутка (сдвиг пальца) её снимает.
+class PressFill extends StatefulWidget {
+  const PressFill({
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(10)),
+    super.key,
+  });
+
+  final Widget child;
+  final BorderRadius borderRadius;
+
+  @override
+  State<PressFill> createState() => _PressFillState();
+}
+
+class _PressFillState extends State<PressFill> {
+  bool _pressed = false;
+  Offset? _down;
+  Timer? _delay;
+
+  void _set(bool value) {
+    if (_pressed == value || !mounted) return;
+    setState(() => _pressed = value);
+  }
+
+  void _release() {
+    _delay?.cancel();
+    _down = null;
+    _set(false);
+  }
+
+  @override
+  void dispose() {
+    _delay?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) {
+        _down = e.position;
+        _delay?.cancel();
+        // Короткая задержка, чтобы не мигать при обычной прокрутке.
+        _delay = Timer(const Duration(milliseconds: 70), () => _set(true));
+      },
+      onPointerMove: (e) {
+        final start = _down;
+        if (start != null && (e.position - start).distance > 12) _release();
+      },
+      onPointerUp: (_) => _release(),
+      onPointerCancel: (_) => _release(),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: _pressed ? lt.hover : Colors.transparent,
+          borderRadius: widget.borderRadius,
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class PressScale extends StatefulWidget {
   const PressScale({
     required this.child,
@@ -1290,7 +1358,7 @@ class MoreMenu extends StatelessWidget {
                         Divider(
                           height: 1,
                           thickness: 1,
-                          indent: 56,
+                          indent: 16,
                           endIndent: 16,
                           color: lt.edge.withValues(alpha: 0.45),
                         ),

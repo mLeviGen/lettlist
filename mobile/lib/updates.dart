@@ -905,7 +905,7 @@ class UpdateSection extends StatelessWidget {
     Widget divider() => Divider(
       height: 1,
       thickness: 1,
-      indent: 56,
+      indent: 16,
       endIndent: 16,
       color: lt.edge.withValues(alpha: 0.45),
     );
