@@ -411,28 +411,6 @@ String trCodeExpiresIn(String mmss) => switch (LettL10n.lang) {
   _ => 'Код действует 5 минут · осталось $mmss',
 };
 
-String trAvailableVersion(String version, {required bool hasApk}) =>
-    switch (LettL10n.lang) {
-      'en' =>
-        hasApk
-            ? 'Version $version available.'
-            : 'Version $version available. APK for this device is not ready yet.',
-      'uk' =>
-        hasApk
-            ? 'Доступна версія $version.'
-            : 'Доступна версія $version. APK для цього пристрою поки що відсутній.',
-      _ =>
-        hasApk
-            ? 'Доступна версия $version.'
-            : 'Доступна версия $version. APK для этого устройства пока отсутствует.',
-    };
-
-String trInstalledVersion(String version) => switch (LettL10n.lang) {
-  'en' => 'Installed version $version',
-  'uk' => 'Встановлено версію $version',
-  _ => 'Установлена версия $version',
-};
-
 String trRetroEpisodesCount(int count) => switch (LettL10n.lang) {
   'en' => '$count ep.',
   'uk' => '$count сер.',
@@ -732,6 +710,7 @@ const Map<String, String> _enMap = {
   '7 дней': '7 days',
   'Месяц': 'Month',
   'Год': 'Year',
+  'За всё время': 'All time',
   'История просмотра и дела': 'Watch history & tasks',
   'Выполнено за период': 'Done in period',
   'Открыто сейчас': 'Open now',
@@ -1280,6 +1259,7 @@ const Map<String, String> _ukMap = {
   '7 дней': '7 днів',
   'Месяц': 'Місяць',
   'Год': 'Рік',
+  'За всё время': 'За весь час',
   'История просмотра и дела': 'Історія перегляду та справи',
   'Выполнено за период': 'Виконано за період',
   'Открыто сейчас': 'Відкрито зараз',

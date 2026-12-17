@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'haptics.dart';
 import 'library.dart';
 import 'local_images.dart';
 import 'poster_cache.dart';
@@ -960,6 +961,21 @@ class LettSectionLabel extends StatelessWidget {
   );
 }
 
+/// Подпись с версией внизу экранов «Ещё» и «Настройки».
+class AppVersionFooter extends StatelessWidget {
+  const AppVersionFooter({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 24, bottom: 8),
+    child: Text(
+      'LettList $kAppVersion',
+      textAlign: TextAlign.center,
+      style: TextStyle(color: context.lt.quiet, fontSize: 12.5),
+    ),
+  );
+}
+
 class MoreMenu extends StatelessWidget {
   const MoreMenu({
     required this.library,
@@ -980,7 +996,9 @@ class MoreMenu extends StatelessWidget {
     return showAdaptiveModal<void>(
       context,
       maxWidth: 420,
-      builder: (sheetContext) {
+      builder: (sheetContext) => ListenableBuilder(
+        listenable: library,
+        builder: (sheetContext, _) {
         final lt = sheetContext.lt;
         final desktop = DesktopScope.isDesktop(sheetContext);
         return SafeArea(
@@ -1039,22 +1057,90 @@ class MoreMenu extends StatelessWidget {
                           ? Icon(Icons.check_rounded, color: lt.accent)
                           : null,
                       onTap: () {
+                        LettHaptics.tap();
                         library.setLanguage(code);
-                        Navigator.pop(sheetContext);
                       },
                     ),
                   ),
+                if (!desktop) ...[
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      trVibrationTitle(),
+                      style: TextStyle(
+                        color: lt.ink,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+                    child: Text(
+                      trVibrationHint(),
+                      style: TextStyle(color: lt.dim, fontSize: 12.5),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      for (final (i, level) in LettHaptics.levels.indexed) ...[
+                        if (i > 0) const SizedBox(width: 6),
+                        Expanded(
+                          child: PressScale(
+                            child: Material(
+                              key: ValueKey('vibration-$level'),
+                              color: library.vibration == level
+                                  ? lt.accent
+                                  : lt.raised,
+                              borderRadius: BorderRadius.circular(14),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () {
+                                  library.setVibration(level);
+                                  LettHaptics.tap();
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 11,
+                                  ),
+                                  child: Text(
+                                    trVibrationName(level),
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: library.vibration == level
+                                          ? lt.darkInk
+                                          : lt.ink,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
         );
-      },
+        },
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: library,
+    listenable: Listenable.merge([library, updater]),
     builder: (context, _) {
       final lt = context.lt;
       final profileSubtitle = library.hubConnected
@@ -1090,15 +1176,17 @@ class MoreMenu extends StatelessWidget {
             (
               false,
               Icons.language_rounded,
-              tr('Язык'),
-              trLanguageModeName(library.language),
+              trLanguageAndVibration(),
+              '${trLanguageModeName(library.language)} · '
+                  '${trVibrationTitle().toLowerCase()}: '
+                  '${trVibrationName(library.vibration).toLowerCase()}',
               () => unawaited(_showLanguagePicker(context)),
             ),
             (
               false,
               Icons.system_update_rounded,
               tr('Обновления'),
-              null,
+              updatesMenuSubtitle(updater),
               () => Navigator.of(context).push<void>(
                 MaterialPageRoute(builder: (_) => const UpdatesPage()),
               ),
@@ -1131,8 +1219,19 @@ class MoreMenu extends StatelessWidget {
                 clipBehavior: Clip.antiAlias,
                 child: Column(
                   children: [
-                    for (final (isProfile, icon, label, subtitle, open)
-                        in actions)
+                    for (final (
+                          index,
+                          (isProfile, icon, label, subtitle, open),
+                        )
+                        in actions.indexed) ...[
+                      if (index > 0)
+                        Divider(
+                          height: 1,
+                          thickness: 1,
+                          indent: 56,
+                          endIndent: 16,
+                          color: lt.edge.withValues(alpha: 0.45),
+                        ),
                       ListTile(
                         minTileHeight: 64,
                         leading: isProfile && avatar != null
@@ -1177,9 +1276,11 @@ class MoreMenu extends StatelessWidget {
                         ),
                         onTap: open,
                       ),
+                    ],
                   ],
                 ),
               ),
+              const AppVersionFooter(),
             ],
           ),
         ),

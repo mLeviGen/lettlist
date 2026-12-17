@@ -32,7 +32,7 @@ Future<List<Fields>> _searchShikimori(String words) async {
       .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
       .timeout(const Duration(seconds: 8));
   request.headers.contentType = ContentType.json;
-  request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
+  request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.1');
   request.add(
     utf8.encode(
       jsonEncode({

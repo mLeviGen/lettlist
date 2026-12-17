@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'library.dart';
 import 'poster_cache.dart';
 import 'profile_section.dart';
+import 'quick_search.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
 import 'updates.dart';
@@ -154,6 +155,7 @@ class DesktopShell extends StatefulWidget {
     required this.onOpenBridge,
     this.bottomDockBuilder,
     this.onQuickAdd,
+    this.onQuickSearch,
     this.nativeWindowControls = true,
     super.key,
   });
@@ -167,6 +169,7 @@ class DesktopShell extends StatefulWidget {
   final VoidCallback onOpenBridge;
   final Widget? Function(BuildContext context)? bottomDockBuilder;
   final ValueChanged<BuildContext>? onQuickAdd;
+  final Future<void> Function(BuildContext navContext)? onQuickSearch;
   final bool nativeWindowControls;
 
   @override
@@ -224,6 +227,14 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
+  void _quickSearch() {
+    final search = widget.onQuickSearch;
+    if (search == null) return;
+    _closeOverlay();
+    final navCtx = _contentNavKey.currentState?.overlay?.context ?? context;
+    unawaited(search(navCtx));
+  }
+
   @override
   void didUpdateWidget(DesktopShell oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -272,10 +283,9 @@ class _DesktopShellState extends State<DesktopShell>
       final visible = call.arguments as bool;
       widget.library.active(visible);
       if (!visible) {
+        // Keep decoded posters: wiping the image cache and trimming the
+        // working set made the first scroll after restore stall.
         PosterCache.clearRam();
-        PaintingBinding.instance.imageCache.clear();
-        PaintingBinding.instance.imageCache.clearLiveImages();
-        unawaited(DesktopWindowChannel.trimMemory());
       }
     }
   }
@@ -391,7 +401,7 @@ class _DesktopShellState extends State<DesktopShell>
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'LettList 1.0.1',
+                    'LettList $kAppVersion',
                     style: TextStyle(
                       color: lt.ink,
                       fontSize: 18,
@@ -481,6 +491,10 @@ class _DesktopShellState extends State<DesktopShell>
                   _contentNavKey.currentState?.overlay?.context ?? shellCtx;
               widget.onQuickAdd?.call(navCtx);
             },
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+                _quickSearch,
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+                _quickSearch,
           },
           child: Focus(
             autofocus: true,
@@ -576,6 +590,17 @@ class _DesktopShellState extends State<DesktopShell>
                           );
                         },
                       ),
+                    Positioned(
+                      top: 52,
+                      right: 16,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        child: UpdateBanner(
+                          onOpen: () =>
+                              _openSubpage((_) => const UpdatesPage()),
+                        ),
+                      ),
+                    ),
                     if (_overlay != _DesktopOverlay.none) ...[
                       Positioned(
                         left: 0,
@@ -683,6 +708,10 @@ class _DesktopShellState extends State<DesktopShell>
                     ),
                   ),
                 ),
+                if (widget.onQuickSearch != null) ...[
+                  _QuickSearchPill(onPressed: _quickSearch),
+                  const SizedBox(width: 8),
+                ],
                 _buildLettIdPill(lt),
                 const SizedBox(width: 10),
                 _CaptionIconButton(
@@ -1833,7 +1862,11 @@ class _DesktopSettingsViewState extends State<_DesktopSettingsView> {
                             color: lt.dim,
                           ),
                           title: Text(tr('Обновления')),
-                          subtitle: Text(tr('Проверить релизы на GitHub')),
+                          subtitle: ListenableBuilder(
+                            listenable: updater,
+                            builder: (_, _) =>
+                                Text(updatesMenuSubtitle(updater)),
+                          ),
                           trailing: Icon(
                             Icons.chevron_right_rounded,
                             color: lt.dim,
@@ -1943,6 +1976,7 @@ class _DesktopSettingsViewState extends State<_DesktopSettingsView> {
                 );
               },
             ),
+            const AppVersionFooter(),
           ],
     );
   }
@@ -1987,6 +2021,56 @@ class _RailChoiceTile extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 fontSize: 13.5,
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickSearchPill extends StatelessWidget {
+  const _QuickSearchPill({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    return Tooltip(
+      message: '${trQuickSearch()} (Ctrl+K)',
+      child: Material(
+        color: lt.surface,
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: onPressed,
+          child: Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: lt.edge),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.search_rounded, size: 15, color: lt.dim),
+                const SizedBox(width: 6),
+                Text(
+                  tr('Найти'),
+                  style: TextStyle(color: lt.dim, fontSize: 12.5),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Ctrl K',
+                  style: TextStyle(
+                    color: lt.quiet,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
           ),
         ),

@@ -9,10 +9,13 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 
@@ -27,6 +30,29 @@ class MainActivity : FlutterActivity() {
     private var pendingAvatarResult: MethodChannel.Result? = null
     private var pendingImageResult: MethodChannel.Result? = null
 
+    /// Открывает системную установку скачанного APK, если это действительно более новая сборка LettList.
+    @Suppress("DEPRECATION")
+    private fun installUpdate(version: String?, result: MethodChannel.Result) {
+        try {
+            val apk = File(cacheDir, "updates/LettList-update.apk")
+            val candidate = if (apk.isFile) packageManager.getPackageArchiveInfo(apk.absolutePath, 0) else null
+            val installed = packageManager.getPackageInfo(packageName, 0)
+            if (candidate == null || version == null || candidate.packageName != packageName ||
+                candidate.versionName != version || candidate.versionCode < installed.versionCode) {
+                result.error("invalid_update", "APK не подходит для обновления LettList", null)
+                return
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", apk)
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+            result.success(true)
+        } catch (_: Exception) {
+            result.error("installer", "Не удалось открыть установщик Android", null)
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.lettcups.lettlist/device")
@@ -38,6 +64,18 @@ class MainActivity : FlutterActivity() {
                         val version = packageManager.getPackageInfo(packageName, 0).versionName
                         result.success(mapOf("version" to version, "abis" to Build.SUPPORTED_ABIS.toList()))
                     }
+                    // обновление внутри приложения: APK качается в кэш и отдаётся системному установщику
+                    "updateDirectory" -> result.success(File(cacheDir, "updates").absolutePath)
+                    "canInstallUpdates" -> result.success(
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+                    )
+                    "openInstallSettings" -> try {
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("settings", e.message, null)
+                    }
+                    "installUpdate" -> installUpdate(call.arguments as? String, result)
                     "openUrl" -> {
                         val uri = Uri.parse(call.arguments as? String ?: "")
                         if (uri.scheme !in setOf("https", "http") || uri.host.isNullOrEmpty()) {

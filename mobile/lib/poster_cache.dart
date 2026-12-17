@@ -294,8 +294,16 @@ class _CachedPosterState extends State<CachedPoster> {
     if (!mounted) return;
     final url = widget.url?.trim() ?? '';
     if (!LocalImageStore.isLocalUri(url)) return;
-    final file = LocalImageStore.resolveExisting(url);
-    if (file == null) return;
+    final token = _token;
+    unawaited(
+      LocalImageStore.resolveExistingAsync(url).then((file) {
+        if (!mounted || token != _token || file == null) return;
+        _applyLocalFile(file);
+      }),
+    );
+  }
+
+  void _applyLocalFile(File file) {
     if (_localFile?.path != file.path) {
       setState(() {
         _localFile = file;
@@ -319,9 +327,22 @@ class _CachedPosterState extends State<CachedPoster> {
 
     if (LocalImageStore.isLocalUri(url)) {
       _bytes = null;
-      _localFile = LocalImageStore.resolveExisting(url);
+      _localFile = LocalImageStore.resolveCached(url);
       _syncHit = _localFile != null;
       _visible = _syncHit;
+      if (_localFile == null) {
+        unawaited(
+          LocalImageStore.resolveExistingAsync(url).then((file) {
+            if (!mounted || token != _token || file == null) return;
+            setState(() {
+              _localFile = file;
+              _bytes = null;
+              _syncHit = true;
+              _visible = true;
+            });
+          }),
+        );
+      }
       return;
     }
     _localFile = null;
@@ -486,14 +507,18 @@ class _TaskBannerImageState extends State<TaskBannerImage> {
     if (!mounted) return;
     final url = widget.url.trim();
     if (!LocalImageStore.isLocalUri(url)) return;
-    final file = LocalImageStore.resolveExisting(url);
-    if (file == null) return;
-    if (_localFile?.path != file.path) {
-      setState(() {
-        _localFile = file;
-        _bytes = null;
-      });
-    }
+    final token = _token;
+    unawaited(
+      LocalImageStore.resolveExistingAsync(url).then((file) {
+        if (!mounted || token != _token || file == null) return;
+        if (_localFile?.path != file.path) {
+          setState(() {
+            _localFile = file;
+            _bytes = null;
+          });
+        }
+      }),
+    );
   }
 
   void _resolve() {
@@ -501,7 +526,15 @@ class _TaskBannerImageState extends State<TaskBannerImage> {
     final url = widget.url.trim();
     if (LocalImageStore.isLocalUri(url)) {
       _bytes = null;
-      _localFile = LocalImageStore.resolveExisting(url);
+      _localFile = LocalImageStore.resolveCached(url);
+      if (_localFile == null) {
+        unawaited(
+          LocalImageStore.resolveExistingAsync(url).then((file) {
+            if (!mounted || token != _token || file == null) return;
+            setState(() => _localFile = file);
+          }),
+        );
+      }
       return;
     }
     _localFile = null;

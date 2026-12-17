@@ -30,8 +30,39 @@ class LocalImageStore {
 
   static Directory? _rootDir;
 
+  /// Known existence of local image files by path, so widgets never hit the
+  /// disk synchronously while a list is scrolling.
+  static final Map<String, bool> _existsCache = <String, bool>{};
+
   static void configure(Directory storageDir) {
+    if (_rootDir?.path != storageDir.path) _existsCache.clear();
     _rootDir = storageDir;
+  }
+
+  /// Returns the file only when it is already known to exist (no disk access).
+  static File? resolveCached(String? uri, {Directory? root}) {
+    final file = resolve(uri, root: root);
+    if (file == null) return null;
+    return _existsCache[file.path] == true ? file : null;
+  }
+
+  /// Checks existence asynchronously and remembers the result.
+  static Future<File?> resolveExistingAsync(
+    String? uri, {
+    Directory? root,
+  }) async {
+    final file = resolve(uri, root: root);
+    if (file == null) return null;
+    final known = _existsCache[file.path];
+    if (known != null) return known ? file : null;
+    bool exists;
+    try {
+      exists = await file.exists();
+    } catch (_) {
+      exists = false;
+    }
+    _existsCache[file.path] = exists;
+    return exists ? file : null;
   }
 
   static bool isLocalUri(String? value) =>
@@ -140,6 +171,7 @@ class LocalImageStore {
     );
     await temp.writeAsBytes(bytes, flush: true);
     await temp.rename(target.path);
+    _existsCache[target.path] = true;
   }
 
   static Future<Uint8List?> optimizeBytes(

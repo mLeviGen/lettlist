@@ -475,10 +475,6 @@ void FlutterWindow::OnVisibilityChanged(bool visible) {
         "windowVisibilityChanged",
         std::make_unique<flutter::EncodableValue>(visible));
   }
-  if (!visible) {
-    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
-                             static_cast<SIZE_T>(-1));
-  }
 }
 
 void FlutterWindow::OnDestroy() {

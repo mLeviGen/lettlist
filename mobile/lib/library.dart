@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:letthub_sdk/letthub_sdk.dart';
 
+import 'haptics.dart';
 import 'l10n.dart';
 import 'letthub_sync.dart';
 import 'local_images.dart';
@@ -265,6 +266,7 @@ class MobileLibrary extends ChangeNotifier {
   String _key = '';
   String get key => _key;
   String themeId = 'silver';
+  String vibration = 'medium';
   bool railCentered = false;
   String language = 'ru';
   Locale get effectiveLocale => LettL10n.locale;
@@ -341,6 +343,8 @@ class MobileLibrary extends ChangeNotifier {
       _pendingHubName = stored['pendingHubName'] as String?;
       themeId = stored['themeId'] as String? ?? 'silver';
       railCentered = stored['railCentered'] == true;
+      vibration = LettHaptics.normalize(stored['vibration']);
+      LettHaptics.level = vibration;
       language = switch (stored['language']) {
         'en' => 'en',
         'uk' => 'uk',
@@ -1901,6 +1905,15 @@ class MobileLibrary extends ChangeNotifier {
     _notify();
   }
 
+  void setVibration(String value) {
+    final next = LettHaptics.normalize(value);
+    if (vibration == next) return;
+    vibration = next;
+    LettHaptics.level = next;
+    unawaited(_save());
+    _notify();
+  }
+
   void setRailCentered(bool centered) {
     if (railCentered == centered) return;
     railCentered = centered;
@@ -2479,7 +2492,7 @@ class MobileLibrary extends ChangeNotifier {
         .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
         .timeout(const Duration(seconds: 8));
     request.headers.contentType = ContentType.json;
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.1');
     request.add(
       utf8.encode(
         jsonEncode({
@@ -2568,7 +2581,7 @@ class MobileLibrary extends ChangeNotifier {
       'limit': '6',
     });
     final request = await _client.getUrl(uri).timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.1');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode == 429) {
       await response.drain<void>().catchError((_) {});
@@ -2648,7 +2661,7 @@ class MobileLibrary extends ChangeNotifier {
   }) async {
     final uri = Uri.https('api.tvmaze.com', '/search/shows', {'q': searchTerm});
     final request = await _client.getUrl(uri).timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.1');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode == 429) {
       await response.drain<void>().catchError((_) {});
@@ -2683,7 +2696,7 @@ class MobileLibrary extends ChangeNotifier {
     final epReq = await _client
         .getUrl(Uri.https('api.tvmaze.com', '/shows/$showId/episodes'))
         .timeout(const Duration(seconds: 8));
-    epReq.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.0.1');
+    epReq.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.1');
     final epRes = await epReq.close().timeout(const Duration(seconds: 8));
     final epBody = await readBody(epRes, timeout: const Duration(seconds: 8));
     if (epRes.statusCode != 200) return null;
@@ -3174,6 +3187,7 @@ class MobileLibrary extends ChangeNotifier {
       'pendingHubName': _pendingHubName,
       'themeId': themeId,
       'railCentered': railCentered,
+      'vibration': vibration,
       'language': language,
       if (_titleOrder.isNotEmpty) 'titleOrder': _titleOrder,
       if (_collectionOrder.isNotEmpty) 'collectionOrder': _collectionOrder,

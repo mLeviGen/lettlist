@@ -8,12 +8,15 @@ import 'package:material_ui/material_ui.dart';
 import 'bridge_qr.dart';
 import 'catalog.dart' show CatalogPage;
 import 'desktop_shell.dart';
+import 'haptics.dart';
 import 'letthub_sheet.dart';
 import 'library.dart';
 import 'local_images.dart';
 import 'poster_cache.dart';
+import 'quick_search.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
+import 'updates.dart';
 
 // Kept exported for catalog.dart compatibility; main.dart uses context.lt.* everywhere.
 const dim = Color(0xffacabb5);
@@ -31,6 +34,12 @@ Future<void> main() async {
     LocalImageStore.configure(Directory(path));
     final library = MobileLibrary(File('$path/library.json'));
     await library.load();
+    // Обновления «по воздуху», как в Lettudio: перед перезапуском дописать библиотеку на диск.
+    unawaited(
+      updater.start(storage: path, beforeRestart: library.flush).catchError((
+        Object _,
+      ) {}),
+    );
     runApp(LettListApp(library: library));
   } catch (_) {
     runApp(
@@ -118,7 +127,8 @@ class LibraryScreen extends StatefulWidget {
 enum _StatsPeriod {
   week('7 дней'),
   month('Месяц'),
-  year('Год');
+  year('Год'),
+  all('За всё время');
 
   const _StatsPeriod(this.label);
   final String label;
@@ -158,8 +168,11 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      library.active(state == AppLifecycleState.resumed);
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    library.active(state == AppLifecycleState.resumed);
+    // Вернулись (в том числе из «разрешить установку») — продолжить обновление или проверить.
+    if (state == AppLifecycleState.resumed) updater.onResume();
+  }
 
   @override
   void dispose() {
@@ -225,6 +238,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           },
           onQuickAdd: (navCtx) =>
               tab == 1 ? _editTask(navCtx) : _addTitle(navCtx),
+          onQuickSearch: _openQuickSearch,
           nativeWindowControls:
               !Platform.environment.containsKey('FLUTTER_TEST'),
         );
@@ -263,6 +277,14 @@ class _LibraryScreenState extends State<LibraryScreen>
                         _ => _queue(tabContext),
                       },
                     ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
+                child: UpdateBanner(
+                  onOpen: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(builder: (_) => const UpdatesPage()),
                   ),
                 ),
               ),
@@ -328,7 +350,6 @@ class _LibraryScreenState extends State<LibraryScreen>
           (a, b) =>
               (lastOpened[b['Id']] ?? 0).compareTo(lastOpened[a['Id']] ?? 0),
         );
-    final planned = videos.where((title) => hasStatus(title, 'planned')).length;
 
     final titleOrder = library.titleOrderFor(section);
     final titleRank = {
@@ -565,8 +586,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
       }
       return SizedBox(
-        width: 224,
-        height: 36,
+        width: 240,
+        height: 40,
         child: TextField(
           controller: _searchController,
           onChanged: (value) => setState(() => query = value),
@@ -602,15 +623,15 @@ class _LibraryScreenState extends State<LibraryScreen>
                     icon: Icon(Icons.close_rounded, size: 15, color: lt.dim),
                   ),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(999),
               borderSide: BorderSide(color: lt.edge),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(999),
               borderSide: BorderSide(color: lt.edge),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(999),
               borderSide: BorderSide(color: lt.accent),
             ),
           ),
@@ -781,7 +802,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           edgeOffset: topPad,
           onRefresh: () => _syncQueueWithWatchTime(context),
           child: CustomScrollView(
-            scrollCacheExtent: const ScrollCacheExtent.pixels(160),
+            scrollCacheExtent: const ScrollCacheExtent.pixels(800),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
@@ -796,12 +817,29 @@ class _LibraryScreenState extends State<LibraryScreen>
                         Row(
                           children: [
                             Expanded(
-                              child: _heading(
-                                context,
-                                tr('Очередь просмотра'),
-                                trQueueSubtitle(watching.length, planned),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tr('Очередь просмотра'),
+                                    style: TextStyle(
+                                      color: lt.ink,
+                                      fontSize: 27,
+                                      height: 1.12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  QueueSummaryBar(
+                                    library: library,
+                                    onOpenTitle: _detail,
+                                  ),
+                                ],
                               ),
                             ),
+                            const SizedBox(width: 12),
+                            Flexible(child: buildSearchField()),
+                            const SizedBox(width: 8),
                             PressScale(
                               child: FilledButton.icon(
                                 onPressed: () => _addTitle(context),
@@ -843,6 +881,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
+                              flex: 2,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -870,35 +909,28 @@ class _LibraryScreenState extends State<LibraryScreen>
                               ),
                             ),
                             const SizedBox(width: 12),
-                            buildSearchField(),
+                            Flexible(
+                              flex: 3,
+                              child: Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 7,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: filterControls,
+                              ),
+                            ),
                           ],
                         ),
                       ] else
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
+                        QueueSummaryBar(
+                          library: library,
+                          onOpenTitle: _detail,
+                          scrollPadding: const EdgeInsets.symmetric(
                             horizontal: kPageGutter,
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                trQueueSubtitle(watching.length, planned),
-                                style: TextStyle(color: lt.dim, fontSize: 13),
-                              ),
-                              const SizedBox(height: 12),
-                              buildSearchField(),
-                            ],
-                          ),
                         ),
-                      const SizedBox(height: 10),
-                      if (desktop)
-                        Wrap(
-                          spacing: 7,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: filterControls,
-                        )
-                      else
+                      if (!desktop) ...[
+                        const SizedBox(height: 10),
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           padding: const EdgeInsets.symmetric(
@@ -914,6 +946,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                             ],
                           ),
                         ),
+                      ],
                       if (!desktop && section == 'Тайтлы') ...[
                         const SizedBox(height: 8),
                         SingleChildScrollView(
@@ -1128,6 +1161,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         scrolled: scrolled,
         back: false,
         actions: [
+          PressScale(
+            child: IconButton(
+              tooltip: trQuickSearch(),
+              color: lt.ink,
+              onPressed: () => unawaited(_openQuickSearch(context)),
+              icon: const Icon(Icons.search_rounded),
+            ),
+          ),
           PressScale(
             child: IconButton(
               tooltip: tr('Добавить просмотренный'),
@@ -2206,6 +2247,28 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
+  Future<void> _openQuickSearch(BuildContext navContext) async {
+    final hit = await showQuickSearch(navContext, library);
+    if (hit == null || !mounted || !navContext.mounted) return;
+    switch (hit.kind) {
+      case QuickSearchKind.title:
+        _detail(navContext, hit.item);
+      case QuickSearchKind.collection:
+        setState(() {
+          tab = 0;
+          section = category(hit.item);
+          showCollections = false;
+          collection = hit.collection;
+          filter = 'all';
+          query = '';
+          _searchController.clear();
+        });
+      case QuickSearchKind.task:
+        setState(() => tab = 1);
+        await _editTask(navContext, hit.item);
+    }
+  }
+
   void _detail(BuildContext navContext, Fields title) {
     if (category(title) == 'Тайтлы') library.opened(title);
     Navigator.of(navContext).push(
@@ -2764,6 +2827,23 @@ class _LibraryScreenState extends State<LibraryScreen>
                             onAddChild: () => onAddChild(subId),
                           )
                         : null,
+                    // На телефоне то же меню открывается долгим нажатием.
+                    onLongPressStart: desktop
+                        ? null
+                        : (d) {
+                            HapticFeedback.mediumImpact();
+                            unawaited(
+                              _showSubtaskContextMenu(
+                                context,
+                                taskId: taskId,
+                                subId: subId,
+                                name: subName,
+                                done: subDone,
+                                position: d.globalPosition,
+                                onAddChild: () => onAddChild(subId),
+                              ),
+                            );
+                          },
                     child: Container(
                       margin: EdgeInsets.only(left: depth * 20.0),
                       padding: const EdgeInsets.symmetric(
@@ -3106,6 +3186,32 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  /// Начала периодов для «За всё время»: по месяцам с первой записи,
+  /// а если это больше трёх лет — по годам.
+  List<DateTime> _allTimeStarts(DateTime now) {
+    var earliest = ticks(DateTime(now.year, now.month));
+    for (final entry in library.history) {
+      final at = entry['At'];
+      if (at is int && at > 0 && at < earliest) earliest = at;
+    }
+    for (final task in library.tasks) {
+      final at = task['CompletedAt'];
+      if (at is int && at > 0 && at <= 3155378975999999999 && at < earliest) {
+        earliest = at;
+      }
+    }
+    final first = fromTicks(earliest);
+    final months = (now.year - first.year) * 12 + now.month - first.month + 1;
+    if (months > 36) {
+      return [for (var y = first.year; y <= now.year; y++) DateTime(y)];
+    }
+    final count = math.max(months, 2);
+    return List.generate(
+      count,
+      (i) => DateTime(now.year, now.month + i - count + 1),
+    );
+  }
+
   Widget _stats(BuildContext context) {
     final lt = context.lt;
     final now = DateTime.now();
@@ -3119,6 +3225,18 @@ class _LibraryScreenState extends State<LibraryScreen>
         12,
         (i) => DateTime(now.year, now.month + i - 11),
       ),
+      _StatsPeriod.all => _allTimeStarts(now),
+    };
+    final allYearly =
+        _statsPeriod == _StatsPeriod.all &&
+        starts.length > 1 &&
+        starts[1].year != starts[0].year;
+    String twoDigitsLabel(int n) => n.toString().padLeft(2, '0');
+    String bucketLabel(DateTime d) => switch (_statsPeriod) {
+      _StatsPeriod.year => twoDigitsLabel(d.month),
+      _StatsPeriod.all =>
+        allYearly ? '${d.year}' : '${twoDigitsLabel(d.month)}.${d.year % 100}',
+      _ => '${twoDigitsLabel(d.day)}.${twoDigitsLabel(d.month)}',
     };
     final fromTicksUtc = starts.map(ticks).toList();
     final untilTicks = ticks(until);
@@ -3198,8 +3316,6 @@ class _LibraryScreenState extends State<LibraryScreen>
       ),
     );
 
-    String twoDigits(int n) => n.toString().padLeft(2, '0');
-
     String chartTooltip(int index, int count) {
       final start = starts[index];
       final next = index + 1 == starts.length ? until : starts[index + 1];
@@ -3265,7 +3381,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                               context,
                               label:
                                   (i == 0 || i == count - 1 || i % 5 == 0)
-                                  ? '${starts[i].day}'
+                                  ? (_statsPeriod == _StatsPeriod.all
+                                        ? bucketLabel(starts[i])
+                                        : '${starts[i].day}')
                                   : '',
                               valueLabel: '${values[i]}',
                               ratio: values[i] / maximum,
@@ -3295,7 +3413,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                       children: [
                         for (final idx in tickIndices)
                           Text(
-                            '${twoDigits(starts[idx].day)}.${twoDigits(starts[idx].month)}',
+                            bucketLabel(starts[idx]),
                             style: TextStyle(
                               color: idx == count - 1 ? lt.accent : lt.dim,
                               fontSize: 11,
@@ -3326,9 +3444,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                             message: chartTooltip(i, values[i]),
                             child: _dayBar(
                               context,
-                              label: _statsPeriod == _StatsPeriod.year
-                                  ? twoDigits(starts[i].month)
-                                  : '${twoDigits(starts[i].day)}.${twoDigits(starts[i].month)}',
+                              label: bucketLabel(starts[i]),
                               valueLabel: '${values[i]}',
                               ratio: values[i] / maximum,
                               active: values[i] > 0,
@@ -3870,7 +3986,6 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
                               maxLength: 1000,
                               style: TextStyle(color: lt.ink, fontSize: 13),
                               decoration: InputDecoration(
-                                labelText: tr('Заметки'),
                                 hintText: tr('Заметки к тайтлу…'),
                                 counterText: '',
                                 fillColor: lt.raised,
@@ -3880,6 +3995,11 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
                                   vertical: 9,
                                 ),
                               ),
+                            ),
+                            const SizedBox(height: 8),
+                            _ContinueRatingRow(
+                              library: widget.library,
+                              title: title,
                             ),
                             const SizedBox(height: 8),
                             Wrap(
@@ -3968,7 +4088,14 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             key: const ValueKey('continue-toggle'),
-                            onTap: widget.onToggleExpanded,
+                            onTap: () {
+                              if (widget.expanded) {
+                                LettHaptics.tap();
+                              } else {
+                                LettHaptics.doubleTap();
+                              }
+                              widget.onToggleExpanded();
+                            },
                             borderRadius: BorderRadius.circular(16),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -4034,7 +4161,11 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
                       borderRadius: BorderRadius.circular(14),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: widget.onContinue,
+                        key: const ValueKey('continue-play'),
+                        onTap: () {
+                          LettHaptics.tap();
+                          widget.onContinue();
+                        },
                         borderRadius: BorderRadius.circular(14),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
@@ -4064,6 +4195,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
                       ),
                     ),
                   ),
+                  const SizedBox(width: 6),
                 ],
               ),
             ],
@@ -4104,15 +4236,21 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
                 ),
               ),
             )
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color: lt.surface,
-                borderRadius: BorderRadius.circular(22),
-                boxShadow: shadows,
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: cardContent,
+          : ScaleTransition(
+              scale: _pulse,
+              child: PressScale(
+                downScale: 0.975,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: lt.surface,
+                    borderRadius: BorderRadius.circular(22),
+                    boxShadow: shadows,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: cardContent,
+                  ),
+                ),
               ),
             ),
     );
@@ -6440,6 +6578,82 @@ class _TaskEditorState extends State<TaskEditor> {
     setState(
       () =>
           due = DateTime(day.year, day.month, day.day, time.hour, time.minute),
+    );
+  }
+}
+
+/// Оценка прямо в панели «Продолжить»: 10 звёзд, повторное нажатие сбрасывает.
+class _ContinueRatingRow extends StatelessWidget {
+  const _ContinueRatingRow({required this.library, required this.title});
+
+  final MobileLibrary library;
+  final Fields title;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    final id = title['Id'] as String;
+    final rating = library.titleRating(title);
+    final filled = rating == null ? 0 : rating.round();
+    return Row(
+      children: [
+        Text(
+          tr('Оценка'),
+          style: TextStyle(
+            color: lt.dim,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 1; i <= 10; i++)
+                  InkResponse(
+                    key: ValueKey('continue-star-$i'),
+                    radius: 16,
+                    onTap: () {
+                      LettHaptics.tap();
+                      library.setTitleRating(
+                        id,
+                        rating != null && rating.round() == i
+                            ? null
+                            : i.toDouble(),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 1.5,
+                        vertical: 3,
+                      ),
+                      child: Icon(
+                        i <= filled
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
+                        size: 21,
+                        color: i <= filled ? lt.accent : lt.quiet,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          rating != null ? '${formatRating(rating)} / 10' : tr('Не оценено'),
+          style: TextStyle(
+            color: rating != null ? lt.accent : lt.dim,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
   }
 }
