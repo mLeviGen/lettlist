@@ -2546,7 +2546,7 @@ class MobileLibrary extends ChangeNotifier {
         .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
         .timeout(const Duration(seconds: 8));
     request.headers.contentType = ContentType.json;
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.3');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.4');
     request.add(
       utf8.encode(
         jsonEncode({
@@ -2635,7 +2635,7 @@ class MobileLibrary extends ChangeNotifier {
       'limit': '6',
     });
     final request = await _client.getUrl(uri).timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.3');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.4');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode == 429) {
       await response.drain<void>().catchError((_) {});
@@ -2715,7 +2715,7 @@ class MobileLibrary extends ChangeNotifier {
   }) async {
     final uri = Uri.https('api.tvmaze.com', '/search/shows', {'q': searchTerm});
     final request = await _client.getUrl(uri).timeout(const Duration(seconds: 8));
-    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.3');
+    request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.4');
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode == 429) {
       await response.drain<void>().catchError((_) {});
@@ -2750,7 +2750,7 @@ class MobileLibrary extends ChangeNotifier {
     final epReq = await _client
         .getUrl(Uri.https('api.tvmaze.com', '/shows/$showId/episodes'))
         .timeout(const Duration(seconds: 8));
-    epReq.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.3');
+    epReq.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.4');
     final epRes = await epReq.close().timeout(const Duration(seconds: 8));
     final epBody = await readBody(epRes, timeout: const Duration(seconds: 8));
     if (epRes.statusCode != 200) return null;

@@ -376,7 +376,14 @@ class _LibraryScreenState extends State<LibraryScreen>
             }
             return a.toLowerCase().compareTo(b.toLowerCase());
           });
-    final selectedGroup = collections.contains(collection) ? collection : null;
+    final hasUngrouped = inSection.any(
+      (title) => (title['Collection'] as String? ?? '').trim().isEmpty,
+    );
+    final selectedGroup =
+        (collection == kNoCollectionFilter && hasUngrouped) ||
+            collections.contains(collection)
+        ? collection
+        : null;
     final term = query.trim().toLowerCase();
     final isDoneView =
         section == 'Тайтлы' &&
@@ -418,7 +425,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         inSection.where((title) {
           final col = (title['Collection'] as String? ?? '').trim();
           final matchesGroup =
-              showCollections || selectedGroup == null || col == selectedGroup;
+              showCollections ||
+              selectedGroup == null ||
+              (selectedGroup == kNoCollectionFilter
+                  ? col.isEmpty
+                  : col == selectedGroup);
           final matchesStatus = filter == 'all' || hasStatus(title, filter);
           final haystack =
               '${title['Name'] ?? ''} ${title['SourceUrl'] ?? ''} ${showCollections ? col : ''}'
@@ -748,9 +759,16 @@ class _LibraryScreenState extends State<LibraryScreen>
         LettFrostedDropdown<String>(
           label: tr('Подборка'),
           selectedValue: selectedGroup ?? '',
-          selectedLabel: selectedGroup ?? tr('Все подборки'),
+          selectedLabel: selectedGroup == kNoCollectionFilter
+              ? tr('Без подборки')
+              : selectedGroup ?? tr('Все подборки'),
           options: [
             LettDropdownOption(value: '', label: tr('Все подборки')),
+            if (hasUngrouped)
+              LettDropdownOption(
+                value: kNoCollectionFilter,
+                label: tr('Без подборки'),
+              ),
             for (final group in collections)
               LettDropdownOption(value: group, label: group),
           ],
@@ -802,7 +820,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       children: [
         RefreshIndicator(
           edgeOffset: topPad,
-          onRefresh: () => _syncQueueWithWatchTime(context),
+          onRefresh: () {
+            LettHaptics.tap();
+            return _syncQueueWithWatchTime(context);
+          },
           child: CustomScrollView(
             scrollCacheExtent: const ScrollCacheExtent.pixels(800),
             physics: const AlwaysScrollableScrollPhysics(),
@@ -1242,7 +1263,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         borderRadius: BorderRadius.circular(999),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: () {
+            LettHaptics.tap();
+            onTap();
+          },
           borderRadius: BorderRadius.circular(999),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 150),
@@ -1282,7 +1306,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         borderRadius: BorderRadius.circular(12),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: () {
+            LettHaptics.tap();
+            onTap();
+          },
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -1741,7 +1768,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                   onDoubleTap: desktop ? () => _detail(context, title) : null,
                   onLongPress: desktop
                       ? null
-                      : () => _showTitleActions(context, title),
+                      : () {
+                          LettHaptics.tap();
+                          _showTitleActions(context, title);
+                        },
                   borderRadius: BorderRadius.circular(desktop ? 14 : 16),
                   child: Padding(
                     padding: desktop
@@ -1954,6 +1984,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         label: tr('Редактировать тайтл'),
         icon: Icons.edit_outlined,
       ),
+      DesktopMenuAction(
+        value: 'collection',
+        label: tr('В подборку…'),
+        icon: Icons.folder_outlined,
+      ),
       if (isVideo) ...[
         DesktopMenuAction(
           value: 'status:watching',
@@ -2001,6 +2036,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         _detail(context, title);
       case 'edit':
         await showEditTitleSheet(context, library, title);
+      case 'collection':
+        await showTitleCollectionPicker(context, library, title);
       case 'status:watching':
         library.setStatus(titleId, 'watching');
       case 'status:planned':
@@ -2215,6 +2252,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ),
                 _menuTile(
                   sheetContext,
+                  icon: Icons.folder_outlined,
+                  label: tr('В подборку…'),
+                  onTap: () => Navigator.pop(sheetContext, 'collection'),
+                ),
+                _menuTile(
+                  sheetContext,
                   icon: Icons.notifications_active_outlined,
                   label: tr('Дата продолжения'),
                   onTap: () => Navigator.pop(sheetContext, 'sequel'),
@@ -2243,6 +2286,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     switch (action) {
       case 'edit':
         await showEditTitleSheet(context, library, title);
+      case 'collection':
+        await showTitleCollectionPicker(context, library, title);
       case 'sequel':
         await showSequelDateDialog(context, library, title);
       case 'open':
@@ -2278,7 +2323,10 @@ class _LibraryScreenState extends State<LibraryScreen>
           label,
           style: TextStyle(color: color, fontWeight: FontWeight.w600),
         ),
-        onTap: onTap,
+        onTap: () {
+          LettHaptics.tap();
+          onTap();
+        },
       ),
     );
   }
@@ -2587,6 +2635,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   ? tr('Вернуть в список')
                                   : tr('Выполнить дело'),
                               onPressed: () {
+                                if (isDone) {
+                                  LettHaptics.tap();
+                                } else {
+                                  LettHaptics.doubleTap();
+                                }
                                 library.setTaskDone(taskId, !isDone);
                                 showTopToast(
                                   context,
@@ -2961,6 +3014,27 @@ class _LibraryScreenState extends State<LibraryScreen>
                               ),
                             ),
                           ),
+                          SizedBox(
+                            width: 26,
+                            height: 26,
+                            child: IconButton(
+                              key: ValueKey('subtask-delete-$subId'),
+                              padding: EdgeInsets.zero,
+                              tooltip: tr('Удалить подпункт'),
+                              onPressed: () => _deleteSubtask(
+                                context,
+                                taskId: taskId,
+                                subId: subId,
+                                name: subName,
+                                hasChildren: hasChildren,
+                              ),
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 16,
+                                color: lt.dim,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -3052,8 +3126,51 @@ class _LibraryScreenState extends State<LibraryScreen>
           library.renameSubtask(taskId, subId, renamed);
         }
       case 'delete':
-        library.removeSubtask(taskId, subId);
+        await _deleteSubtask(
+          context,
+          taskId: taskId,
+          subId: subId,
+          name: name,
+          hasChildren: _subtaskHasChildren(taskId, subId),
+        );
     }
+  }
+
+  bool _subtaskHasChildren(String taskId, String subId) {
+    final item = library.task(taskId);
+    if (item == null) return false;
+    bool walk(List<Fields> nodes) {
+      for (final node in nodes) {
+        final children = node['Children'] as List<Fields>;
+        if (node['Id'] == subId) return children.isNotEmpty;
+        if (walk(children)) return true;
+      }
+      return false;
+    }
+
+    return walk(library.subtasksOf(item));
+  }
+
+  /// Удалить один подпункт дела. Если у него есть вложенные — сначала спросить.
+  Future<void> _deleteSubtask(
+    BuildContext context, {
+    required String taskId,
+    required String subId,
+    required String name,
+    required bool hasChildren,
+  }) async {
+    if (hasChildren) {
+      final ok = await showConfirmDialog(
+        context,
+        title: trDeleteSubtaskConfirm(name),
+        confirmLabel: tr('Удалить'),
+        destructive: true,
+      );
+      if (!ok || !mounted || !context.mounted) return;
+    }
+    LettHaptics.tap();
+    library.removeSubtask(taskId, subId);
+    if (context.mounted) showTopToast(context, tr('Подпункт удалён.'));
   }
 
   Future<String?> _promptRenameSubtask(BuildContext context, String initial) {
@@ -3138,6 +3255,11 @@ class _LibraryScreenState extends State<LibraryScreen>
     final taskId = task['Id'] as String;
     switch (action) {
       case 'toggle':
+        if (isDone) {
+          LettHaptics.tap();
+        } else {
+          LettHaptics.doubleTap();
+        }
         library.setTaskDone(taskId, !isDone);
         showTopToast(
           context,
@@ -4693,8 +4815,10 @@ class _TitlePageState extends State<TitlePage> {
                               borderRadius: BorderRadius.circular(14),
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
-                                onTap: () =>
-                                    library.setStatus(widget.id, entry.key),
+                                onTap: () {
+                                  LettHaptics.tap();
+                                  library.setStatus(widget.id, entry.key);
+                                },
                                 borderRadius: BorderRadius.circular(14),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
@@ -4727,15 +4851,33 @@ class _TitlePageState extends State<TitlePage> {
                     )
                   : const SizedBox.shrink();
 
-              final hasLinks =
-                  (link is String && link.isNotEmpty) ||
-                  (title['CatalogUrl'] is String &&
-                      (title['CatalogUrl'] as String).isNotEmpty);
+              // Кнопка подборки есть всегда, поэтому строка ссылок не пустая.
+              const hasLinks = true;
+              final collectionName =
+                  (title['Collection'] as String? ?? '').trim();
 
               final linksWrap = Wrap(
                 spacing: 8,
                 runSpacing: 6,
                 children: [
+                  PressScale(
+                    child: TextButton.icon(
+                      key: const ValueKey('title-collection-button'),
+                      icon: Icon(
+                        collectionName.isEmpty
+                            ? Icons.create_new_folder_outlined
+                            : Icons.folder_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        collectionName.isEmpty
+                            ? tr('В подборку…')
+                            : collectionName,
+                      ),
+                      onPressed: () =>
+                          showTitleCollectionPicker(context, library, title),
+                    ),
+                  ),
                   if (link is String && link.isNotEmpty)
                     PressScale(
                       child: TextButton.icon(
@@ -5471,6 +5613,11 @@ class _TitlePageState extends State<TitlePage> {
                             widget.id,
                             picked['Key'],
                           );
+                          if (seen) {
+                            LettHaptics.tap();
+                          } else {
+                            LettHaptics.doubleTap();
+                          }
                           library.mark(title, picked, !seen);
                           setState(() {
                             selectedSeason = seen ? season : null;
@@ -6677,3 +6824,9 @@ class _ContinueRatingRow extends StatelessWidget {
     );
   }
 }
+
+String trDeleteSubtaskConfirm(String name) => switch (LettL10n.lang) {
+  'en' => 'Delete “$name” and its nested items?',
+  'uk' => 'Видалити «$name» разом із вкладеними пунктами?',
+  _ => 'Удалить «$name» вместе с вложенными пунктами?',
+};

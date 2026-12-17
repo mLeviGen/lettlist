@@ -317,6 +317,7 @@ class LettFrostedDropdown<T> extends StatelessWidget {
       maxHeight: 340,
     );
     if (picked != null) {
+      LettHaptics.tap();
       onSelected(picked);
     }
   }
@@ -612,7 +613,10 @@ class LettListTabs extends StatelessWidget {
               animationDuration: Duration.zero,
               child: InkWell(
                 customBorder: const StadiumBorder(),
-                onTap: () => onSelected(index),
+                onTap: () {
+                  LettHaptics.tap();
+                  onSelected(index);
+                },
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -998,84 +1002,65 @@ class MoreMenu extends StatelessWidget {
       ('en', 'English'),
       ('system', tr('Системный')),
     ];
+    // Как в Lettudio: заголовки секций мелкими заглавными, под каждым — панель.
+    // Вибрация — ползунок силы с подписью выбранного уровня, язык — строка
+    // «Язык интерфейса» с выпадающим списком.
     return showAdaptiveModal<void>(
       context,
       maxWidth: 420,
       builder: (sheetContext) => ListenableBuilder(
         listenable: library,
         builder: (sheetContext, _) {
-        final lt = sheetContext.lt;
-        final desktop = DesktopScope.isDesktop(sheetContext);
-        return SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(16, desktop ? 18 : 12, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!desktop) ...[
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: lt.edge,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                ],
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    tr('Язык'),
-                    style: TextStyle(
-                      color: lt.ink,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
+          final lt = sheetContext.lt;
+          final desktop = DesktopScope.isDesktop(sheetContext);
+          Widget sectionHeader(String text) => Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+            child: Text(
+              text.toUpperCase(),
+              style: TextStyle(
+                color: lt.dim,
+                fontSize: 12,
+                letterSpacing: 1.2,
+              ),
+            ),
+          );
+          Widget panel({required Widget child, EdgeInsets? padding}) =>
+              Container(
+                padding: padding ?? const EdgeInsets.fromLTRB(16, 10, 8, 6),
+                decoration: BoxDecoration(
+                  color: lt.raised,
+                  borderRadius: BorderRadius.circular(18),
                 ),
-                const SizedBox(height: 6),
-                for (final (code, label) in options)
-                  PressScale(
-                    downScale: 0.99,
-                    child: ListTile(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      title: Text(
-                        label,
-                        style: TextStyle(
-                          color: lt.ink,
-                          fontWeight: library.language == code
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                child: child,
+              );
+          final levelIndex = LettHaptics.levels
+              .indexOf(library.vibration)
+              .clamp(0, LettHaptics.levels.length - 1);
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(16, desktop ? 18 : 12, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!desktop) ...[
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: lt.edge,
+                          borderRadius: BorderRadius.circular(999),
                         ),
                       ),
-                      trailing: library.language == code
-                          ? Icon(Icons.check_rounded, color: lt.accent)
-                          : null,
-                      onTap: () {
-                        LettHaptics.tap();
-                        library.setLanguage(code);
-                      },
                     ),
-                  ),
-                if (!desktop) ...[
-                  const SizedBox(height: 14),
+                    const SizedBox(height: 14),
+                  ],
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
                     child: Text(
-                      trVibrationTitle(),
+                      trLanguageAndVibration(),
                       style: TextStyle(
                         color: lt.ink,
                         fontSize: 18,
@@ -1083,61 +1068,133 @@ class MoreMenu extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
-                    child: Text(
-                      trVibrationHint(),
-                      style: TextStyle(color: lt.dim, fontSize: 12.5),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      for (final (i, level) in LettHaptics.levels.indexed) ...[
-                        if (i > 0) const SizedBox(width: 6),
-                        Expanded(
-                          child: PressScale(
-                            child: Material(
-                              key: ValueKey('vibration-$level'),
-                              color: library.vibration == level
-                                  ? lt.accent
-                                  : lt.raised,
-                              borderRadius: BorderRadius.circular(14),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: () {
-                                  library.setVibration(level);
-                                  LettHaptics.tap();
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 11,
-                                  ),
-                                  child: Text(
-                                    trVibrationName(level),
-                                    textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: library.vibration == level
-                                          ? lt.darkInk
-                                          : lt.ink,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                  if (!desktop) ...[
+                    sectionHeader(trVibrationTitle()),
+                    panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  trVibrationStrength(),
+                                  style: TextStyle(color: lt.ink),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: Text(
+                                  trVibrationName(library.vibration),
+                                  style: TextStyle(
+                                    color: lt.accent,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
+                            ],
+                          ),
+                          Slider(
+                            key: const ValueKey('vibration-slider'),
+                            value: levelIndex.toDouble(),
+                            min: 0,
+                            max: (LettHaptics.levels.length - 1).toDouble(),
+                            divisions: LettHaptics.levels.length - 1,
+                            label: trVibrationName(library.vibration),
+                            onChanged: (v) {
+                              final level = LettHaptics.levels[v.round()];
+                              if (level == library.vibration) return;
+                              library.setVibration(level);
+                              LettHaptics.tap(); // сразу почувствовать силу
+                            },
+                          ),
+                          Row(
+                            children: [
+                              for (final level in LettHaptics.levels)
+                                Expanded(
+                                  child: InkWell(
+                                    key: ValueKey('vibration-$level'),
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () {
+                                      library.setVibration(level);
+                                      LettHaptics.tap();
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        trVibrationName(level),
+                                        textAlign: TextAlign.center,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: library.vibration == level
+                                              ? lt.accent
+                                              : lt.dim,
+                                          fontSize: 11.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                      child: Text(
+                        trVibrationHint(),
+                        style: TextStyle(color: lt.dim, fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  sectionHeader(tr('Язык')),
+                  panel(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              tr('Язык интерфейса'),
+                              style: TextStyle(color: lt.ink),
                             ),
                           ),
-                        ),
-                      ],
-                    ],
+                          LettFrostedDropdown<String>(
+                            key: const ValueKey('language-dropdown'),
+                            label: tr('Язык интерфейса'),
+                            selectedValue: library.language,
+                            selectedLabel: options
+                                .firstWhere(
+                                  (o) => o.$1 == library.language,
+                                  orElse: () => options.first,
+                                )
+                                .$2,
+                            options: [
+                              for (final (code, label) in options)
+                                LettDropdownOption(value: code, label: label),
+                            ],
+                            onSelected: (code) {
+                              LettHaptics.tap();
+                              library.setLanguage(code);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
-        );
+          );
         },
       ),
     );
@@ -2798,6 +2855,145 @@ Widget _sheetAction(
     ),
   );
 }
+
+/// Значение фильтра подборок «Без подборки» (не может совпасть с именем).
+const String kNoCollectionFilter = '\u0000none';
+
+/// Выбор подборки для одного тайтла: существующие подборки того же раздела,
+/// «Без подборки» и «Новая подборка…».
+Future<void> showTitleCollectionPicker(
+  BuildContext context,
+  MobileLibrary library,
+  Fields title,
+) async {
+  final titleId = title['Id'] as String?;
+  if (titleId == null) return;
+  final current = (title['Collection'] as String? ?? '').trim();
+  final section = category(title);
+  final names =
+      library.titles
+          .where((t) => category(t) == section)
+          .map((t) => (t['Collection'] as String? ?? '').trim())
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+  const newValue = '\u0000new';
+  const noneValue = '\u0000none';
+  final picked = await showAdaptiveModal<String>(
+    context,
+    maxWidth: 420,
+    builder: (sheetContext) {
+      final lt = sheetContext.lt;
+      Widget row(String value, String label, IconData icon, bool checked) =>
+          ListTile(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: Icon(icon, color: checked ? lt.accent : lt.dim, size: 21),
+            title: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: lt.ink, fontWeight: FontWeight.w600),
+            ),
+            trailing: checked
+                ? Icon(Icons.check_rounded, color: lt.accent, size: 20)
+                : null,
+            onTap: () => Navigator.pop(sheetContext, value),
+          );
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Text(
+                tr('Подборка'),
+                style: TextStyle(
+                  color: lt.ink,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  row(
+                    noneValue,
+                    tr('Без подборки'),
+                    Icons.folder_off_outlined,
+                    current.isEmpty,
+                  ),
+                  for (final name in names)
+                    row(name, name, Icons.folder_outlined, name == current),
+                  row(
+                    newValue,
+                    tr('Новая подборка…'),
+                    Icons.create_new_folder_outlined,
+                    false,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+  if (picked == null || !context.mounted) return;
+  String? target;
+  if (picked == noneValue) {
+    target = null;
+  } else if (picked == newValue) {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('Новая подборка…')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: InputDecoration(hintText: tr('Название подборки')),
+          onSubmitted: (v) => Navigator.pop(dialogContext, v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tr('Отмена')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: Text(tr('Сохранить')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.trim().isEmpty || !context.mounted) return;
+    target = name.trim();
+  } else {
+    target = picked;
+  }
+  if ((target ?? '') == current) return;
+  LettHaptics.tap();
+  library.moveTitleToCollection(titleId, target);
+  showTopToast(
+    context,
+    target == null ? tr('Тайтл убран из подборки.') : trMovedToFolder(target),
+  );
+}
+
+String trMovedToFolder(String name) => switch (LettL10n.lang) {
+  'en' => 'Moved to “$name”.',
+  'uk' => 'Перенесено в «$name».',
+  _ => 'Перенесено в «$name».',
+};
 
 class _RenameResult {
   const _RenameResult(this.name, this.onlyCategory);

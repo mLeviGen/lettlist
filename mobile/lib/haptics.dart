@@ -54,6 +54,8 @@ String trVibrationTitle() => _t('Вибрация', 'Vibration', 'Вібраці
 String trLanguageAndVibration() =>
     _t('Язык и вибро', 'Language & vibration', 'Мова та вібро');
 
+String trVibrationStrength() => _t('Сила', 'Strength', 'Сила');
+
 String trVibrationName(String level) => switch (level) {
   'off' => _t('Выкл.', 'Off', 'Вимк.'),
   'light' => _t('Лёгкая', 'Light', 'Легка'),

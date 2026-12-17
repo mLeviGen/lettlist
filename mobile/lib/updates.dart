@@ -17,7 +17,7 @@ import 'themes.dart';
 import 'ui_parts.dart';
 
 /// Версия приложения для подписей в интерфейсе (синхронизировать с pubspec.yaml).
-const String kAppVersion = '1.1.3';
+const String kAppVersion = '1.1.4';
 
 const String _repo = 'mLeviGen/lettlist';
 
@@ -215,6 +215,10 @@ class Updater extends ChangeNotifier {
 
   UpdateState state = UpdateState.idle;
   ReleaseInfo? release;
+
+  /// Опубликованный релиз установленной версии (если последняя проверка
+  /// показала, что она и есть последняя) — для «Что нового» в этой версии.
+  ReleaseInfo? current;
   AppVersion? installed;
   double progress = 0;
   String error = '';
@@ -353,6 +357,7 @@ class Updater extends ChangeNotifier {
       );
       final newer = latest.version.compareTo(installed!) > 0;
       release = newer ? latest : null;
+      if (latest.version.compareTo(installed!) == 0) current = latest;
       lastCheckOk = true;
       _settings['lastOk'] = DateTime.now().millisecondsSinceEpoch;
       unawaited(_saveSettings());
@@ -717,14 +722,66 @@ try {
 
 // ───────────────────────────── Интерфейс ─────────────────────────────
 
-String _plainNotes(String md) => md
-    .split('\n')
-    .where((line) => !line.trimLeft().startsWith('#'))
-    .join('\n')
-    .replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => m.group(1)!)
-    .replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m.group(1)!)
-    .replaceAll(RegExp(r'^\s*[-*] ', multiLine: true), '• ')
-    .trim();
+/// Пункты из текста релиза: строки «- …» / «* …» без markdown-разметки;
+/// заголовки и пустые строки пропускаются (как в Lettudio).
+List<String> releaseNoteBullets(String notes) => [
+  for (final line in notes.split(RegExp(r'\r?\n')))
+    if (RegExp(r'^\s*[-*]\s+\S').hasMatch(line))
+      line
+          .replaceFirst(RegExp(r'^\s*[-*]\s+'), '')
+          .replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => m.group(1)!)
+          .replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m.group(1)!)
+          .trim(),
+];
+
+class _NoteBullets extends StatelessWidget {
+  const _NoteBullets(this.items);
+
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    return Material(
+      color: lt.surface,
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final item in items)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, right: 10),
+                      child: Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: lt.accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        item,
+                        style: TextStyle(color: lt.ink, height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// Подпись к пункту «Обновления» в меню: новая версия или текущая.
 String updatesMenuSubtitle(Updater u) => u.state == UpdateState.available
@@ -856,7 +913,12 @@ class UpdateSection extends StatelessWidget {
       listenable: updater,
       builder: (context, _) {
         final u = updater;
-        final notes = u.release == null ? '' : _plainNotes(u.release!.notes);
+        final notes = u.release == null
+            ? const <String>[]
+            : releaseNoteBullets(u.release!.notes);
+        final currentNotes = u.release != null || u.current == null
+            ? const <String>[]
+            : releaseNoteBullets(u.current!.notes);
         // Подпись — только когда есть что сказать.
         final String? status = u.error.isNotEmpty
             ? u.error
@@ -973,17 +1035,18 @@ class UpdateSection extends StatelessWidget {
                   'Що нового в ${u.release!.version}',
                 ),
               ),
-              Material(
-                color: lt.surface,
-                borderRadius: BorderRadius.circular(28),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
-                  child: SelectableText(
-                    notes,
-                    style: TextStyle(color: lt.ink, height: 1.4),
-                  ),
+              _NoteBullets(notes),
+            ],
+            if (currentNotes.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              LettSectionLabel(
+                _l(
+                  'Что нового в ${u.current!.version}',
+                  'What’s new in ${u.current!.version}',
+                  'Що нового в ${u.current!.version}',
                 ),
               ),
+              _NoteBullets(currentNotes),
             ],
           ],
         );

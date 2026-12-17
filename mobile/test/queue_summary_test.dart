@@ -87,7 +87,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Язык и вибро'));
     await tester.pumpAndSettle();
-    expect(find.text('Вибрация'), findsOneWidget);
+    expect(find.text('ВИБРАЦИЯ'), findsOneWidget);
+    expect(find.byKey(const ValueKey('vibration-slider')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('vibration-strong')));
     await tester.pumpAndSettle();
     expect(library.vibration, 'strong');
