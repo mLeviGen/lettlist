@@ -453,6 +453,26 @@ ThemeData buildLettThemeData(LettTheme t) {
     hoverColor: t.hover.withValues(alpha: 0.55),
     scaffoldBackgroundColor: t.ground,
     canvasColor: t.ground,
+    // Переходы между экранами без «снимков» страниц: на Android снимок
+    // (особенно страницы с размытием фона) в первый кадр мог прийти белым,
+    // отсюда белая вспышка при открытии пунктов из «Ещё». Фон под переходом —
+    // цвет фона темы.
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: <TargetPlatform, PageTransitionsBuilder>{
+        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(
+          allowSnapshotting: false,
+          fallbackColor: t.ground,
+        ),
+        TargetPlatform.windows: ZoomPageTransitionsBuilder(
+          allowSnapshotting: false,
+          backgroundColor: t.ground,
+        ),
+        TargetPlatform.linux: ZoomPageTransitionsBuilder(
+          allowSnapshotting: false,
+          backgroundColor: t.ground,
+        ),
+      },
+    ),
     dividerColor: t.edge,
     colorScheme: scheme,
     appBarTheme: AppBarTheme(
