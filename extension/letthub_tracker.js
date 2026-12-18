@@ -661,6 +661,34 @@
       ep = nextUnwatchedEpisode(title, watchedSet);
     }
 
+    // Which episode this title's playback is on. Marking an episode makes the
+    // next unwatched one the inferred episode while the same video is still
+    // past 85%; without this every later heartbeat (and the final "ended")
+    // marked one more episode. Likewise a hint that changes while the position
+    // is already past 85% is not a fresh completion of the new episode.
+    var positionRatio = (function () {
+      var d = Number(ev.duration);
+      var t = Number(ev.currentTime);
+      return Number.isFinite(d) && d >= 120 && Number.isFinite(t) && t >= 0 ? t / d : null;
+    })();
+    var playing = trackerState.playingEpisodes || (trackerState.playingEpisodes = {});
+    var current = playing[title.Id];
+    if (current && tsMs - current.at > 30 * 60 * 1000) current = null;
+    var explicitEpisode = Number.isInteger(evEp) && evEp > 0;
+    if (!explicitEpisode && current && positionRatio !== null && positionRatio >= 0.85) {
+      var stillPlaying = eps.find(function (e) { return e && e.Key === current.key; });
+      if (stillPlaying) ep = stillPlaying;
+    }
+    var lateSwitch = false;
+    if (ep) {
+      if (current && current.key !== ep.Key) {
+        lateSwitch = positionRatio !== null && positionRatio >= 0.85;
+      } else if (current) {
+        lateSwitch = current.late && !(positionRatio !== null && positionRatio < 0.85);
+      }
+      playing[title.Id] = { key: ep.Key, late: lateSwitch, at: tsMs };
+    }
+
     var trackedSeconds = trackerState.trackedSeconds || (trackerState.trackedSeconds = {});
     var acc = (trackedSeconds[title.Id] || 0) + delta;
     var addedMin = 0;
@@ -777,8 +805,9 @@
     var epRuntime = ep && ep.Minutes > 0 ? ep.Minutes * 60 : validDuration ? duration : 0;
     var reachedByTime = Boolean(ep) && epRuntime >= 120 && epPlayed >= epRuntime * 0.85;
     var reachedThreshold =
-      Boolean(ev.ended) ||
-      (validDuration && validTime && duration >= 120 && currentTime / duration >= 0.85) ||
+      (!lateSwitch &&
+        (Boolean(ev.ended) ||
+          (validDuration && validTime && duration >= 120 && currentTime / duration >= 0.85))) ||
       reachedByTime;
 
     var autoMarkedKeys = trackerState.autoMarkedKeys || (trackerState.autoMarkedKeys = new Set());

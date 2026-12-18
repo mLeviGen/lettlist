@@ -301,6 +301,90 @@ test("episode is marked by played time when the player never reports the 85% pos
   assert.equal(next.autoWatched, false);
 });
 
+function makeSeriesRecords(count) {
+  const title = {
+    Id: "g1",
+    Name: "Gosick",
+    Kind: "Анимация",
+    SourceUrl: "https://old.yummyani.me/catalog/item/gosik",
+    Link: null,
+    Episodes: Array.from({ length: count }, (_, i) => ({
+      Key: `tvmaze:${459501 + i}`, Season: 1, Number: i + 1, Minutes: 25
+    })),
+    WatchParts: []
+  };
+  return { "title/g1": JSON.stringify(title), "status/g1": "watching" };
+}
+
+function marksOf(runtime, titleId) {
+  return Object.keys(runtime.pendingRecords)
+    .filter((k) => k.startsWith(`mark/${titleId}/`))
+    .sort();
+}
+
+test("staying past 85% of one episode marks only that episode, not one more per heartbeat", () => {
+  // Page without an episode hint: the tracker infers the next unwatched episode.
+  const records = makeSeriesRecords(8);
+  const runtime = {};
+  let at = 1700000000000;
+  const ev = (currentTime, extra = {}) => ({
+    pageUrl: "https://old.yummyani.me/catalog/item/gosik",
+    pageTitle: "Gosick",
+    deltaSeconds: 15,
+    currentTime,
+    duration: 1462,
+    ...extra
+  });
+  heartbeat(runtime, records, ev(600), (at += 15000));
+  const crossed = heartbeat(runtime, records, ev(1250), (at += 15000));
+  assert.equal(crossed.autoWatched, true);
+  assert.equal(crossed.episode, 1);
+  for (let t = 1265; t < 1460; t += 15) {
+    const res = heartbeat(runtime, records, ev(t), (at += 15000));
+    assert.equal(res.autoWatched, false, `extra episode marked at ${t}s`);
+    assert.equal(res.episode, 1);
+  }
+  const ended = heartbeat(runtime, records, ev(1462, { ended: true }), (at += 15000));
+  assert.equal(ended.autoWatched, false);
+  assert.deepEqual(marksOf(runtime, "g1"), ["mark/g1/tvmaze:459501"]);
+
+  // The next episode starts from the beginning and is counted normally.
+  const start = heartbeat(runtime, records, ev(10), (at += 15000));
+  assert.equal(start.episode, 2);
+  const second = heartbeat(runtime, records, ev(1300), (at += 15000));
+  assert.equal(second.autoWatched, true);
+  assert.deepEqual(marksOf(runtime, "g1"), ["mark/g1/tvmaze:459501", "mark/g1/tvmaze:459502"]);
+});
+
+test("an episode hint that changes while the position is past 85% does not mark the new episode", () => {
+  const records = makeSeriesRecords(8);
+  const runtime = {};
+  let at = 1700000000000;
+  const ev = (episode, currentTime, extra = {}) => ({
+    pageUrl: "https://old.yummyani.me/catalog/item/gosik",
+    pageTitle: "Gosick",
+    season: 1,
+    episode,
+    deltaSeconds: 15,
+    currentTime,
+    duration: 1462,
+    ...extra
+  });
+  heartbeat(runtime, records, ev(1, 600), (at += 15000));
+  assert.equal(heartbeat(runtime, records, ev(1, 1300), (at += 15000)).autoWatched, true);
+  for (let n = 2; n <= 7; n++) {
+    const res = heartbeat(runtime, records, ev(n, 1300 + n * 15), (at += 15000));
+    assert.equal(res.autoWatched, false, `episode ${n} marked by a hint change`);
+  }
+  assert.equal(heartbeat(runtime, records, ev(7, 1462, { ended: true }), (at += 15000)).autoWatched, false);
+  assert.deepEqual(marksOf(runtime, "g1"), ["mark/g1/tvmaze:459501"]);
+
+  // Playing the hinted episode from its start counts it again.
+  heartbeat(runtime, records, ev(7, 20), (at += 15000));
+  assert.equal(heartbeat(runtime, records, ev(7, 1300), (at += 15000)).autoWatched, true);
+  assert.equal(runtime.pendingRecords["mark/g1/tvmaze:459507"], "1");
+});
+
 test("titles with a watch plan but no Episodes list get episodes derived from WatchParts", () => {
   const title = {
     Id: "fable",
