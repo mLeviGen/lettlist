@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'bridge_qr.dart';
-import 'catalog.dart' show CatalogPage;
+import 'catalog.dart' show CatalogPage, catalogPageLabel;
 import 'desktop_shell.dart';
 import 'haptics.dart';
 import 'letthub_sheet.dart';
@@ -4896,7 +4896,9 @@ class _TitlePageState extends State<TitlePage> {
                       child: TextButton(
                         onPressed: () =>
                             _launch(title['CatalogUrl'] as String),
-                        child: Text(tr('Карточка TVmaze')),
+                        child: Text(
+                          catalogPageLabel(title['CatalogUrl'] as String),
+                        ),
                       ),
                     ),
                 ],

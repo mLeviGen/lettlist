@@ -1,0 +1,289 @@
+[
+ {
+  "id": "61903",
+  "name": "Kaguya-sama wa Kokurasetai: Otona e no Kaidan",
+  "russian": "Госпожа Кагуя: в любви как на войне — Лестница во взрослую жизнь",
+  "kind": "tv_special",
+  "status": "released",
+  "episodes": 1,
+  "episodesAired": 0,
+  "duration": 52,
+  "url": "https://shikimori.io/animes/61903-kaguya-sama-wa-kokurasetai-otona-e-no-kaidan",
+  "airedOn": {
+   "year": 2025,
+   "date": "2025-12-31"
+  },
+  "related": [
+   {
+    "relationKind": "prequel",
+    "anime": {
+     "id": "52198"
+    }
+   },
+   {
+    "relationKind": "sequel",
+    "anime": {
+     "id": "63212"
+    }
+   },
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   }
+  ]
+ },
+ {
+  "id": "52198",
+  "name": "Kaguya-sama wa Kokurasetai: First Kiss wa Owaranai",
+  "russian": "Госпожа Кагуя: в любви как на войне — Первый поцелуй никогда не заканчивается",
+  "kind": "movie",
+  "status": "released",
+  "episodes": 1,
+  "episodesAired": 0,
+  "duration": 96,
+  "url": "https://shikimori.io/animes/52198-kaguya-sama-wa-kokurasetai-first-kiss-wa-owaranai",
+  "airedOn": {
+   "year": 2022,
+   "date": "2022-12-17"
+  },
+  "related": [
+   {
+    "relationKind": "prequel",
+    "anime": {
+     "id": "43608"
+    }
+   },
+   {
+    "relationKind": "sequel",
+    "anime": {
+     "id": "61903"
+    }
+   },
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   }
+  ]
+ },
+ {
+  "id": "43608",
+  "name": "Kaguya-sama wa Kokurasetai: Ultra Romantic",
+  "russian": "Госпожа Кагуя: в любви как на войне 3",
+  "kind": "tv",
+  "status": "released",
+  "episodes": 13,
+  "episodesAired": 13,
+  "duration": 23,
+  "url": "https://shikimori.io/animes/43608-kaguya-sama-wa-kokurasetai-ultra-romantic",
+  "airedOn": {
+   "year": 2022,
+   "date": "2022-04-09"
+  },
+  "related": [
+   {
+    "relationKind": "prequel",
+    "anime": {
+     "id": "40591"
+    }
+   },
+   {
+    "relationKind": "sequel",
+    "anime": {
+     "id": "52198"
+    }
+   },
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   },
+   {
+    "relationKind": "side_story",
+    "anime": {
+     "id": "50325"
+    }
+   }
+  ]
+ },
+ {
+  "id": "50325",
+  "name": "Kaguya-sama wa Kokurasetai: Ultra Romantic Teaser PV - Ishigami Yuu wa Kataritai",
+  "russian": "Госпожа Кагуя: в любви как на войне 3 — Ю Исигами хочет поговорить",
+  "kind": "pv",
+  "status": "released",
+  "episodes": 1,
+  "episodesAired": 1,
+  "duration": 9,
+  "url": "https://shikimori.io/animes/50325-kaguya-sama-wa-kokurasetai-ultra-romantic-teaser-pv-ishigami-yuu-wa-kataritai",
+  "airedOn": {
+   "year": 2021,
+   "date": "2021-10-21"
+  },
+  "related": [
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   },
+   {
+    "relationKind": "parent_story",
+    "anime": {
+     "id": "43608"
+    }
+   }
+  ]
+ },
+ {
+  "id": "43609",
+  "name": "Kaguya-sama wa Kokurasetai? Tensai-tachi no Renai Zunousen OVA",
+  "russian": "Госпожа Кагуя: в любви как на войне OVA",
+  "kind": "ova",
+  "status": "released",
+  "episodes": 1,
+  "episodesAired": 1,
+  "duration": 24,
+  "url": "https://shikimori.io/animes/43609-kaguya-sama-wa-kokurasetai-tensai-tachi-no-renai-zunousen-ova",
+  "airedOn": {
+   "year": 2021,
+   "date": "2021-05-19"
+  },
+  "related": [
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   },
+   {
+    "relationKind": "parent_story",
+    "anime": {
+     "id": "40591"
+    }
+   }
+  ]
+ },
+ {
+  "id": "44270",
+  "name": "He Wei Dao x Hui Yeda Xiaojie Xiangyao Wo Gaobai",
+  "russian": "Госпожа Кагуя: в любви как на войне x He Wei Dao",
+  "kind": "cm",
+  "status": "released",
+  "episodes": 2,
+  "episodesAired": 0,
+  "duration": 3,
+  "url": "https://shikimori.io/animes/44270-he-wei-dao-x-hui-yeda-xiaojie-xiangyao-wo-gaobai",
+  "airedOn": {
+   "year": 2020,
+   "date": "2020-10-18"
+  },
+  "related": [
+   {
+    "relationKind": "other",
+    "anime": {
+     "id": "40591"
+    }
+   }
+  ]
+ },
+ {
+  "id": "40591",
+  "name": "Kaguya-sama wa Kokurasetai? Tensai-tachi no Renai Zunousen",
+  "russian": "Госпожа Кагуя: в любви как на войне 2",
+  "kind": "tv",
+  "status": "released",
+  "episodes": 12,
+  "episodesAired": 12,
+  "duration": 24,
+  "url": "https://shikimori.io/animes/40591-kaguya-sama-wa-kokurasetai-tensai-tachi-no-renai-zunousen",
+  "airedOn": {
+   "year": 2020,
+   "date": "2020-04-11"
+  },
+  "related": [
+   {
+    "relationKind": "prequel",
+    "anime": {
+     "id": "37999"
+    }
+   },
+   {
+    "relationKind": "sequel",
+    "anime": {
+     "id": "43608"
+    }
+   },
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   },
+   {
+    "relationKind": "side_story",
+    "anime": {
+     "id": "43609"
+    }
+   },
+   {
+    "relationKind": "other",
+    "anime": {
+     "id": "44270"
+    }
+   }
+  ]
+ },
+ {
+  "id": "37999",
+  "name": "Kaguya-sama wa Kokurasetai: Tensai-tachi no Renai Zunousen",
+  "russian": "Госпожа Кагуя: в любви как на войне",
+  "kind": "tv",
+  "status": "released",
+  "episodes": 12,
+  "episodesAired": 12,
+  "duration": 25,
+  "url": "https://shikimori.io/animes/37999-kaguya-sama-wa-kokurasetai-tensai-tachi-no-renai-zunousen",
+  "airedOn": {
+   "year": 2019,
+   "date": "2019-01-12"
+  },
+  "related": [
+   {
+    "relationKind": "sequel",
+    "anime": {
+     "id": "40591"
+    }
+   },
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   },
+   {
+    "relationKind": "other",
+    "anime": {
+     "id": "44270"
+    }
+   }
+  ]
+ },
+ {
+  "id": "63212",
+  "name": "Kaguya-sama wa Kokurasetai Movie",
+  "russian": "Госпожа Кагуя: в любви как на войне. Фильм",
+  "kind": "movie",
+  "status": "anons",
+  "episodes": 1,
+  "episodesAired": 0,
+  "duration": 0,
+  "url": "https://shikimori.io/animes/63212-kaguya-sama-wa-kokurasetai-movie",
+  "airedOn": {
+   "year": null,
+   "date": null
+  },
+  "related": [
+   {
+    "relationKind": "prequel",
+    "anime": {
+     "id": "61903"
+    }
+   },
+   {
+    "relationKind": "adaptation",
+    "anime": null
+   }
+  ]
+ }
+]

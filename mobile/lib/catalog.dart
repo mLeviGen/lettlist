@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -27,34 +28,180 @@ enum _CatalogSource { shikimori, tvmaze }
 
 Future<List<Fields>> _searchShikimori(String words) async {
   const query =
-      r'query($value:String!){animes(search:$value,limit:15){id name russian kind status episodes episodesAired duration url airedOn{year} poster{mainUrl originalUrl}}}';
-  final request = await _client
-      .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
-      .timeout(const Duration(seconds: 8));
-  request.headers.contentType = ContentType.json;
-  request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.5');
-  request.add(
-    utf8.encode(
-      jsonEncode({
-        'query': query,
-        'variables': {'value': words},
-      }),
-    ),
-  );
-  final response = await request.close().timeout(const Duration(seconds: 8));
-  final body = await MobileLibrary.readBody(response);
-  if (response.statusCode != 200) {
-    throw HttpException('HTTP ${response.statusCode}');
-  }
-  final parsed = jsonDecode(body);
+      r'query($value:String!){animes(search:$value,limit:15){id name russian kind status episodes episodesAired duration url franchise airedOn{year} poster{mainUrl originalUrl}}}';
+  final parsed = await _shikimoriQuery(query, {'value': words});
   final animes =
       ((parsed is Map ? parsed['data'] : null) as Map?)?['animes'] as List?;
   if (animes == null) return const [];
   return [
     for (final item in animes)
       if (item is Map)
-        <String, dynamic>{'_source': 'shikimori', ...item.cast<String, dynamic>()},
+        <String, dynamic>{
+          '_source': 'shikimori',
+          ...item.cast<String, dynamic>(),
+        },
   ];
+}
+
+Future<Object?> _shikimoriQuery(
+  String query,
+  Map<String, Object?> variables,
+) async {
+  final request = await _client
+      .postUrl(Uri.parse('https://shikimori.io/api/graphql'))
+      .timeout(const Duration(seconds: 8));
+  request.headers.contentType = ContentType.json;
+  request.headers.set(HttpHeaders.userAgentHeader, 'LettList/1.1.5');
+  request.add(
+    utf8.encode(jsonEncode({'query': query, 'variables': variables})),
+  );
+  final response = await request.close().timeout(const Duration(seconds: 8));
+  final body = await MobileLibrary.readBody(response);
+  if (response.statusCode != 200) {
+    throw HttpException('HTTP ${response.statusCode}');
+  }
+  return jsonDecode(body);
+}
+
+/// Every entry of a Shikimori franchise (seasons, films, OVA…), oldest first.
+/// Shikimori keeps each season as its own anime, so one search hit alone
+/// would give the title a single season.
+Future<List<Fields>> _shikimoriFranchise(String franchise) async {
+  const query =
+      r'query($value:String!,$page:PositiveInt!){animes(franchise:$value,limit:50,page:$page,order:aired_on){id name russian kind status episodes episodesAired duration url airedOn{year date} related{relationKind anime{id}}}}';
+  final found = <Fields>[];
+  for (var page = 1; page <= 3; page++) {
+    final parsed = await _shikimoriQuery(query, {
+      'value': franchise,
+      'page': page,
+    });
+    final animes =
+        ((parsed is Map ? parsed['data'] : null) as Map?)?['animes'] as List?;
+    if (animes == null) break;
+    found.addAll(animes.whereType<Map>().map((a) => a.cast<String, dynamic>()));
+    if (animes.length < 50) break;
+  }
+  return found;
+}
+
+const _watchableKinds = {
+  'tv',
+  'tv_short',
+  'movie',
+  'ova',
+  'ona',
+  'special',
+  'tv_special',
+};
+
+String _partKind(String? kind) => switch (kind) {
+  'movie' => 'Фильм',
+  'ova' => 'OVA',
+  'ona' => 'ONA',
+  'special' || 'tv_special' => 'Спецвыпуск',
+  _ => 'Сезон',
+};
+
+/// Turns a franchise into watch parts: the chosen entry and the sequels that
+/// follow it are required, everything else (prequels, OVA, spin-offs) can be
+/// picked but does not count towards progress.
+({List<Fields> parts, List<Fields> episodes}) shikimoriPlan(
+  Fields chosen,
+  List<Fields> franchise,
+  String chosenLabel,
+) {
+  final chosenId = chosen['id']?.toString() ?? '0';
+  final byId = <String, Fields>{
+    for (final item in franchise)
+      if (_watchableKinds.contains(item['kind'])) item['id'].toString(): item,
+  };
+  byId[chosenId] = {...?byId[chosenId], ...chosen};
+
+  final required = <String>{chosenId};
+  final queue = [chosenId];
+  while (queue.isNotEmpty) {
+    for (final relation
+        in (byId[queue.removeLast()]?['related'] as List?) ?? const []) {
+      if (relation is! Map || relation['relationKind'] != 'sequel') continue;
+      final next = (relation['anime'] as Map?)?['id']?.toString();
+      if (next != null && byId.containsKey(next) && required.add(next)) {
+        queue.add(next);
+      }
+    }
+  }
+
+  String date(Fields item) =>
+      ((item['airedOn'] as Map?)?['date'] as String?) ?? '9999';
+  final ordered = byId.values.toList()
+    ..sort((a, b) {
+      final byDate = date(a).compareTo(date(b));
+      if (byDate != 0) return byDate;
+      return (int.tryParse('${a['id']}') ?? 0).compareTo(
+        int.tryParse('${b['id']}') ?? 0,
+      );
+    });
+
+  // Names like "Госпожа Кагуя: в любви как на войне — Первый поцелуй" lose
+  // the shared beginning, so the season picker shows what differs.
+  final franchiseRoot = ordered
+      .where((item) => _partKind(item['kind']) == 'Сезон')
+      .map((item) => (item['russian'] as String?)?.trim() ?? '')
+      .firstWhere((name) => name.isNotEmpty, orElse: () => chosenLabel);
+  String partName(Fields item, String kind) {
+    final ru = (item['russian'] as String?)?.trim() ?? '';
+    var name = ru.isNotEmpty ? ru : (item['name'] as String?)?.trim() ?? '';
+    if (franchiseRoot.isNotEmpty && name.startsWith(franchiseRoot)) {
+      name = name
+          .substring(franchiseRoot.length)
+          .replaceFirst(RegExp(r'^[\s.:—–\-]+'), '')
+          .trim();
+    }
+    return name.isEmpty ? kind : name;
+  }
+
+  final parts = <Fields>[];
+  final episodes = <Fields>[];
+  var seasons = 0;
+  var extras = 0;
+  for (final item in ordered) {
+    final id = item['id'].toString();
+    final kind = _partKind(item['kind'] as String?);
+    final status = item['status'] as String? ?? '';
+    final aired = max(0, (item['episodesAired'] as num?)?.toInt() ?? 0);
+    var total = max(0, (item['episodes'] as num?)?.toInt() ?? 0);
+    if (kind == 'Фильм' && total == 0) total = 1;
+    final released = status == 'released' ? max(aired, total) : aired;
+    total = total == 0 ? 0 : max(total, released);
+    final count = total > 0 ? total : released;
+    final rawMinutes = (item['duration'] as num?)?.toInt() ?? 0;
+    final minutes = rawMinutes > 0 ? rawMinutes : 24;
+    final season = kind == 'Сезон' ? ++seasons : -(++extras);
+    final name = kind == 'Сезон' ? 'Сезон $season' : partName(item, kind);
+    parts.add({
+      'Season': season,
+      'Name': name,
+      'Kind': kind,
+      'CatalogKey': id,
+      'CatalogUrl': item['url'],
+      'Required': required.contains(id),
+      'Primary': id == chosenId,
+      'Released': released,
+      'Total': total,
+      'Airing': status == 'ongoing' || status == 'anons',
+      'Minutes': minutes,
+    });
+    for (var n = 1; n <= count; n++) {
+      episodes.add({
+        'Key': 'shiki:$id:1:$n',
+        'Season': season,
+        'Number': n,
+        'Name': 'Серия $n',
+        'Minutes': minutes,
+        if (season < 0) 'PartName': name,
+      });
+    }
+  }
+  return (parts: parts, episodes: episodes);
 }
 
 class CatalogPage extends StatefulWidget {
@@ -128,48 +275,34 @@ class _CatalogPageState extends State<CatalogPage> {
   Future<void> _chooseShikimori(Fields anime) async {
     final idStr = anime['id']?.toString() ?? '0';
     final catalogId = int.tryParse(idStr) ?? 0;
-    final totalRaw = (anime['episodes'] as num?)?.toInt() ?? 0;
-    final airedRaw = (anime['episodesAired'] as num?)?.toInt() ?? 0;
-    final statusStr = anime['status'] as String? ?? '';
-    final released = statusStr == 'released'
-        ? (totalRaw > 0 ? totalRaw : airedRaw)
-        : airedRaw;
-    final total = totalRaw > 0 ? totalRaw : released;
-    final count = total > 0 ? total : released;
-    final rawDur = (anime['duration'] as num?)?.toInt() ?? 0;
-    final dur = rawDur > 0 ? rawDur : 24;
     final ru = (anime['russian'] as String?)?.trim() ?? '';
     final orig = (anime['name'] as String?)?.trim() ?? '';
     final label = ru.isNotEmpty ? ru : orig;
     final posterMap = anime['poster'] as Map?;
     final posterUrl =
-        (posterMap?['mainUrl'] as String?) ?? (posterMap?['originalUrl'] as String?);
+        (posterMap?['mainUrl'] as String?) ??
+        (posterMap?['originalUrl'] as String?);
     final existingPoster = (widget.existing?['Poster'] as String?)?.trim();
-    final year = ((anime['airedOn'] as Map?)?['year'] as num?)?.toInt().toString();
+    final year = ((anime['airedOn'] as Map?)?['year'] as num?)
+        ?.toInt()
+        .toString();
 
-    final episodes = <Fields>[
-      for (var n = 1; n <= count; n++)
-        {
-          'Key': 'shiki:$idStr:1:$n',
-          'Season': 1,
-          'Number': n,
-          'Name': 'Серия $n',
-          'Minutes': dur,
-        },
-    ];
-    final watchParts = count > 0
-        ? <Fields>[
-            {
-              'Season': 1,
-              'Name': 'Сезон 1',
-              'Required': true,
-              'Primary': true,
-              'Released': released,
-              'Total': total,
-              'Airing': statusStr == 'ongoing',
-            },
-          ]
-        : widget.existing?['WatchParts'];
+    var franchise = <Fields>[];
+    final franchiseName = (anime['franchise'] as String?)?.trim() ?? '';
+    if (franchiseName.isNotEmpty) {
+      setState(() {
+        busy = true;
+        note = null;
+      });
+      try {
+        franchise = await _shikimoriFranchise(franchiseName);
+      } catch (_) {
+        // Without the franchise the chosen entry alone still makes a title.
+      } finally {
+        if (mounted) setState(() => busy = false);
+      }
+    }
+    final plan = shikimoriPlan(anime, franchise, label);
 
     if (!mounted) return;
     Navigator.of(context).pop(<String, dynamic>{
@@ -178,16 +311,19 @@ class _CatalogPageState extends State<CatalogPage> {
       'Year': year ?? widget.existing?['Year'],
       'CatalogId': catalogId,
       'CatalogUrl': anime['url'],
-      if (posterUrl != null || (existingPoster != null && existingPoster.isNotEmpty))
+      if (posterUrl != null ||
+          (existingPoster != null && existingPoster.isNotEmpty))
         'Poster': (existingPoster != null && existingPoster.isNotEmpty)
             ? existingPoster
             : posterUrl,
-      'WatchParts': ?watchParts,
-      'Episodes': episodes.isEmpty
-          ? (widget.existing?['Episodes'] ?? episodes)
-          : episodes,
+      'WatchParts': plan.episodes.isEmpty
+          ? (widget.existing?['WatchParts'])
+          : plan.parts,
+      'Episodes': plan.episodes.isEmpty
+          ? (widget.existing?['Episodes'] ?? plan.episodes)
+          : plan.episodes,
       'ManualEpisodes':
-          episodes.isEmpty && widget.existing?['ManualEpisodes'] == true,
+          plan.episodes.isEmpty && widget.existing?['ManualEpisodes'] == true,
     });
   }
 
@@ -695,7 +831,7 @@ class _TitlePageState extends State<TitlePage> {
                 if (title['CatalogUrl'] is String)
                   TextButton(
                     onPressed: () => _launch(title['CatalogUrl']),
-                    child: Text(tr('Карточка TVmaze')),
+                    child: Text(catalogPageLabel(title['CatalogUrl'])),
                   ),
               ],
             ),
@@ -901,3 +1037,7 @@ class _FieldsDialogState extends State<_FieldsDialog> {
     });
   }
 }
+
+String catalogPageLabel(String address) => tr(
+  address.contains('shikimori') ? 'Карточка Shikimori' : 'Карточка TVmaze',
+);

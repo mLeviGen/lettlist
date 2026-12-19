@@ -607,6 +607,7 @@ const Map<String, String> _enMap = {
   'Укажи от 0 до 600 минут на серию.':
       'Enter 0 to 600 minutes per episode.',
   'Карточка TVmaze': 'TVmaze page',
+  'Карточка Shikimori': 'Shikimori page',
 
   // Continue Card
   'Продолжить просмотр': 'Continue watching',
@@ -1158,6 +1159,7 @@ const Map<String, String> _ukMap = {
       'Вкажи від 1 до 1000 серій на сезон і до 5000 загалом.',
   'Укажи от 0 до 600 минут на серию.': 'Вкажи від 0 до 600 хвилин на серію.',
   'Карточка TVmaze': 'Картка TVmaze',
+  'Карточка Shikimori': 'Картка Shikimori',
 
   // Continue Card
   'Продолжить просмотр': 'Продовжити перегляд',
