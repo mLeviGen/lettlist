@@ -451,11 +451,7 @@ class _DesktopShellState extends State<DesktopShell>
 
     return DesktopScope(
       enabled: true,
-      onOpenSignIn: () {
-        _closeOverlay();
-        final navCtx = _contentNavKey.currentState?.overlay?.context ?? context;
-        unawaited(_account.openSignIn(navCtx));
-      },
+      onOpenSignIn: _openSignIn,
       onOpenSettings: () => _navigateTab(3),
       child: Builder(
         builder: (shellCtx) => CallbackShortcuts(
@@ -1053,6 +1049,16 @@ class _DesktopShellState extends State<DesktopShell>
     );
   }
 
+  // Dialogs opened from the profile popover outlive it, so they are shown
+  // from a context that stays mounted, not the popover's own.
+  BuildContext get _dialogHostContext =>
+      _contentNavKey.currentState?.overlay?.context ?? context;
+
+  void _openSignIn() {
+    _closeOverlay();
+    unawaited(_account.openSignIn(_dialogHostContext));
+  }
+
   Widget _buildProfilePopover(LettTheme lt) {
     final library = widget.library;
     final user = library.hubUser;
@@ -1188,10 +1194,7 @@ class _DesktopShellState extends State<DesktopShell>
                             style: FilledButton.styleFrom(
                               shape: const StadiumBorder(),
                             ),
-                            onPressed: () {
-                              _closeOverlay();
-                              unawaited(_account.openSignIn(context));
-                            },
+                            onPressed: _openSignIn,
                             child: Text(tr('Войти через LettID')),
                           ),
                         ),
@@ -1211,7 +1214,9 @@ class _DesktopShellState extends State<DesktopShell>
                               child: InkWell(
                                 onTap: () {
                                   _closeOverlay();
-                                  unawaited(_account.changeAvatar(context));
+                                  unawaited(
+                                    _account.changeAvatar(_dialogHostContext),
+                                  );
                                 },
                                 customBorder: const CircleBorder(),
                                 child: avatar,
@@ -1257,7 +1262,9 @@ class _DesktopShellState extends State<DesktopShell>
                                 ),
                                 onPressed: () {
                                   _closeOverlay();
-                                  unawaited(_account.openEditSheet(context));
+                                  unawaited(
+                                    _account.openEditSheet(_dialogHostContext),
+                                  );
                                 },
                               ),
                             ),

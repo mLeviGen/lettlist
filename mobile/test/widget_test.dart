@@ -1213,4 +1213,35 @@ void main() {
       folder.deleteSync(recursive: true);
     },
   );
+
+  testWidgets('desktop LettID pill opens the sign-in forms', (tester) async {
+    tester.view.physicalSize = const Size(1180, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final folder = Directory.systemTemp.createTempSync(
+      'lettlist-desktop-login-',
+    );
+    final library = _ScreenLibrary(File('${folder.path}/library.json'));
+    await tester.runAsync(library.load);
+    await tester.pumpWidget(LettListApp(library: library, forceDesktop: true));
+    await tester.pumpAndSettle();
+    for (final option in ['Логин и пароль', 'Ввести 6-значный код']) {
+      await tester.tap(find.byKey(const Key('desktop-lettid-pill')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Войти через LettID').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget, reason: option);
+      expect(find.byType(TextField), findsWidgets, reason: option);
+      await tester.tap(find.byTooltip('Закрыть').last);
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    library.dispose();
+    folder.deleteSync(recursive: true);
+  });
 }
