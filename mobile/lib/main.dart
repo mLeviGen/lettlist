@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -54,6 +55,11 @@ Future<void> main() async {
     );
   }
 }
+
+/// Высота кнопок и поиска в шапке очереди на ПК — как у стандартной
+/// FilledButton («Добавить дело»): 40 с поправкой на плотность (на ПК 32).
+double queueHeaderControlHeight(BuildContext context) =>
+    40 + Theme.of(context).visualDensity.baseSizeAdjustment.dy;
 
 class LettListApp extends StatelessWidget {
   const LettListApp({
@@ -597,7 +603,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
       return SizedBox(
         width: 240,
-        height: 40,
+        height: queueHeaderControlHeight(context),
         child: TextField(
           controller: _searchController,
           onChanged: (value) => setState(() => query = value),
@@ -613,12 +619,12 @@ class _LibraryScreenState extends State<LibraryScreen>
             fillColor: lt.surface,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 10,
-              vertical: 8,
+              vertical: 6,
             ),
             prefixIcon: Icon(Icons.search_rounded, size: 16, color: lt.quiet),
             prefixIconConstraints: const BoxConstraints(
               minWidth: 34,
-              minHeight: 34,
+              minHeight: 28,
             ),
             suffixIcon: query.isEmpty
                 ? null
@@ -888,11 +894,15 @@ class _LibraryScreenState extends State<LibraryScreen>
                                           ? IconButton.filled(
                                               tooltip: tr('Добавить тайтл'),
                                               style: IconButton.styleFrom(
-                                                fixedSize: const Size.square(
-                                                  40,
+                                                fixedSize: Size.square(
+                                                  queueHeaderControlHeight(
+                                                    context,
+                                                  ),
                                                 ),
-                                                minimumSize: const Size.square(
-                                                  40,
+                                                minimumSize: Size.square(
+                                                  queueHeaderControlHeight(
+                                                    context,
+                                                  ),
                                                 ),
                                                 padding: EdgeInsets.zero,
                                                 tapTargetSize:
@@ -906,11 +916,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                                               ),
                                             )
                                           : FilledButton.icon(
+                                              // Высота по умолчанию — как у
+                                              // «Добавить дело».
                                               style: FilledButton.styleFrom(
-                                                fixedSize: const Size.fromHeight(
-                                                  40,
-                                                ),
-                                                minimumSize: const Size(0, 40),
                                                 tapTargetSize:
                                                     MaterialTapTargetSize
                                                         .shrinkWrap,
@@ -930,8 +938,16 @@ class _LibraryScreenState extends State<LibraryScreen>
                                         child: IconButton(
                                           tooltip: tr('Дополнительно'),
                                           style: IconButton.styleFrom(
-                                            fixedSize: const Size.square(40),
-                                            minimumSize: const Size.square(40),
+                                            fixedSize: Size.square(
+                                              queueHeaderControlHeight(
+                                                context,
+                                              ),
+                                            ),
+                                            minimumSize: Size.square(
+                                              queueHeaderControlHeight(
+                                                context,
+                                              ),
+                                            ),
                                             padding: EdgeInsets.zero,
                                             tapTargetSize:
                                                 MaterialTapTargetSize
@@ -3733,8 +3749,13 @@ class _LibraryScreenState extends State<LibraryScreen>
               const SizedBox(height: 12),
               periodChips,
             ],
-            hint(
-              '${formatShortDate(starts.first)} — ${formatShortDate(today)}',
+            // Диапазон дат — вровень с заголовком, без отступа подсказок.
+            Padding(
+              padding: EdgeInsets.only(top: desktop ? 4 : 8),
+              child: Text(
+                '${formatShortDate(starts.first)} — ${formatShortDate(today)}',
+                style: TextStyle(color: lt.dim, fontSize: 12.5),
+              ),
             ),
             const SizedBox(height: kSectionGap),
             if (wide)
@@ -4483,6 +4504,7 @@ class _TitlePageState extends State<TitlePage> {
   int? selectedSeason;
   String? selectedEpisode;
   bool _ratingCriteriaExpanded = false;
+  final _ratingCriteriaHeight = _HeightSink();
   double? _draftRating;
   Map<String, double> _draftCriteria = {};
   bool _ratingDirty = false;
@@ -5154,158 +5176,161 @@ class _TitlePageState extends State<TitlePage> {
                           ),
                         ),
                       ),
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
-                        child: !_ratingCriteriaExpanded
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Divider(height: 12, color: lt.edge),
-                                    for (final c in kRatingCriteria)
-                                      Builder(
-                                        builder: (context) {
-                                          final val = criteria[c.key];
-                                          return Row(
-                                            children: [
-                                              SizedBox(
-                                                width: 74,
-                                                child: Text(
-                                                  tr(c.label),
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: lt.dim,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w500,
+                      _HeightProbe(
+                        sink: _ratingCriteriaHeight,
+                        child: AnimatedSize(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          child: !_ratingCriteriaExpanded
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Divider(height: 12, color: lt.edge),
+                                      for (final c in kRatingCriteria)
+                                        Builder(
+                                          builder: (context) {
+                                            final val = criteria[c.key];
+                                            return Row(
+                                              children: [
+                                                SizedBox(
+                                                  width: 74,
+                                                  child: Text(
+                                                    tr(c.label),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: lt.dim,
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w500,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                              Expanded(
-                                                child: SliderTheme(
-                                                  data: SliderTheme.of(context)
-                                                      .copyWith(
-                                                        padding:
-                                                            const EdgeInsets.symmetric(
-                                                              horizontal: 4,
-                                                            ),
-                                                      ),
-                                                  child: Slider(
-                                                    value: val ?? 0,
-                                                    min: 0,
-                                                    max: 10,
-                                                    divisions: 100,
-                                                    label: formatRating(val ?? 0),
-                                                    onChanged: (v) => setState(() {
-                                                      final rounded =
-                                                          (v * 10).round() / 10.0;
-                                                      _draftCriteria[c.key] =
-                                                          rounded;
-                                                      final avg =
-                                                          MobileLibrary.averageRatingCriteria(
-                                                            _draftCriteria,
-                                                          );
-                                                      _draftRating = avg;
-                                                      _ratingController.text =
-                                                          avg == null
-                                                          ? ''
-                                                          : formatRating(avg);
-                                                      _ratingDirty = true;
-                                                    }),
-                                                  ),
-                                                ),
-                                              ),
-                                              SizedBox(
-                                                width: 30,
-                                                child: Text(
-                                                  val != null
-                                                      ? formatRating(val)
-                                                      : '—',
-                                                  textAlign: TextAlign.right,
-                                                  style: TextStyle(
-                                                    color: val != null
-                                                        ? lt.ink
-                                                        : lt.quiet,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontFeatures: const [
-                                                      FontFeature
-                                                          .tabularFigures(),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                              SizedBox(
-                                                width: 24,
-                                                child: val != null
-                                                    ? IconButton(
-                                                        tooltip: tr('Сбросить'),
-                                                        visualDensity:
-                                                            VisualDensity
-                                                                .compact,
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        iconSize: 15,
-                                                        onPressed: () =>
-                                                            setState(() {
-                                                              _draftCriteria
-                                                                  .remove(
-                                                                    c.key,
-                                                                  );
-                                                              if (_draftCriteria
-                                                                  .isNotEmpty) {
-                                                                final avg =
-                                                                    MobileLibrary.averageRatingCriteria(
-                                                                      _draftCriteria,
-                                                                    );
-                                                                _draftRating =
-                                                                    avg;
-                                                                _ratingController
-                                                                        .text =
-                                                                    avg == null
-                                                                    ? ''
-                                                                    : formatRating(
-                                                                        avg,
-                                                                      );
-                                                              }
-                                                              _ratingDirty =
-                                                                  true;
-                                                            }),
-                                                        icon: Icon(
-                                                          Icons.close_rounded,
-                                                          color: lt.dim,
+                                                Expanded(
+                                                  child: SliderTheme(
+                                                    data: SliderTheme.of(context)
+                                                        .copyWith(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal: 4,
+                                                              ),
                                                         ),
-                                                      )
-                                                    : null,
-                                              ),
-                                            ],
-                                          );
-                                        },
-                                      ),
-                                    if (criteriaAvg != null)
-                                      Padding(
-                                        padding: const EdgeInsets.only(
-                                          top: 4,
-                                          left: 2,
+                                                    child: Slider(
+                                                      value: val ?? 0,
+                                                      min: 0,
+                                                      max: 10,
+                                                      divisions: 100,
+                                                      label: formatRating(val ?? 0),
+                                                      onChanged: (v) => setState(() {
+                                                        final rounded =
+                                                            (v * 10).round() / 10.0;
+                                                        _draftCriteria[c.key] =
+                                                            rounded;
+                                                        final avg =
+                                                            MobileLibrary.averageRatingCriteria(
+                                                              _draftCriteria,
+                                                            );
+                                                        _draftRating = avg;
+                                                        _ratingController.text =
+                                                            avg == null
+                                                            ? ''
+                                                            : formatRating(avg);
+                                                        _ratingDirty = true;
+                                                      }),
+                                                    ),
+                                                  ),
+                                                ),
+                                                SizedBox(
+                                                  width: 30,
+                                                  child: Text(
+                                                    val != null
+                                                        ? formatRating(val)
+                                                        : '—',
+                                                    textAlign: TextAlign.right,
+                                                    style: TextStyle(
+                                                      color: val != null
+                                                          ? lt.ink
+                                                          : lt.quiet,
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w600,
+                                                      fontFeatures: const [
+                                                        FontFeature
+                                                            .tabularFigures(),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                                SizedBox(
+                                                  width: 24,
+                                                  child: val != null
+                                                      ? IconButton(
+                                                          tooltip: tr('Сбросить'),
+                                                          visualDensity:
+                                                              VisualDensity
+                                                                  .compact,
+                                                          padding:
+                                                              EdgeInsets.zero,
+                                                          iconSize: 15,
+                                                          onPressed: () =>
+                                                              setState(() {
+                                                                _draftCriteria
+                                                                    .remove(
+                                                                      c.key,
+                                                                    );
+                                                                if (_draftCriteria
+                                                                    .isNotEmpty) {
+                                                                  final avg =
+                                                                      MobileLibrary.averageRatingCriteria(
+                                                                        _draftCriteria,
+                                                                      );
+                                                                  _draftRating =
+                                                                      avg;
+                                                                  _ratingController
+                                                                          .text =
+                                                                      avg == null
+                                                                      ? ''
+                                                                      : formatRating(
+                                                                          avg,
+                                                                        );
+                                                                }
+                                                                _ratingDirty =
+                                                                    true;
+                                                              }),
+                                                          icon: Icon(
+                                                            Icons.close_rounded,
+                                                            color: lt.dim,
+                                                          ),
+                                                        )
+                                                      : null,
+                                                ),
+                                              ],
+                                            );
+                                          },
                                         ),
-                                        child: Text(
-                                          trCriteriaAverage(
-                                            criteria.length,
-                                            formatRating(criteriaAvg),
+                                      if (criteriaAvg != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 4,
+                                            left: 2,
                                           ),
-                                          style: TextStyle(
-                                            color: lt.accent,
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
+                                          child: Text(
+                                            trCriteriaAverage(
+                                              criteria.length,
+                                              formatRating(criteriaAvg),
+                                            ),
+                                            style: TextStyle(
+                                              color: lt.accent,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
+                        ),
                       ),
                       if (_ratingDirty) ...[
                         Divider(height: 14, color: lt.edge),
@@ -5676,15 +5701,13 @@ class _TitlePageState extends State<TitlePage> {
                   heroCard,
                   const SizedBox(height: 14),
                   if (wide) ...[
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(child: ratingCard),
-                          const SizedBox(width: 14),
-                          Expanded(child: sequelCard),
-                        ],
-                      ),
+                    // Карточки одной высоты, но раскрытые критерии
+                    // оценки удлиняют только её саму.
+                    _BaseHeightPair(
+                      excluded: _ratingCriteriaHeight,
+                      gap: 14,
+                      leading: ratingCard,
+                      trailing: sequelCard,
                     ),
                     const SizedBox(height: 14),
                     if (video)
@@ -6836,3 +6859,129 @@ String trDeleteSubtaskConfirm(String name) => switch (LettL10n.lang) {
   'uk' => 'Видалити «$name» разом із вкладеними пунктами?',
   _ => 'Удалить «$name» вместе с вложенными пунктами?',
 };
+
+/// Запоминает высоту своего содержимого при каждой раскладке.
+class _HeightSink {
+  double height = 0;
+}
+
+class _HeightProbe extends SingleChildRenderObjectWidget {
+  const _HeightProbe({required this.sink, super.child});
+
+  final _HeightSink sink;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHeightProbe(sink);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderHeightProbe renderObject,
+  ) {
+    renderObject.sink = sink;
+  }
+}
+
+class _RenderHeightProbe extends RenderProxyBox {
+  _RenderHeightProbe(this.sink);
+
+  _HeightSink sink;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    sink.height = size.height;
+  }
+}
+
+/// Две колонки одинаковой ширины. Правая тянется до высоты левой без
+/// учёта [excluded] — раскрывающейся части внутри левой, так что при
+/// раскрытии растёт только левая карточка.
+class _BaseHeightPair extends MultiChildRenderObjectWidget {
+  _BaseHeightPair({
+    required this.excluded,
+    required Widget leading,
+    required Widget trailing,
+    this.gap = 0,
+  }) : super(children: [leading, trailing]);
+
+  final _HeightSink excluded;
+  final double gap;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderBaseHeightPair(excluded, gap);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBaseHeightPair renderObject,
+  ) {
+    renderObject
+      ..excluded = excluded
+      ..gap = gap;
+  }
+}
+
+class _BaseHeightPairData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderBaseHeightPair extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _BaseHeightPairData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _BaseHeightPairData> {
+  _RenderBaseHeightPair(this._excluded, this._gap);
+
+  _HeightSink _excluded;
+  set excluded(_HeightSink value) {
+    if (identical(value, _excluded)) return;
+    _excluded = value;
+    markNeedsLayout();
+  }
+
+  double _gap;
+  set gap(double value) {
+    if (value == _gap) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _BaseHeightPairData) {
+      child.parentData = _BaseHeightPairData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final leading = firstChild!;
+    final trailing = childAfter(leading)!;
+    final width = math.max(0.0, (constraints.maxWidth - _gap) / 2);
+    leading.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+    final baseHeight = math.max(0.0, leading.size.height - _excluded.height);
+    trailing.layout(
+      BoxConstraints(minWidth: width, maxWidth: width, minHeight: baseHeight),
+      parentUsesSize: true,
+    );
+    (leading.parentData! as _BaseHeightPairData).offset = Offset.zero;
+    (trailing.parentData! as _BaseHeightPairData).offset = Offset(
+      width + _gap,
+      0,
+    );
+    size = constraints.constrain(
+      Size(
+        constraints.maxWidth,
+        math.max(leading.size.height, trailing.size.height),
+      ),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+}

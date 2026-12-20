@@ -235,7 +235,7 @@ class QueueSummaryBar extends StatelessWidget {
       size: 15,
       color: lt.quiet,
     );
-    return Semantics(
+    final bar = Semantics(
       button: true,
       label: _t('Об очереди', 'Queue info', 'Про чергу'),
       child: Material(
@@ -251,7 +251,9 @@ class QueueSummaryBar extends StatelessWidget {
                   );
                 },
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
+            padding: scrollPadding != null
+                ? const EdgeInsets.symmetric(vertical: 2)
+                : const EdgeInsets.fromLTRB(0, 2, 5, 2),
             child: scrollPadding != null
                 ? SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
@@ -280,6 +282,10 @@ class QueueSummaryBar extends StatelessWidget {
         ),
       ),
     );
+    // На ПК подсветка наведения — только по ширине плашек, а не на всю
+    // строку.
+    if (scrollPadding != null) return bar;
+    return Align(alignment: AlignmentDirectional.centerStart, child: bar);
   }
 
   Widget _pill(BuildContext context, IconData icon, String label) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -190,10 +191,11 @@ Future<T?> showDesktopContextMenu<T>(
     barrierLabel: tr('Закрыть меню'),
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 110),
-    pageBuilder: (menuContext, _, _) {
+    pageBuilder: (menuContext, animation, _) {
       final lt = menuContext.lt;
-      final content = CustomSingleChildLayout(
-        delegate: _ContextMenuLayoutDelegate(globalPosition),
+      final content = _AnchoredMenu(
+        anchor: globalPosition,
+        animation: animation,
         child: Material(
           type: MaterialType.transparency,
           child: FrostedSurface(
@@ -243,19 +245,9 @@ Future<T?> showDesktopContextMenu<T>(
         child: content,
       );
     },
-    transitionBuilder: (_, animation, _, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: Curves.easeOutCubic,
-      );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    // Появление рисует [_AnchoredMenu]: меню раскрывается от кнопки,
+    // а не стягивается к центру окна.
+    transitionBuilder: (_, _, _, child) => child,
   );
 }
 
@@ -389,45 +381,135 @@ class LettFrostedDropdown<T> extends StatelessWidget {
   }
 }
 
-class _ContextMenuLayoutDelegate extends SingleChildLayoutDelegate {
-  const _ContextMenuLayoutDelegate(this.anchor);
+/// Ставит меню у точки [anchor] (с переворотом у краёв окна) и рисует
+/// его появление: проявление и раскрытие от кромки, обращённой к кнопке.
+class _AnchoredMenu extends SingleChildRenderObjectWidget {
+  const _AnchoredMenu({
+    required this.anchor,
+    required this.animation,
+    super.child,
+  });
 
   final Offset anchor;
+  final Animation<double> animation;
 
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints.loose(
-        Size(
-          (constraints.maxWidth - 16).clamp(120.0, double.infinity),
-          (constraints.maxHeight - 16).clamp(120.0, double.infinity),
-        ),
-      );
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderAnchoredMenu(anchor, animation);
 
   @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    const margin = 8.0;
-    var dx = anchor.dx;
-    var dy = anchor.dy;
-    if (dx + childSize.width > size.width - margin) {
-      dx = anchor.dx - childSize.width;
-    }
-    if (dy + childSize.height > size.height - margin) {
-      dy = anchor.dy - childSize.height;
-    }
-    final maxX = (size.width - childSize.width - margin).clamp(
-      margin,
-      double.infinity,
-    );
-    final maxY = (size.height - childSize.height - margin).clamp(
-      margin,
-      double.infinity,
-    );
-    return Offset(dx.clamp(margin, maxX), dy.clamp(margin, maxY));
+  void updateRenderObject(
+    BuildContext context,
+    _RenderAnchoredMenu renderObject,
+  ) {
+    renderObject
+      ..anchor = anchor
+      ..animation = animation;
+  }
+}
+
+class _RenderAnchoredMenu extends RenderShiftedBox {
+  _RenderAnchoredMenu(this._anchor, this._animation) : super(null);
+
+  static const double _margin = 8;
+
+  Offset _anchor;
+  set anchor(Offset value) {
+    if (value == _anchor) return;
+    _anchor = value;
+    markNeedsLayout();
+  }
+
+  Animation<double> _animation;
+  set animation(Animation<double> value) {
+    if (value == _animation) return;
+    if (attached) _animation.removeListener(markNeedsPaint);
+    _animation = value;
+    if (attached) _animation.addListener(markNeedsPaint);
+    markNeedsPaint();
   }
 
   @override
-  bool shouldRelayout(_ContextMenuLayoutDelegate oldDelegate) =>
-      oldDelegate.anchor != anchor;
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _animation.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _animation.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    final child = this.child;
+    if (child == null) return;
+    child.layout(
+      BoxConstraints.loose(
+        Size(
+          (size.width - 16).clamp(120.0, double.infinity),
+          (size.height - 16).clamp(120.0, double.infinity),
+        ),
+      ),
+      parentUsesSize: true,
+    );
+    final childSize = child.size;
+    var dx = _anchor.dx;
+    var dy = _anchor.dy;
+    if (dx + childSize.width > size.width - _margin) {
+      dx = _anchor.dx - childSize.width;
+    }
+    if (dy + childSize.height > size.height - _margin) {
+      dy = _anchor.dy - childSize.height;
+    }
+    final maxX = (size.width - childSize.width - _margin).clamp(
+      _margin,
+      double.infinity,
+    );
+    final maxY = (size.height - childSize.height - _margin).clamp(
+      _margin,
+      double.infinity,
+    );
+    (child.parentData! as BoxParentData).offset = Offset(
+      dx.clamp(_margin, maxX),
+      dy.clamp(_margin, maxY),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) return;
+    final t = Curves.easeOutCubic.transform(_animation.value.clamp(0.0, 1.0));
+    if (t >= 1) {
+      super.paint(context, offset);
+      return;
+    }
+    if (t <= 0) return;
+    final rect = (child.parentData! as BoxParentData).offset & child.size;
+    // Точка роста — на кромке меню, ближайшей к кнопке: меню под кнопкой
+    // раскрывается вниз от верхнего края, над ней — вверх от нижнего.
+    final origin = Offset(
+      _anchor.dx.clamp(rect.left, rect.right),
+      _anchor.dy <= rect.center.dy ? rect.top : rect.bottom,
+    );
+    final scaleX = 0.97 + 0.03 * t;
+    final scaleY = 0.86 + 0.14 * t;
+    final transform = Matrix4.identity()
+      ..translateByDouble(origin.dx, origin.dy, 0, 1)
+      ..scaleByDouble(scaleX, scaleY, 1, 1)
+      ..translateByDouble(-origin.dx, -origin.dy, 0, 1);
+    context.pushOpacity(offset, (t * 255).round(), (opacityContext, o) {
+      opacityContext.pushTransform(
+        needsCompositing,
+        o,
+        transform,
+        (transformContext, p) => super.paint(transformContext, p),
+      );
+    });
+  }
 }
 
 class _ContextMenuRow<T> extends StatelessWidget {
