@@ -1,6 +1,8 @@
 #include "flutter_window.h"
 
 #include <commdlg.h>
+#include <dxgi.h>
+#include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -18,6 +20,16 @@
 namespace {
 
 constexpr size_t kMaxImageBytes = 10 * 1024 * 1024;
+
+constexpr UINT_PTR kGpuProbeTimer = 0x4C47;
+constexpr UINT_PTR kGpuRecoveryTimer = 0x4C48;
+constexpr UINT kGpuRelaunchMessage = WM_APP + 3;
+constexpr UINT kGpuProbeIntervalMs = 2000;
+// How long Dart gets to write the library to disk before the relaunch.
+constexpr UINT kGpuRecoveryTimeoutMs = 5000;
+// A relaunched process relaunches again only after this much uptime, so a
+// GPU that keeps failing can't turn into a chain of new windows.
+constexpr ULONGLONG kGpuRelaunchCooldownMs = 10 * 60 * 1000;
 
 std::wstring Utf16FromUtf8(const std::string& utf8) {
   if (utf8.empty()) return L"";
@@ -286,8 +298,11 @@ bool FlutterWindow::OnCreate() {
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (!start_hidden_) {
+      this->Show();
+    }
   });
+  StartGpuWatch();
 
   flutter_controller_->ForceRedraw();
 
@@ -477,6 +492,102 @@ void FlutterWindow::OnVisibilityChanged(bool visible) {
   }
 }
 
+void FlutterWindow::StartGpuWatch() {
+  started_at_ = GetTickCount64();
+  IDXGIAdapter* raw_adapter = nullptr;
+  if (!flutter_controller_->engine()->GetGraphicsAdapter(&raw_adapter) ||
+      raw_adapter == nullptr) {
+    return;  // Software rendering: there is no GPU device to lose.
+  }
+  Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+  adapter.Attach(raw_adapter);
+  // The probe lives on the adapter Flutter already renders with, so it
+  // keeps no extra GPU awake. It never draws anything.
+  HRESULT hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN,
+                                 nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+                                 gpu_probe_.GetAddressOf(), nullptr, nullptr);
+  if (FAILED(hr)) {
+    gpu_probe_.Reset();
+    return;
+  }
+  SetTimer(GetHandle(), kGpuProbeTimer, kGpuProbeIntervalMs, nullptr);
+}
+
+void FlutterWindow::CheckGpu() {
+  if (gpu_lost_) return;
+  bool lost = gpu_probe_ && FAILED(gpu_probe_->GetDeviceRemovedReason());
+  wchar_t simulate[8] = {};
+  if (!lost &&
+      GetEnvironmentVariableW(L"LETTLIST_SIMULATE_GPU_LOSS", simulate, 8) > 0 &&
+      simulate[0] == L'1' && GetTickCount64() - started_at_ > 8000) {
+    lost = true;  // Manual test hook for the recovery path.
+  }
+  if (lost) {
+    OnGpuLost();
+  }
+}
+
+bool FlutterWindow::CanRelaunchAfterGpuLoss() const {
+  return gpu_relaunch_count_ == 0 ||
+         GetTickCount64() - started_at_ >= kGpuRelaunchCooldownMs;
+}
+
+void FlutterWindow::OnGpuLost() {
+  gpu_lost_ = true;
+  HWND hwnd = GetHandle();
+  if (hwnd) KillTimer(hwnd, kGpuProbeTimer);
+  gpu_probe_.Reset();
+  if (!CanRelaunchAfterGpuLoss()) {
+    return;  // Just relaunched and lost the GPU again: stay put, no loop.
+  }
+  // Dart still runs (only drawing is dead): let it finish writing the
+  // library, then relaunch. The timer covers a Dart side that never answers.
+  if (hwnd) SetTimer(hwnd, kGpuRecoveryTimer, kGpuRecoveryTimeoutMs, nullptr);
+  if (device_channel_) {
+    device_channel_->InvokeMethod(
+        "gpuLost", nullptr,
+        std::make_unique<flutter::MethodResultFunctions<flutter::EncodableValue>>(
+            [this](const flutter::EncodableValue*) { FinishGpuRecovery(); },
+            [this](const std::string&, const std::string&,
+                   const flutter::EncodableValue*) { FinishGpuRecovery(); },
+            [this]() { FinishGpuRecovery(); }));
+  }
+}
+
+void FlutterWindow::FinishGpuRecovery() {
+  if (gpu_recovery_done_) return;
+  gpu_recovery_done_ = true;
+  HWND hwnd = GetHandle();
+  if (hwnd) {
+    KillTimer(hwnd, kGpuRecoveryTimer);
+    // Leave the engine callback first: the relaunch destroys the engine.
+    PostMessageW(hwnd, kGpuRelaunchMessage, 0, 0);
+  }
+}
+
+void FlutterWindow::RelaunchAfterGpuLoss() {
+  HWND hwnd = GetHandle();
+
+  wchar_t exe[MAX_PATH * 4] = {};
+  DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH * 4);
+  if (len == 0 || len >= MAX_PATH * 4) return;
+  bool hidden = hwnd == nullptr || !IsWindowVisible(hwnd) || IsIconic(hwnd);
+  std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --gpu-relaunch=" +
+                     std::to_wstring(gpu_relaunch_count_ + 1);
+  if (hidden) cmd += L" --start-hidden";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      nullptr, &si, &pi)) {
+    return;  // Keep the frozen window rather than vanish without a successor.
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  // The new process waits for this one's single-instance mutex.
+  ExitApplication();
+}
+
 void FlutterWindow::OnDestroy() {
   device_channel_.reset();
   if (flutter_controller_) {
@@ -500,6 +611,31 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_TIMER:
+      if (wparam == kGpuProbeTimer) {
+        CheckGpu();
+        return 0;
+      }
+      if (wparam == kGpuRecoveryTimer) {
+        FinishGpuRecovery();
+        return 0;
+      }
+      break;
+
+    case kGpuRelaunchMessage:
+      RelaunchAfterGpuLoss();
+      return 0;
+
+    case WM_POWERBROADCAST:
+      if (wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND) {
+        CheckGpu();
+      }
+      break;
+
+    case WM_DISPLAYCHANGE:
+      CheckGpu();
+      break;
+
     case WM_FONTCHANGE:
       if (flutter_controller_) {
         flutter_controller_->engine()->ReloadSystemFonts();

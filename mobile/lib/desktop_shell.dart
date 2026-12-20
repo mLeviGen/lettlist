@@ -267,6 +267,11 @@ class _DesktopShellState extends State<DesktopShell>
       if (mounted) {
         setState(() => _maximized = call.arguments as bool);
       }
+    } else if (call.method == 'gpuLost') {
+      // The window can no longer draw and is about to relaunch itself:
+      // make sure the last edits reached the disk first.
+      await widget.library.flush();
+      return true;
     } else if (call.method == 'windowVisibilityChanged' &&
         call.arguments is bool) {
       final visible = call.arguments as bool;
