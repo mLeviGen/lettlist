@@ -14,6 +14,49 @@ import 'profile_section.dart';
 import 'themes.dart';
 import 'updates.dart';
 
+/// Ctrl+V anywhere in an edit dialog pastes the cover, except while another
+/// text field is focused: that field must receive the paste itself.
+class CoverPasteShortcut extends StatelessWidget {
+  const CoverPasteShortcut({
+    required this.enabled,
+    required this.coverController,
+    required this.onPaste,
+    required this.child,
+    super.key,
+  });
+
+  static const _paste = SingleActivator(LogicalKeyboardKey.keyV, control: true);
+
+  final bool enabled;
+  final TextEditingController coverController;
+  final Future<void> Function() onPaste;
+  final Widget child;
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (!enabled || !_paste.accepts(event, HardwareKeyboard.instance)) {
+      return KeyEventResult.ignored;
+    }
+    // The focus node's context is a Focus inside EditableText, not the
+    // EditableText itself, so look it up among the ancestors.
+    final field = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<EditableText>();
+    if (field != null && field.controller != coverController) {
+      // Not handled here, so the default text editing shortcut still runs.
+      return KeyEventResult.ignored;
+    }
+    unawaited(onPaste());
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: _onKeyEvent,
+    child: child,
+  );
+}
+
 /// Carries desktop shell context (layout mode and shell-level navigation
 /// callbacks) down to adaptive screens, headers, and modals.
 class DesktopScope extends InheritedWidget {
@@ -2362,18 +2405,10 @@ class _EditTitleSheetState extends State<_EditTitleSheet> {
     final previewUrl = _poster.text.trim();
     final hasValidPoster =
         _isValidHttpUrl(previewUrl) || LocalImageStore.isLocalUri(previewUrl);
-    return CallbackShortcuts(
-      bindings: desktop
-          ? {
-              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
-                  () {
-                    if (FocusManager.instance.primaryFocus?.context?.widget
-                        is! EditableText) {
-                      unawaited(_pastePosterClipboard());
-                    }
-                  },
-            }
-          : const {},
+    return CoverPasteShortcut(
+      enabled: desktop,
+      coverController: _poster,
+      onPaste: _pastePosterClipboard,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           desktop ? 24 : 20,

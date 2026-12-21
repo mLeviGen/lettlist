@@ -6462,18 +6462,10 @@ class _TaskEditorState extends State<TaskEditor> {
     final desktop = DesktopScope.isDesktop(context);
     final coverUrl = cover.text.trim();
     final hasValidBanner = coverUrl.isNotEmpty && _isTaskCoverUrl(coverUrl);
-    return CallbackShortcuts(
-      bindings: desktop
-          ? {
-              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
-                  () {
-                    if (FocusManager.instance.primaryFocus?.context?.widget
-                        is! EditableText) {
-                      unawaited(_pasteBannerClipboard());
-                    }
-                  },
-            }
-          : const {},
+    return CoverPasteShortcut(
+      enabled: desktop,
+      coverController: cover,
+      onPaste: _pasteBannerClipboard,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           desktop ? 24 : kPageGutter,
