@@ -15,6 +15,7 @@ import 'library.dart';
 import 'local_images.dart';
 import 'poster_cache.dart';
 import 'queue_summary.dart';
+import 'shikimori.dart';
 import 'themes.dart';
 import 'ui_parts.dart';
 import 'updates.dart';
@@ -171,19 +172,31 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.addObserver(this);
     library.addListener(_onHubSessionChanged);
     library.start();
+    if (!_underTest) {
+      _animeRefresh = Timer(const Duration(seconds: 8), () {
+        unawaited(refreshShikimoriTitles(library));
+      });
+    }
   }
+
+  Timer? _animeRefresh;
+  static final _underTest = Platform.environment.containsKey('FLUTTER_TEST');
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     library.active(state == AppLifecycleState.resumed);
     // Вернулись (в том числе из «разрешить установку») — продолжить обновление или проверить.
-    if (state == AppLifecycleState.resumed) updater.onResume();
+    if (state == AppLifecycleState.resumed) {
+      updater.onResume();
+      if (!_underTest) unawaited(refreshShikimoriTitles(library));
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     library.removeListener(_onHubSessionChanged);
+    _animeRefresh?.cancel();
     _searchController.dispose();
     _subtaskController.dispose();
     super.dispose();
@@ -4530,6 +4543,9 @@ class _TitlePageState extends State<TitlePage> {
     super.initState();
     _notesFocus.addListener(_onNotesFocus);
     _ratingFocus.addListener(_onRatingFocus);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(refreshShikimoriTitles(library, onlyId: widget.id));
+    }
   }
 
   void _syncRatingDraftFromLibrary(Fields title) {
