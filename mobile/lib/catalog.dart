@@ -121,7 +121,11 @@ class _CatalogPageState extends State<CatalogPage> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
-    final plan = shikimoriPlan(anime, franchise, label);
+    final fresh = shikimoriPlan(anime, franchise, label);
+    final plan = (
+      parts: fresh.parts,
+      episodes: keepEpisodeKeys(widget.existing, fresh.parts, fresh.episodes),
+    );
 
     if (!mounted) return;
     Navigator.of(context).pop(<String, dynamic>{

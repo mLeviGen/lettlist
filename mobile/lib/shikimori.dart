@@ -347,11 +347,75 @@ Fields? mergeShikimoriFamily(Fields title, List<Fields> family) {
         ? bySeason
         : (a['Number'] as int).compareTo(b['Number'] as int);
   });
+  final kept = keepEpisodeKeys(title, parts, episodes);
+  // Watched marks and history point at episode keys. If any episode the title
+  // had would lose its key, leave the title alone rather than orphan marks.
+  final keys = {for (final episode in kept) episode['Key']};
+  for (final episode in (title['Episodes'] as List?) ?? const []) {
+    if (episode is Map && !keys.contains(episode['Key'])) return null;
+  }
   if (jsonEncode(parts) == jsonEncode(title['WatchParts']) &&
-      jsonEncode(episodes) == jsonEncode(title['Episodes'])) {
+      jsonEncode(kept) == jsonEncode(title['Episodes'])) {
     return null;
   }
-  return {...title, 'WatchParts': parts, 'Episodes': episodes};
+  return {...title, 'WatchParts': parts, 'Episodes': kept};
+}
+
+/// [episodes] for [parts], with the keys [old] already had for the same part
+/// and number. Titles set up elsewhere (TVmaze, a manual plan, the old
+/// desktop app) keep keys such as `manual:1:3` or `tvmaze:…` that their
+/// watched marks point at.
+List<Fields> keepEpisodeKeys(
+  Fields? old,
+  List<Fields> parts,
+  List<Fields> episodes,
+) {
+  if (old == null) return episodes;
+  final oldParts = [
+    for (final part in (old['WatchParts'] as List?) ?? const [])
+      if (part is Map) part.cast<String, dynamic>(),
+  ];
+  final primaryKey = parts
+      .where((part) => part['Primary'] == true)
+      .map((part) => part['CatalogKey'])
+      .firstOrNull;
+  final oldSeasonOf = <Object?, int>{};
+  for (final part in oldParts) {
+    final season = (part['Season'] as num?)?.toInt();
+    if (season == null) continue;
+    final key =
+        part['CatalogKey'] ?? (part['Primary'] == true ? primaryKey : null);
+    if (key != null) oldSeasonOf.putIfAbsent('$key', () => season);
+  }
+  final oldEpisodes = [
+    for (final episode in (old['Episodes'] as List?) ?? const [])
+      if (episode is Map) episode.cast<String, dynamic>(),
+  ];
+  if (oldParts.isEmpty && primaryKey != null && oldEpisodes.isNotEmpty) {
+    // A title from before watch parts: its one season is the chosen entry.
+    final seasons = {
+      for (final episode in oldEpisodes) (episode['Season'] as num).toInt(),
+    };
+    if (seasons.length == 1) oldSeasonOf['$primaryKey'] = seasons.single;
+  }
+  final oldKey = <(int, int), String>{
+    for (final episode in oldEpisodes)
+      ((episode['Season'] as num).toInt(), (episode['Number'] as num).toInt()):
+          episode['Key'] as String,
+  };
+  final partKeyOf = <int, String>{
+    for (final part in parts) part['Season'] as int: '${part['CatalogKey']}',
+  };
+  return [
+    for (final episode in episodes)
+      () {
+        final season = oldSeasonOf[partKeyOf[episode['Season']]];
+        final key = season == null
+            ? null
+            : oldKey[(season, episode['Number'] as int)];
+        return key == null ? episode : {...episode, 'Key': key};
+      }(),
+  ];
 }
 
 final _checkedAt = <String, DateTime>{};

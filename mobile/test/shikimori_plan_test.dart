@@ -122,4 +122,111 @@ void main() {
     final kept = mergeShikimoriFamily(merged, lagging);
     expect(kept, isNull);
   });
+
+  group('keeps watched marks of titles set up elsewhere', () {
+    Fields entry(String id, {int aired = 12, List<Fields> related = const []}) =>
+        {
+          'id': id,
+          'russian': 'Тайтл $id',
+          'kind': 'tv',
+          'status': 'ongoing',
+          'episodes': 12,
+          'episodesAired': aired,
+          'duration': 24,
+          'airedOn': {'date': '2026-10-0${id.length}'},
+          'related': related,
+        };
+    Fields desktopTitle(String Function(int n) key, {int released = 11}) => {
+      'Id': 't',
+      'Name': 'Тайтл',
+      'CatalogId': 0,
+      'WatchParts': [
+        {
+          'Season': 1,
+          'Name': 'Сезон 1',
+          'Kind': 'Сезон',
+          'CatalogKey': '61578',
+          'Primary': true,
+          'Required': true,
+          'Released': released,
+          'Total': 12,
+        },
+      ],
+      'Episodes': [
+        for (var n = 1; n <= released; n++)
+          {'Key': key(n), 'Season': 1, 'Number': n},
+      ],
+    };
+
+    for (final style in <String, String Function(int)>{
+      'manual plan': (n) => 'manual:1:$n',
+      'TVmaze': (n) => 'tvmaze:${1000 + n}',
+    }.entries) {
+      test('${style.key} keys survive an update', () {
+        final merged = mergeShikimoriFamily(desktopTitle(style.value), [
+          entry('61578'),
+        ])!;
+        final keys = [for (final e in merged['Episodes'] as List) e['Key']];
+        expect(keys.take(11), [for (var n = 1; n <= 11; n++) style.value(n)]);
+        expect(keys.last, 'shiki:61578:1:12');
+        expect(keys.length, 12);
+      });
+    }
+
+    test('a part with negative season keeps its keys', () {
+      final title = desktopTitle((n) => 'manual:1:$n');
+      (title['WatchParts'] as List).add({
+        'Season': -1,
+        'Name': 'OVA',
+        'Kind': 'OVA',
+        'CatalogKey': '777',
+        'Primary': false,
+        'Required': false,
+        'Released': 1,
+        'Total': 1,
+      });
+      (title['Episodes'] as List).add({
+        'Key': 'manual:-1:1',
+        'Season': -1,
+        'Number': 1,
+      });
+      final merged = mergeShikimoriFamily(title, [
+        entry('61578'),
+        {...entry('777'), 'kind': 'ova', 'episodes': 1, 'episodesAired': 1},
+      ])!;
+      final keys = {for (final e in merged['Episodes'] as List) e['Key']};
+      expect(keys, contains('manual:-1:1'));
+    });
+
+    test('an update that would drop an episode is not applied', () {
+      final title = desktopTitle((n) => 'manual:1:$n');
+      (title['WatchParts'] as List).add({
+        'Season': 2,
+        'Name': 'Сезон 2',
+        'CatalogKey': '999',
+        'Released': 3,
+        'Total': 3,
+      });
+      for (var n = 1; n <= 3; n++) {
+        (title['Episodes'] as List).add({
+          'Key': 'manual:2:$n',
+          'Season': 2,
+          'Number': n,
+        });
+      }
+      // Shikimori no longer lists part 999.
+      expect(mergeShikimoriFamily(title, [entry('61578')]), isNull);
+    });
+
+    test('nothing changes when nothing new aired', () {
+      final title = desktopTitle((n) => 'manual:1:$n', released: 12);
+      final merged = mergeShikimoriFamily(title, [entry('61578')]);
+      final again = mergeShikimoriFamily(merged ?? title, [entry('61578')]);
+      expect(again, isNull);
+      final keys = [
+        for (final e in (merged ?? title)['Episodes'] as List) e['Key'],
+      ];
+      expect(keys, [for (var n = 1; n <= 12; n++) 'manual:1:$n']);
+    });
+  });
 }
