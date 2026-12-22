@@ -576,17 +576,6 @@ class _DesktopShellState extends State<DesktopShell>
                           );
                         },
                       ),
-                    Positioned(
-                      top: 52,
-                      right: 16,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 400),
-                        child: UpdateBanner(
-                          onOpen: () =>
-                              _openSubpage((_) => const UpdatesPage()),
-                        ),
-                      ),
-                    ),
                     if (_overlay != _DesktopOverlay.none) ...[
                       Positioned(
                         left: 0,
@@ -682,13 +671,20 @@ class _DesktopShellState extends State<DesktopShell>
                       height: 44,
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: Text(
-                          'LettList',
-                          style: TextStyle(
-                            color: lt.ink.withValues(alpha: 0.88),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'LettList',
+                              style: TextStyle(
+                                color: lt.ink.withValues(alpha: 0.88),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Flexible(child: UpdateTitlePill()),
+                          ],
                         ),
                       ),
                     ),

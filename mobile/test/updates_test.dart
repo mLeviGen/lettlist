@@ -121,4 +121,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Доступна версия 9.0.0'), findsNothing);
   });
+
+  testWidgets('desktop card and title pill follow the update state', (
+    tester,
+  ) async {
+    final u = Updater(
+      platform: UpdatePlatform.windows,
+      fetch: () async => release('v9.0.0', ['LettList-Windows-x64.zip']),
+    );
+    addTearDown(u.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              UpdateCard(source: u),
+              Flexible(child: UpdateTitlePill(source: u)),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('9.0.0'), findsNothing);
+    await u.check();
+    await tester.pumpAndSettle();
+    expect(find.text('Доступна версия 9.0.0'), findsOneWidget);
+    expect(find.text('Позже'), findsOneWidget);
+    expect(find.byKey(const ValueKey('update-pill')), findsNothing);
+
+    // Идёт загрузка: карточку заменяет капсула в заголовке окна.
+    u.state = UpdateState.downloading;
+    u.progress = 0.42;
+    u.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Доступна версия 9.0.0'), findsNothing);
+    expect(find.text('Обновление 9.0.0 · 42%'), findsOneWidget);
+
+    u.state = UpdateState.available;
+    u.notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Позже'));
+    await tester.pumpAndSettle();
+    expect(find.text('Доступна версия 9.0.0'), findsNothing);
+  });
 }

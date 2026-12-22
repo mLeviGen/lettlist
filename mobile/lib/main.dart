@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -842,6 +841,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (desktop) const UpdateCard(),
                       if (desktop)
                         LayoutBuilder(
                           builder: (headerCtx, constraints) {
@@ -4504,7 +4504,6 @@ class _TitlePageState extends State<TitlePage> {
   int? selectedSeason;
   String? selectedEpisode;
   bool _ratingCriteriaExpanded = false;
-  final _ratingCriteriaHeight = _HeightSink();
   double? _draftRating;
   Map<String, double> _draftCriteria = {};
   bool _ratingDirty = false;
@@ -5176,161 +5175,158 @@ class _TitlePageState extends State<TitlePage> {
                           ),
                         ),
                       ),
-                      _HeightProbe(
-                        sink: _ratingCriteriaHeight,
-                        child: AnimatedSize(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
-                          child: !_ratingCriteriaExpanded
-                              ? const SizedBox.shrink()
-                              : Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Divider(height: 12, color: lt.edge),
-                                      for (final c in kRatingCriteria)
-                                        Builder(
-                                          builder: (context) {
-                                            final val = criteria[c.key];
-                                            return Row(
-                                              children: [
-                                                SizedBox(
-                                                  width: 74,
-                                                  child: Text(
-                                                    tr(c.label),
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: lt.dim,
-                                                      fontSize: 12,
-                                                      fontWeight: FontWeight.w500,
-                                                    ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        child: !_ratingCriteriaExpanded
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Divider(height: 12, color: lt.edge),
+                                    for (final c in kRatingCriteria)
+                                      Builder(
+                                        builder: (context) {
+                                          final val = criteria[c.key];
+                                          return Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 74,
+                                                child: Text(
+                                                  tr(c.label),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: lt.dim,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w500,
                                                   ),
                                                 ),
-                                                Expanded(
-                                                  child: SliderTheme(
-                                                    data: SliderTheme.of(context)
-                                                        .copyWith(
-                                                          padding:
-                                                              const EdgeInsets.symmetric(
-                                                                horizontal: 4,
-                                                              ),
-                                                        ),
-                                                    child: Slider(
-                                                      value: val ?? 0,
-                                                      min: 0,
-                                                      max: 10,
-                                                      divisions: 100,
-                                                      label: formatRating(val ?? 0),
-                                                      onChanged: (v) => setState(() {
-                                                        final rounded =
-                                                            (v * 10).round() / 10.0;
-                                                        _draftCriteria[c.key] =
-                                                            rounded;
-                                                        final avg =
-                                                            MobileLibrary.averageRatingCriteria(
-                                                              _draftCriteria,
-                                                            );
-                                                        _draftRating = avg;
-                                                        _ratingController.text =
-                                                            avg == null
-                                                            ? ''
-                                                            : formatRating(avg);
-                                                        _ratingDirty = true;
-                                                      }),
-                                                    ),
+                                              ),
+                                              Expanded(
+                                                child: SliderTheme(
+                                                  data: SliderTheme.of(context)
+                                                      .copyWith(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 4,
+                                                            ),
+                                                      ),
+                                                  child: Slider(
+                                                    value: val ?? 0,
+                                                    min: 0,
+                                                    max: 10,
+                                                    divisions: 100,
+                                                    label: formatRating(val ?? 0),
+                                                    onChanged: (v) => setState(() {
+                                                      final rounded =
+                                                          (v * 10).round() / 10.0;
+                                                      _draftCriteria[c.key] =
+                                                          rounded;
+                                                      final avg =
+                                                          MobileLibrary.averageRatingCriteria(
+                                                            _draftCriteria,
+                                                          );
+                                                      _draftRating = avg;
+                                                      _ratingController.text =
+                                                          avg == null
+                                                          ? ''
+                                                          : formatRating(avg);
+                                                      _ratingDirty = true;
+                                                    }),
                                                   ),
                                                 ),
-                                                SizedBox(
-                                                  width: 30,
-                                                  child: Text(
-                                                    val != null
-                                                        ? formatRating(val)
-                                                        : '—',
-                                                    textAlign: TextAlign.right,
-                                                    style: TextStyle(
-                                                      color: val != null
-                                                          ? lt.ink
-                                                          : lt.quiet,
-                                                      fontSize: 12,
-                                                      fontWeight: FontWeight.w600,
-                                                      fontFeatures: const [
-                                                        FontFeature
-                                                            .tabularFigures(),
-                                                      ],
-                                                    ),
+                                              ),
+                                              SizedBox(
+                                                width: 30,
+                                                child: Text(
+                                                  val != null
+                                                      ? formatRating(val)
+                                                      : '—',
+                                                  textAlign: TextAlign.right,
+                                                  style: TextStyle(
+                                                    color: val != null
+                                                        ? lt.ink
+                                                        : lt.quiet,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    fontFeatures: const [
+                                                      FontFeature
+                                                          .tabularFigures(),
+                                                    ],
                                                   ),
                                                 ),
-                                                SizedBox(
-                                                  width: 24,
-                                                  child: val != null
-                                                      ? IconButton(
-                                                          tooltip: tr('Сбросить'),
-                                                          visualDensity:
-                                                              VisualDensity
-                                                                  .compact,
-                                                          padding:
-                                                              EdgeInsets.zero,
-                                                          iconSize: 15,
-                                                          onPressed: () =>
-                                                              setState(() {
-                                                                _draftCriteria
-                                                                    .remove(
-                                                                      c.key,
+                                              ),
+                                              SizedBox(
+                                                width: 24,
+                                                child: val != null
+                                                    ? IconButton(
+                                                        tooltip: tr('Сбросить'),
+                                                        visualDensity:
+                                                            VisualDensity
+                                                                .compact,
+                                                        padding:
+                                                            EdgeInsets.zero,
+                                                        iconSize: 15,
+                                                        onPressed: () =>
+                                                            setState(() {
+                                                              _draftCriteria
+                                                                  .remove(
+                                                                    c.key,
+                                                                  );
+                                                              if (_draftCriteria
+                                                                  .isNotEmpty) {
+                                                                final avg =
+                                                                    MobileLibrary.averageRatingCriteria(
+                                                                      _draftCriteria,
                                                                     );
-                                                                if (_draftCriteria
-                                                                    .isNotEmpty) {
-                                                                  final avg =
-                                                                      MobileLibrary.averageRatingCriteria(
-                                                                        _draftCriteria,
+                                                                _draftRating =
+                                                                    avg;
+                                                                _ratingController
+                                                                        .text =
+                                                                    avg == null
+                                                                    ? ''
+                                                                    : formatRating(
+                                                                        avg,
                                                                       );
-                                                                  _draftRating =
-                                                                      avg;
-                                                                  _ratingController
-                                                                          .text =
-                                                                      avg == null
-                                                                      ? ''
-                                                                      : formatRating(
-                                                                          avg,
-                                                                        );
-                                                                }
-                                                                _ratingDirty =
-                                                                    true;
-                                                              }),
-                                                          icon: Icon(
-                                                            Icons.close_rounded,
-                                                            color: lt.dim,
-                                                          ),
-                                                        )
-                                                      : null,
-                                                ),
-                                              ],
-                                            );
-                                          },
+                                                              }
+                                                              _ratingDirty =
+                                                                  true;
+                                                            }),
+                                                        icon: Icon(
+                                                          Icons.close_rounded,
+                                                          color: lt.dim,
+                                                        ),
+                                                      )
+                                                    : null,
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    if (criteriaAvg != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: 4,
+                                          left: 2,
                                         ),
-                                      if (criteriaAvg != null)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 4,
-                                            left: 2,
+                                        child: Text(
+                                          trCriteriaAverage(
+                                            criteria.length,
+                                            formatRating(criteriaAvg),
                                           ),
-                                          child: Text(
-                                            trCriteriaAverage(
-                                              criteria.length,
-                                              formatRating(criteriaAvg),
-                                            ),
-                                            style: TextStyle(
-                                              color: lt.accent,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                            ),
+                                          style: TextStyle(
+                                            color: lt.accent,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
                                           ),
                                         ),
-                                    ],
-                                  ),
+                                      ),
+                                  ],
                                 ),
-                        ),
+                              ),
                       ),
                       if (_ratingDirty) ...[
                         Divider(height: 14, color: lt.edge),
@@ -5409,130 +5405,127 @@ class _TitlePageState extends State<TitlePage> {
                 ),
               );
 
-              final sequelCard = PressScale(
-                downScale: 0.99,
-                child: Card(
-                  clipBehavior: Clip.antiAlias,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(color: lt.edge),
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () => showSequelDateDialog(context, library, title),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.notifications_active_outlined,
-                            color: sequelDate != null ? lt.accent : lt.dim,
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  sequelDate != null
-                                      ? trSequelHeader(
-                                          formatShortDate(sequelDate),
-                                        )
-                                      : tr('Продолжение будет'),
-                                  style: TextStyle(
-                                    color: lt.ink,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  sequelDate != null
-                                      ? sequelCountdownLabel(sequelDate)
-                                      : tr('Напомнить за 3 дня до выхода'),
-                                  style: TextStyle(
-                                    color: sequelDate != null
-                                        ? lt.accent
-                                        : lt.dim,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Icon(Icons.chevron_right_rounded, color: lt.quiet),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-
-              final notesCard = Card(
+              // «Продолжение» и «Заметки» — одна карточка из двух частей.
+              final sequelNotesCard = Card(
+                clipBehavior: Clip.antiAlias,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(18),
                   side: BorderSide(color: lt.edge),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              tr('Заметки'),
-                              style: TextStyle(
-                                color: lt.ink,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    InkWell(
+                      onTap: () => showSequelDateDialog(context, library, title),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.notifications_active_outlined,
+                              color: sequelDate != null ? lt.accent : lt.dim,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    sequelDate != null
+                                        ? trSequelHeader(
+                                            formatShortDate(sequelDate),
+                                          )
+                                        : tr('Продолжение будет'),
+                                    style: TextStyle(
+                                      color: lt.ink,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    sequelDate != null
+                                        ? sequelCountdownLabel(sequelDate)
+                                        : tr('Напомнить за 3 дня до выхода'),
+                                    style: TextStyle(
+                                      color: sequelDate != null
+                                          ? lt.accent
+                                          : lt.dim,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                          if (_notesDirty)
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                minimumSize: const Size(0, 28),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 2,
-                                ),
-                                textStyle: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              onPressed: () => _commitNotes(
-                                showToast: true,
-                                toastContext: context,
-                              ),
-                              child: Text(tr('Сохранить')),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _notesController,
-                        focusNode: _notesFocus,
-                        onChanged: _onNotesChanged,
-                        onEditingComplete: _commitNotes,
-                        minLines: wide ? 4 : 2,
-                        maxLines: wide ? 7 : 5,
-                        maxLength: 4000,
-                        decoration: InputDecoration(
-                          hintText: tr('Заметки к тайтлу…'),
-                          fillColor: lt.raised,
-                          counterText: '',
+                            Icon(Icons.chevron_right_rounded, color: lt.quiet),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                    Divider(height: 1, thickness: 1, color: lt.edge),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  tr('Заметки'),
+                                  style: TextStyle(
+                                    color: lt.ink,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              if (_notesDirty)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    minimumSize: const Size(0, 28),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 2,
+                                    ),
+                                    textStyle: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  onPressed: () => _commitNotes(
+                                    showToast: true,
+                                    toastContext: context,
+                                  ),
+                                  child: Text(tr('Сохранить')),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _notesController,
+                            focusNode: _notesFocus,
+                            onChanged: _onNotesChanged,
+                            onEditingComplete: _commitNotes,
+                            minLines: wide ? 4 : 2,
+                            maxLines: wide ? 7 : 5,
+                            maxLength: 4000,
+                            decoration: InputDecoration(
+                              hintText: tr('Заметки к тайтлу…'),
+                              fillColor: lt.raised,
+                              counterText: '',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               );
 
@@ -5701,33 +5694,32 @@ class _TitlePageState extends State<TitlePage> {
                   heroCard,
                   const SizedBox(height: 14),
                   if (wide) ...[
-                    // Карточки одной высоты, но раскрытые критерии
-                    // оценки удлиняют только её саму.
-                    _BaseHeightPair(
-                      excluded: _ratingCriteriaHeight,
-                      gap: 14,
-                      leading: ratingCard,
-                      trailing: sequelCard,
+                    // Колонки независимы: раскрытая оценка сдвигает только
+                    // серии под собой.
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ratingCard,
+                              if (video) ...[
+                                const SizedBox(height: 14),
+                                episodesSection,
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(child: sequelNotesCard),
+                      ],
                     ),
-                    const SizedBox(height: 14),
-                    if (video)
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: episodesSection),
-                          const SizedBox(width: 14),
-                          Expanded(child: notesCard),
-                        ],
-                      )
-                    else
-                      notesCard,
                   ] else ...[
                     if (video) ...[statusChips, const SizedBox(height: 14)],
                     ratingCard,
                     const SizedBox(height: 14),
-                    sequelCard,
-                    const SizedBox(height: 14),
-                    notesCard,
+                    sequelNotesCard,
                     if (video) ...[const SizedBox(height: 18), episodesSection],
                     if (hasLinks) ...[const SizedBox(height: 12), linksWrap],
                   ],
@@ -6851,129 +6843,3 @@ String trDeleteSubtaskConfirm(String name) => switch (LettL10n.lang) {
   'uk' => 'Видалити «$name» разом із вкладеними пунктами?',
   _ => 'Удалить «$name» вместе с вложенными пунктами?',
 };
-
-/// Запоминает высоту своего содержимого при каждой раскладке.
-class _HeightSink {
-  double height = 0;
-}
-
-class _HeightProbe extends SingleChildRenderObjectWidget {
-  const _HeightProbe({required this.sink, super.child});
-
-  final _HeightSink sink;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderHeightProbe(sink);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderHeightProbe renderObject,
-  ) {
-    renderObject.sink = sink;
-  }
-}
-
-class _RenderHeightProbe extends RenderProxyBox {
-  _RenderHeightProbe(this.sink);
-
-  _HeightSink sink;
-
-  @override
-  void performLayout() {
-    super.performLayout();
-    sink.height = size.height;
-  }
-}
-
-/// Две колонки одинаковой ширины. Правая тянется до высоты левой без
-/// учёта [excluded] — раскрывающейся части внутри левой, так что при
-/// раскрытии растёт только левая карточка.
-class _BaseHeightPair extends MultiChildRenderObjectWidget {
-  _BaseHeightPair({
-    required this.excluded,
-    required Widget leading,
-    required Widget trailing,
-    this.gap = 0,
-  }) : super(children: [leading, trailing]);
-
-  final _HeightSink excluded;
-  final double gap;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderBaseHeightPair(excluded, gap);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderBaseHeightPair renderObject,
-  ) {
-    renderObject
-      ..excluded = excluded
-      ..gap = gap;
-  }
-}
-
-class _BaseHeightPairData extends ContainerBoxParentData<RenderBox> {}
-
-class _RenderBaseHeightPair extends RenderBox
-    with
-        ContainerRenderObjectMixin<RenderBox, _BaseHeightPairData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, _BaseHeightPairData> {
-  _RenderBaseHeightPair(this._excluded, this._gap);
-
-  _HeightSink _excluded;
-  set excluded(_HeightSink value) {
-    if (identical(value, _excluded)) return;
-    _excluded = value;
-    markNeedsLayout();
-  }
-
-  double _gap;
-  set gap(double value) {
-    if (value == _gap) return;
-    _gap = value;
-    markNeedsLayout();
-  }
-
-  @override
-  void setupParentData(RenderBox child) {
-    if (child.parentData is! _BaseHeightPairData) {
-      child.parentData = _BaseHeightPairData();
-    }
-  }
-
-  @override
-  void performLayout() {
-    final leading = firstChild!;
-    final trailing = childAfter(leading)!;
-    final width = math.max(0.0, (constraints.maxWidth - _gap) / 2);
-    leading.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
-    final baseHeight = math.max(0.0, leading.size.height - _excluded.height);
-    trailing.layout(
-      BoxConstraints(minWidth: width, maxWidth: width, minHeight: baseHeight),
-      parentUsesSize: true,
-    );
-    (leading.parentData! as _BaseHeightPairData).offset = Offset.zero;
-    (trailing.parentData! as _BaseHeightPairData).offset = Offset(
-      width + _gap,
-      0,
-    );
-    size = constraints.constrain(
-      Size(
-        constraints.maxWidth,
-        math.max(leading.size.height, trailing.size.height),
-      ),
-    );
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
-
-  @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
-}
