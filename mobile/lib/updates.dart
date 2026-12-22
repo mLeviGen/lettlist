@@ -379,6 +379,11 @@ class Updater extends ChangeNotifier {
     final r = release;
     if (r == null) return;
     _settings['skip'] = '${r.version}';
+    if (state == UpdateState.error) {
+      // «Позже» после неудачной установки: карточка уходит до новой версии.
+      state = UpdateState.available;
+      error = '';
+    }
     unawaited(_saveSettings());
     notifyListeners();
   }
@@ -597,7 +602,11 @@ class Updater extends ChangeNotifier {
       ],
     ];
     final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
-    await Process.start(
+    // Не ProcessStartMode.detached: без консоли powershell.exe на свежих
+    // Windows 11 сразу выходит, не выполнив скрипт, — LettList закрывался и не
+    // запускался снова. В обычном режиме Dart даёт ему скрытую консоль, а выход
+    // LettList скрипт переживает.
+    final script = await Process.start(
       '$root\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
       [
         '-NoProfile',
@@ -622,8 +631,30 @@ class Updater extends ChangeNotifier {
           'Не вдалося встановити оновлення LettList. Запущено попередню версію.',
         ),
       },
-      mode: ProcessStartMode.detached,
     );
+    unawaited(script.stdin.close().catchError((Object _) {}));
+    unawaited(script.stderr.drain<void>().catchError((Object _) {}));
+    // Закрываемся, только когда скрипт действительно работает.
+    final started = await script.stdout
+        .transform(const SystemEncoding().decoder)
+        .transform(const LineSplitter())
+        .any((line) => line.trim() == _windowsScriptReady)
+        .timeout(const Duration(seconds: 30), onTimeout: () => false);
+    if (!started) {
+      script.kill();
+      try {
+        await work.delete(recursive: true);
+      } on FileSystemException {
+        // Временная папка удалится системой.
+      }
+      throw _UpdateError(
+        _l(
+          'Не удалось запустить установку обновления. Попробуй ещё раз.',
+          'Could not start the update install. Try again.',
+          'Не вдалося запустити встановлення оновлення. Спробуй ще раз.',
+        ),
+      );
+    }
     await device.invokeMethod<void>('windowExit');
   }
 
@@ -668,6 +699,9 @@ class _DigestSink implements Sink<Digest> {
 /// Общий экземпляр: запускается в main, экраны слушают его.
 final Updater updater = Updater();
 
+/// Строка, которой скрипт сообщает, что запустился и ждёт выхода LettList.
+const String _windowsScriptReady = 'lettlist-update-ready';
+
 /// Ждёт выхода LettList, сверяет SHA-256 архива, копирует новые файлы поверх папки
 /// программы (заменённые сохраняет и при ошибке возвращает) и запускает LettList.
 /// Данные пользователя лежат в другой папке и не затрагиваются.
@@ -690,6 +724,8 @@ function Copy-Tree($from, $to) {
 }
 try {
   $parent = Get-Process -Id ([int]$env:LETTLIST_PID) -ErrorAction SilentlyContinue
+  [Console]::Out.WriteLine('lettlist-update-ready')
+  [Console]::Out.Flush()
   if ($parent -and -not $parent.WaitForExit(30000)) { throw 'LettList is still running.' }
   Start-Sleep -Milliseconds 300
   if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $env:LETTLIST_SHA256 -and $env:LETTLIST_SHA256) { throw 'Invalid update hash.' }
@@ -1203,6 +1239,194 @@ class UpdateBanner extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// ПК: карточка «Доступна версия …» вверху очереди, как на Главной в Lettudio.
+/// Пока обновление качается и ставится, её заменяет [UpdateTitlePill].
+class UpdateCard extends StatelessWidget {
+  const UpdateCard({super.key, this.source});
+
+  /// Для тестов; по умолчанию — общий [updater].
+  final Updater? source;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = source ?? updater;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) {
+        final release = u.release;
+        if (!u.showBanner ||
+            release == null ||
+            u.state == UpdateState.downloading ||
+            u.state == UpdateState.installing) {
+          return const SizedBox.shrink();
+        }
+        final lt = context.lt;
+        final title = Row(
+          children: [
+            Icon(Icons.system_update_rounded, color: lt.accent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(_availableText(u), style: TextStyle(color: lt.ink)),
+            ),
+          ],
+        );
+        final buttons = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(
+              onPressed: u.skip,
+              child: Text(_l('Позже', 'Later', 'Пізніше')),
+            ),
+            const SizedBox(width: 4),
+            FilledButton(
+              onPressed: u.install,
+              child: Text(
+                u.canInstallInApp
+                    ? _l(
+                        'Установить обновление',
+                        'Install update',
+                        'Встановити оновлення',
+                      )
+                    : release.asset != null
+                    ? _l('Скачать', 'Download', 'Завантажити')
+                    : tr('Открыть релиз'),
+              ),
+            ),
+          ],
+        );
+        return Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 12),
+          child: Material(
+            color: lt.surface,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              child: LayoutBuilder(
+                builder: (context, box) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (box.maxWidth >= 560)
+                      Row(
+                        children: [
+                          Expanded(child: title),
+                          const SizedBox(width: 12),
+                          buttons,
+                        ],
+                      )
+                    else ...[
+                      title,
+                      const SizedBox(height: 8),
+                      Align(alignment: Alignment.centerRight, child: buttons),
+                    ],
+                    if (u.error.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        u.error,
+                        style: TextStyle(color: lt.dim, fontSize: 12),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// ПК: загрузка и установка — маленькой капсулой рядом с названием окна
+/// (как в Lettudio).
+class UpdateTitlePill extends StatelessWidget {
+  const UpdateTitlePill({super.key, this.source});
+
+  /// Для тестов; по умолчанию — общий [updater].
+  final Updater? source;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = source ?? updater;
+    return IgnorePointer(
+      child: ListenableBuilder(
+        listenable: u,
+        builder: (context, _) {
+          final installing = u.state == UpdateState.installing;
+          final visible = installing || u.state == UpdateState.downloading;
+          return AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.centerLeft,
+              children: [...previous, ?current],
+            ),
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(-0.15, 0),
+                  end: Offset.zero,
+                ).animate(a),
+                child: child,
+              ),
+            ),
+            child: visible
+                ? _pill(context.lt, u, installing)
+                : const SizedBox.shrink(key: ValueKey('no-update')),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _pill(LettTheme lt, Updater u, bool installing) {
+    final version = '${u.release?.version ?? ''}';
+    final percent = (u.progress * 100).round();
+    return Container(
+      key: const ValueKey('update-pill'),
+      height: 24,
+      padding: const EdgeInsets.fromLTRB(7, 0, 10, 0),
+      decoration: ShapeDecoration(
+        color: lt.accent.withValues(alpha: 0.12),
+        shape: const StadiumBorder(),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: 11,
+            child: CircularProgressIndicator(
+              value: installing ? null : u.progress,
+              strokeWidth: 1.6,
+              color: lt.accent,
+              backgroundColor: lt.accent.withValues(alpha: 0.2),
+            ),
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              installing
+                  ? _l('Установка…', 'Installing…', 'Встановлення…')
+                  : _l(
+                      'Обновление $version · $percent%',
+                      'Update $version · $percent%',
+                      'Оновлення $version · $percent%',
+                    ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: lt.ink.withValues(alpha: 0.8),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
