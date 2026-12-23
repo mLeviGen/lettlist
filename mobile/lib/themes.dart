@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 const double kPageGutter = 16;
@@ -411,7 +412,17 @@ LettTheme themeById(String? id) {
   return lettThemes.first;
 }
 
-ThemeData buildLettThemeData(LettTheme t) {
+final _themeData = <(LettTheme, TargetPlatform), ThemeData>{};
+
+/// Готовая тема переиспользуется: корень приложения перестраивается при каждом
+/// уведомлении библиотеки, а новый экземпляр ThemeData заставлял бы MaterialApp
+/// каждый раз проигрывать 200 мс смены темы по всему окну.
+ThemeData buildLettThemeData(LettTheme t) => _themeData[(
+  t,
+  defaultTargetPlatform,
+)] ??= _createThemeData(t);
+
+ThemeData _createThemeData(LettTheme t) {
   final scheme = ColorScheme(
     brightness: t.brightness,
     primary: t.accent,
@@ -443,13 +454,28 @@ ThemeData buildLettThemeData(LettTheme t) {
     inversePrimary: t.accent,
   );
 
+  // Волна, вспышка и «ореол» при нажатии — язык тач-экрана. На ПК под курсором
+  // остаётся подсветка наведения, а нажатие ничего не анимирует.
+  final pointer = isPointerPlatform(defaultTargetPlatform);
+  final stillWhenPressed = pointer
+      ? WidgetStateProperty.resolveWith<Color?>(
+          (states) => states.contains(WidgetState.pressed)
+              ? Colors.transparent
+              : null,
+        )
+      : null;
+
   return ThemeData(
     useMaterial3: true,
     fontFamily: 'Nunito',
     brightness: t.brightness,
-    splashFactory: InkRipple.splashFactory,
-    splashColor: t.ink.withValues(alpha: 0.08),
-    highlightColor: t.ink.withValues(alpha: 0.06),
+    splashFactory: pointer ? NoSplash.splashFactory : InkRipple.splashFactory,
+    splashColor: pointer ? Colors.transparent : t.ink.withValues(alpha: 0.08),
+    highlightColor: pointer
+        ? Colors.transparent
+        : t.ink.withValues(alpha: 0.06),
+    checkboxTheme: CheckboxThemeData(overlayColor: stillWhenPressed),
+    switchTheme: SwitchThemeData(overlayColor: stillWhenPressed),
     hoverColor: t.hover.withValues(alpha: 0.55),
     scaffoldBackgroundColor: t.ground,
     canvasColor: t.ground,
@@ -575,7 +601,9 @@ ThemeData buildLettThemeData(LettTheme t) {
       activeTrackColor: t.accent,
       inactiveTrackColor: t.raised,
       thumbColor: t.accent,
-      overlayColor: t.accent.withValues(alpha: 0.16),
+      overlayColor: pointer
+          ? Colors.transparent
+          : t.accent.withValues(alpha: 0.16),
       trackHeight: 4,
       tickMarkShape: SliderTickMarkShape.noTickMark,
       valueIndicatorColor: t.raised,
@@ -613,6 +641,14 @@ ThemeData buildLettThemeData(LettTheme t) {
     extensions: [t],
   );
 }
+
+/// Платформы с мышью: эффекты нажатия с телефона там отключены.
+bool isPointerPlatform(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.windows ||
+  TargetPlatform.linux ||
+  TargetPlatform.macOS => true,
+  _ => false,
+};
 
 extension LettThemeContext on BuildContext {
   LettTheme get lt => Theme.of(this).extension<LettTheme>() ?? lettThemes.first;

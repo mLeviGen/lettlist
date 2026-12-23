@@ -4466,7 +4466,9 @@ class _CollectionCardShellState extends State<_CollectionCardShell> {
 
   @override
   Widget build(BuildContext context) {
-    final animate = !MediaQuery.disableAnimationsOf(context);
+    final animate =
+        !MediaQuery.disableAnimationsOf(context) &&
+        !isPointerPlatform(Theme.of(context).platform);
     return AnimatedScale(
       scale: animate && _headerPressed ? 0.985 : 1.0,
       duration: animate ? const Duration(milliseconds: 110) : Duration.zero,

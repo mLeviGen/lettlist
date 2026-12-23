@@ -658,6 +658,7 @@ class _PressFillState extends State<PressFill> {
 
   @override
   Widget build(BuildContext context) {
+    if (isPointerPlatform(Theme.of(context).platform)) return widget.child;
     final lt = context.lt;
     return Listener(
       behavior: HitTestBehavior.translucent,
@@ -686,6 +687,7 @@ class _PressFillState extends State<PressFill> {
   }
 }
 
+/// Лёгкое «проседание» кнопки под пальцем. На ПК не применяется.
 class PressScale extends StatefulWidget {
   const PressScale({
     required this.child,
@@ -721,18 +723,21 @@ class _PressScaleState extends State<PressScale> {
   }
 
   @override
-  Widget build(BuildContext context) => Listener(
-    behavior: HitTestBehavior.translucent,
-    onPointerDown: (_) => _setPressed(true),
-    onPointerUp: (_) => _setPressed(false),
-    onPointerCancel: (_) => _setPressed(false),
-    child: AnimatedScale(
-      scale: _pressed ? widget.downScale : 1.0,
-      duration: const Duration(milliseconds: 90),
-      curve: Curves.easeOutCubic,
-      child: widget.child,
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (isPointerPlatform(Theme.of(context).platform)) return widget.child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedScale(
+        scale: _pressed ? widget.downScale : 1.0,
+        duration: const Duration(milliseconds: 90),
+        curve: Curves.easeOutCubic,
+        child: widget.child,
+      ),
+    );
+  }
 }
 
 class LettListTabs extends StatelessWidget {

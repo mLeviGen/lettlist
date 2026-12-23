@@ -175,30 +175,10 @@ class DesktopShell extends StatefulWidget {
 
 enum _DesktopOverlay { none, menu, profile }
 
-class _DesktopShellState extends State<DesktopShell>
-    with SingleTickerProviderStateMixin {
+class _DesktopShellState extends State<DesktopShell> {
   late final ProfileAccountController _account = ProfileAccountController(
     library: widget.library,
   );
-  late final AnimationController _railPulseController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
-  late final Animation<double> _railPulse = TweenSequence<double>([
-    TweenSequenceItem(
-      tween: Tween(begin: 1.0, end: 0.955).chain(
-        CurveTween(curve: Curves.easeOutCubic),
-      ),
-      weight: 40,
-    ),
-    TweenSequenceItem(
-      tween: Tween(begin: 0.955, end: 1.0).chain(
-        CurveTween(curve: Curves.easeOutCubic),
-      ),
-      weight: 60,
-    ),
-  ]).animate(_railPulseController);
-
   final GlobalKey<NavigatorState> _contentNavKey = GlobalKey<NavigatorState>();
   late final _DesktopNavObserver _navObserver = _DesktopNavObserver(
     _syncNestedNavState,
@@ -239,7 +219,6 @@ class _DesktopShellState extends State<DesktopShell>
       device.setMethodCallHandler(null);
     }
     _scrollProgress.dispose();
-    _railPulseController.dispose();
     _account.dispose();
     super.dispose();
   }
@@ -296,12 +275,6 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
-  void _pulseRail() {
-    if (!MediaQuery.disableAnimationsOf(context)) {
-      _railPulseController.forward(from: 0);
-    }
-  }
-
   void _navigateTab(int nextTab, {bool recordHistory = true}) {
     _closeOverlay();
     _contentNavKey.currentState?.popUntil((route) => route.isFirst);
@@ -315,7 +288,6 @@ class _DesktopShellState extends State<DesktopShell>
       _backTabs.add(widget.selectedTab);
       _forwardTabs.clear();
     }
-    _pulseRail();
     widget.onSelectTab(nextTab);
   }
 
@@ -844,62 +816,55 @@ class _DesktopShellState extends State<DesktopShell>
           alignment: widget.library.railCentered
               ? Alignment.center
               : Alignment.topCenter,
-          child: ScaleTransition(
-            scale: _railPulse,
-            child: PressScale(
-              downScale: 0.965,
-              enabled: animate,
-              child: DecoratedBox(
-                key: const Key('desktop-rail-panel'),
-                decoration: BoxDecoration(
-                  color: lt.surface,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: lt.edge),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Stack(
-                    children: [
-                      AnimatedPositioned(
-                        duration: slideDuration,
+          child: DecoratedBox(
+            key: const Key('desktop-rail-panel'),
+            decoration: BoxDecoration(
+              color: lt.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: lt.edge),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: slideDuration,
+                    curve: Curves.easeOutCubic,
+                    left: 0,
+                    right: 0,
+                    top: (activeIndex >= 0 ? activeIndex : 0) * (itemHeight + 2) + 1,
+                    height: itemHeight,
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: activeIndex >= 0 ? 1.0 : 0.0,
+                        duration: fadeDuration,
                         curve: Curves.easeOutCubic,
-                        left: 0,
-                        right: 0,
-                        top: (activeIndex >= 0 ? activeIndex : 0) * (itemHeight + 2) + 1,
-                        height: itemHeight,
-                        child: IgnorePointer(
-                          child: AnimatedOpacity(
-                            opacity: activeIndex >= 0 ? 1.0 : 0.0,
-                            duration: fadeDuration,
-                            curve: Curves.easeOutCubic,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: lt.accent,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: lt.accent,
+                            borderRadius: BorderRadius.circular(12),
                           ),
                         ),
                       ),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (var i = 0; i < tabs.length; i++)
-                            _railItem(
-                              index: i,
-                              icon: tabs[i].$1,
-                              label: tabs[i].$2,
-                              compact: compactRail,
-                              width: itemWidth,
-                              height: itemHeight,
-                              animate: animate,
-                              lt: lt,
-                            ),
-                        ],
-                      ),
+                    ),
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < tabs.length; i++)
+                        _railItem(
+                          index: i,
+                          icon: tabs[i].$1,
+                          label: tabs[i].$2,
+                          compact: compactRail,
+                          width: itemWidth,
+                          height: itemHeight,
+                          animate: animate,
+                          lt: lt,
+                        ),
                     ],
                   ),
-                ),
+                ],
               ),
             ),
           ),
