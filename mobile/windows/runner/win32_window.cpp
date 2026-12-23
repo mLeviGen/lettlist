@@ -191,6 +191,10 @@ void Win32Window::HideToTray() {
   OnVisibilityChanged(false);
 }
 
+void Win32Window::RequestExit() {
+  ExitApplication();
+}
+
 void Win32Window::ExitApplication() {
   exiting_ = true;
   RemoveTrayIcon();
@@ -251,7 +255,7 @@ void Win32Window::ShowTrayMenu() {
   if (cmd == kTrayCommandOpen) {
     Reveal();
   } else if (cmd == kTrayCommandExit) {
-    ExitApplication();
+    RequestExit();
   }
 }
 

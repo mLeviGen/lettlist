@@ -52,7 +52,7 @@ class ProfilePage extends StatelessWidget {
           ),
           children: [
             ListenableBuilder(
-              listenable: library,
+              listenable: library.withSyncStatus,
               builder: (context, _) => ProfileSection(
                 library: library,
                 onOpenBridge: onOpenBridge,
@@ -264,7 +264,7 @@ class ProfileAccountController extends ChangeNotifier {
   Future<void> openConnection(BuildContext context) => _showSheet(
     context,
     (ctx) => ListenableBuilder(
-      listenable: Listenable.merge([library, this]),
+      listenable: Listenable.merge([library.withSyncStatus, this]),
       builder: (ctx, _) {
         final lt = ctx.lt;
         final last = library.lastSync;
@@ -444,7 +444,7 @@ class ProfileAccountController extends ChangeNotifier {
     return _showSheet(
       context,
       (ctx) => ListenableBuilder(
-        listenable: library,
+        listenable: library.withSyncStatus,
         builder: (ctx, _) {
           final lt = ctx.lt;
           final all = library.hubDevices ?? const <Device>[];

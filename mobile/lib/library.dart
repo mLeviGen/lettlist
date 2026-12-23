@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' show Locale;
@@ -223,6 +224,26 @@ typedef CatalogAutofillResult = ({
   String source,
 });
 
+/// Снимок библиотеки, который ждёт своей очереди на запись.
+class _PendingSave {
+  _PendingSave(this.file, this.snapshot);
+  final File file;
+  Map<String, Object?> snapshot;
+}
+
+/// Готовит JSON и заменяет файл целиком. Работает в отдельном изоляте.
+void _writeSnapshot(String path, Map<String, Object?> snapshot) {
+  final target = File(path);
+  target.parent.createSync(recursive: true);
+  final temp = File('$path.tmp');
+  temp.writeAsStringSync(jsonEncode(snapshot), flush: true);
+  temp.renameSync(path);
+}
+
+// Вне класса, чтобы замыкание не утащило в изолят саму библиотеку.
+Future<void> _writeInBackground(String path, Map<String, Object?> snapshot) =>
+    Isolate.run(() => _writeSnapshot(path, snapshot));
+
 class MobileLibrary extends ChangeNotifier {
   MobileLibrary(
     this.file, {
@@ -269,7 +290,9 @@ class MobileLibrary extends ChangeNotifier {
   File get _hubAvatarFile => File('${file.parent.path}/cache/avatar.bin');
   Records _records = {};
   Records _baseline = {};
-  final Map<String, Fields> _decodedCache = {};
+  // Разобранная запись помнит строку, из которой получена: после правки заново
+  // разбираются только изменившиеся записи.
+  final Map<String, (String, Fields)> _decodedCache = {};
   List<Fields>? _titlesCache;
   List<Fields>? _tasksCache;
   List<Fields>? _historyCache;
@@ -326,6 +349,12 @@ class MobileLibrary extends ChangeNotifier {
   Timer? _poll;
   Timer? _push;
   Future<void> _writes = Future.value();
+  _PendingSave? _pendingSave;
+  final ValueNotifier<int> _syncStatus = ValueNotifier(0);
+
+  /// Для экранов, где видны ход синхронизации, её время и список устройств.
+  /// Сама библиотека сообщает только об изменениях, заметных остальным экранам.
+  late final Listenable withSyncStatus = Listenable.merge([this, _syncStatus]);
   int _config = 0;
   int get profileConnectionRevision => _config;
   String? _etag;
@@ -911,7 +940,7 @@ class MobileLibrary extends ChangeNotifier {
       final devs = await _hub.listDevices();
       if (_disposed || config != _config) return null;
       _hubDevices = devs;
-      _notify();
+      _notifySyncStatus();
       return devs;
     } on ApiException {
       return null;
@@ -1279,9 +1308,10 @@ class MobileLibrary extends ChangeNotifier {
     final candidates = _candidateEndpoints('/v1/library');
     if (candidates.isEmpty) return;
     final key = _key;
+    final before = _visibleSyncState;
     busy = true;
     syncError = null;
-    _notify();
+    _notifySyncStatus();
     try {
       String? winnerLabel;
       Uri? winnerUri;
@@ -1393,6 +1423,7 @@ class MobileLibrary extends ChangeNotifier {
         _etag = published ? null : tag;
         activeTransport = winnerLabel;
         lastSync = DateTime.now();
+        if (changed) _notify();
         if (changed || checkpoint || _profileIdPending) await _save();
         if (changed) unawaited(_alerts());
         if (!mapEquals(visible, next)) _schedule();
@@ -1408,14 +1439,15 @@ class MobileLibrary extends ChangeNotifier {
     } finally {
       busy = false;
       if (config != _config) _schedule();
-      _notify();
+      _notifyAfterSync(before);
     }
   }
 
   Future<void> _syncLettHub(int config) async {
+    final before = _visibleSyncState;
     busy = true;
     syncError = null;
-    _notify();
+    _notifySyncStatus();
     try {
       final profile = await _hub.fetchProfile();
       if (_disposed || config != _config) return;
@@ -1482,8 +1514,10 @@ class MobileLibrary extends ChangeNotifier {
       activeTransport = 'LettHub';
       lastSync = DateTime.now();
       if (changed || checkpoint || _profileIdPending) await _save();
-      if (changed) unawaited(_alerts());
-      _notify();
+      if (changed) {
+        unawaited(_alerts());
+        _notify();
+      }
       await _syncLocalImages(config);
       if (_disposed || config != _config) return;
       if (!mapEquals(visible, next)) _schedule();
@@ -1504,7 +1538,7 @@ class MobileLibrary extends ChangeNotifier {
     } finally {
       busy = false;
       if (config != _config) _schedule();
-      _notify();
+      _notifyAfterSync(before);
     }
   }
 
@@ -1534,7 +1568,7 @@ class MobileLibrary extends ChangeNotifier {
       if (!isTask && !isTitle) continue;
       final Fields m;
       try {
-        m = _decodedCache[entry.key] ??= fields(entry.value);
+        m = _decode(entry.key, entry.value);
       } on Object {
         continue;
       }
@@ -1794,19 +1828,24 @@ class MobileLibrary extends ChangeNotifier {
   }
 
   void _invalidateDecodedCache() {
-    _decodedCache.clear();
+    if (_decodedCache.length > _records.length) {
+      _decodedCache.removeWhere((key, _) => !_records.containsKey(key));
+    }
     _titlesCache = null;
     _tasksCache = null;
     _historyCache = null;
   }
 
   Fields? _get(String key) {
-    final cached = _decodedCache[key];
-    if (cached != null) return cached;
     final value = _records[key];
-    if (value == null) return null;
+    return value == null ? null : _decode(key, value);
+  }
+
+  Fields _decode(String key, String value) {
+    final cached = _decodedCache[key];
+    if (cached != null && cached.$1 == value) return cached.$2;
     final decoded = fields(value);
-    _decodedCache[key] = decoded;
+    _decodedCache[key] = (value, decoded);
     return decoded;
   }
 
@@ -1814,8 +1853,7 @@ class MobileLibrary extends ChangeNotifier {
     final result = <Fields>[];
     for (final entry in _records.entries) {
       if (!entry.key.startsWith(prefix)) continue;
-      final cached = _decodedCache[entry.key] ??= fields(entry.value);
-      result.add(cached);
+      result.add(_decode(entry.key, entry.value));
     }
     return result;
   }
@@ -3229,9 +3267,9 @@ class MobileLibrary extends ChangeNotifier {
       storageError = null;
       return _writes;
     }
-    final snapshot = jsonEncode({
-      'records': _records,
-      'baseline': _baseline,
+    final snapshot = <String, Object?>{
+      'records': Map.of(_records),
+      'baseline': Map.of(_baseline),
       'address': address,
       'remoteAddress': remoteAddress,
       'key': _key,
@@ -3243,23 +3281,41 @@ class MobileLibrary extends ChangeNotifier {
       'railCentered': railCentered,
       'vibration': vibration,
       'language': language,
-      if (_titleOrder.isNotEmpty) 'titleOrder': _titleOrder,
-      if (_collectionOrder.isNotEmpty) 'collectionOrder': _collectionOrder,
+      if (_titleOrder.isNotEmpty) 'titleOrder': Map.of(_titleOrder),
+      if (_collectionOrder.isNotEmpty) 'collectionOrder': Map.of(_collectionOrder),
       'profile': {
         'name': profileName,
         'handle': profileHandle,
         'deviceId': _profileDeviceId,
         'deviceName': _profileDeviceName,
       },
-    });
+    };
+    // Пока предыдущая запись идёт, несколько правок подряд копятся в одной
+    // следующей: на диск попадает самый свежий снимок.
+    final waiting = _pendingSave;
+    if (waiting != null && waiting.file.path == file.path) {
+      waiting.snapshot = snapshot;
+      return _writes;
+    }
+    final pending = _PendingSave(file, snapshot);
+    _pendingSave = pending;
     _writes = _writes.then((_) async {
+      if (identical(_pendingSave, pending)) _pendingSave = null;
+      final path = pending.file.path;
       try {
-        await file.parent.create(recursive: true);
-        final temp = File('${file.path}.tmp');
-        await temp.writeAsString(snapshot, flush: true);
-        await temp.rename(file.path);
+        try {
+          await _writeInBackground(path, pending.snapshot);
+        } on FileSystemException {
+          rethrow;
+        } catch (_) {
+          // Изолят не запустился — данные важнее плавности.
+          _writeSnapshot(path, pending.snapshot);
+        }
         _profileIdPending = false;
-        storageError = null;
+        if (storageError != null) {
+          storageError = null;
+          _notify();
+        }
       } on FileSystemException {
         storageError = tr('Телефон не смог сохранить список.');
         _notify();
@@ -3272,6 +3328,27 @@ class MobileLibrary extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void _notifySyncStatus() {
+    if (!_disposed) _syncStatus.value++;
+  }
+
+  Object get _visibleSyncState => (
+    syncError,
+    online,
+    activeTransport,
+    hubConnected,
+    profileName,
+    profileHandle,
+  );
+
+  /// Синхронизация без новостей не должна перерисовывать всё окно.
+  void _notifyAfterSync(Object before) {
+    if (_visibleSyncState != before) {
+      _notify();
+    }
+    _notifySyncStatus();
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -3281,6 +3358,7 @@ class MobileLibrary extends ChangeNotifier {
     _push?.cancel();
     _hub.close();
     _client.close(force: true);
+    _syncStatus.dispose();
     super.dispose();
   }
 }

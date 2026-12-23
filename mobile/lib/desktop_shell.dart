@@ -246,9 +246,9 @@ class _DesktopShellState extends State<DesktopShell> {
       if (mounted) {
         setState(() => _maximized = call.arguments as bool);
       }
-    } else if (call.method == 'gpuLost') {
-      // The window can no longer draw and is about to relaunch itself:
-      // make sure the last edits reached the disk first.
+    } else if (call.method == 'gpuLost' || call.method == 'flush') {
+      // The window is about to exit or relaunch itself: make sure the last
+      // edits reached the disk first.
       await widget.library.flush();
       return true;
     } else if (call.method == 'windowVisibilityChanged' &&
@@ -1025,7 +1025,7 @@ class _DesktopShellState extends State<DesktopShell> {
     final user = library.hubUser;
 
     return ListenableBuilder(
-      listenable: Listenable.merge([library, _account]),
+      listenable: Listenable.merge([library.withSyncStatus, _account]),
       builder: (context, _) {
         final name = library.profileName;
         final handle = library.profileHandle;

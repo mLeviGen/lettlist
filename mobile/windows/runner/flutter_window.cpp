@@ -23,7 +23,11 @@ constexpr size_t kMaxImageBytes = 10 * 1024 * 1024;
 
 constexpr UINT_PTR kGpuProbeTimer = 0x4C47;
 constexpr UINT_PTR kGpuRecoveryTimer = 0x4C48;
+constexpr UINT_PTR kExitTimer = 0x4C49;
 constexpr UINT kGpuRelaunchMessage = WM_APP + 3;
+constexpr UINT kFinishExitMessage = WM_APP + 4;
+// How long quitting may wait for Dart to finish writing the library.
+constexpr UINT kExitTimeoutMs = 5000;
 constexpr UINT kGpuProbeIntervalMs = 2000;
 // How long Dart gets to write the library to disk before the relaunch.
 constexpr UINT kGpuRecoveryTimeoutMs = 5000;
@@ -444,7 +448,7 @@ void FlutterWindow::HandleDeviceCall(
   }
 
   if (method == "windowExit") {
-    ExitApplication();
+    RequestExit();
     result->Success();
     return;
   }
@@ -489,6 +493,36 @@ void FlutterWindow::OnVisibilityChanged(bool visible) {
     device_channel_->InvokeMethod(
         "windowVisibilityChanged",
         std::make_unique<flutter::EncodableValue>(visible));
+  }
+}
+
+void FlutterWindow::RequestExit() {
+  if (exit_requested_) return;
+  HWND hwnd = GetHandle();
+  if (!hwnd || !device_channel_ || gpu_lost_) {
+    ExitApplication();
+    return;
+  }
+  exit_requested_ = true;
+  // The window goes away at once; the process stays until the last edits are
+  // on disk. The timer covers a Dart side that never answers.
+  ShowWindow(hwnd, SW_HIDE);
+  SetTimer(hwnd, kExitTimer, kExitTimeoutMs, nullptr);
+  device_channel_->InvokeMethod(
+      "flush", nullptr,
+      std::make_unique<flutter::MethodResultFunctions<flutter::EncodableValue>>(
+          [this](const flutter::EncodableValue*) { FinishExit(); },
+          [this](const std::string&, const std::string&,
+                 const flutter::EncodableValue*) { FinishExit(); },
+          [this]() { FinishExit(); }));
+}
+
+void FlutterWindow::FinishExit() {
+  HWND hwnd = GetHandle();
+  if (hwnd) {
+    KillTimer(hwnd, kExitTimer);
+    // Leave the engine callback first: exiting destroys the engine.
+    PostMessageW(hwnd, kFinishExitMessage, 0, 0);
   }
 }
 
@@ -616,11 +650,19 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         CheckGpu();
         return 0;
       }
+      if (wparam == kExitTimer) {
+        FinishExit();
+        return 0;
+      }
       if (wparam == kGpuRecoveryTimer) {
         FinishGpuRecovery();
         return 0;
       }
       break;
+
+    case kFinishExitMessage:
+      ExitApplication();
+      return 0;
 
     case kGpuRelaunchMessage:
       RelaunchAfterGpuLoss();

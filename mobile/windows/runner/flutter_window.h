@@ -28,6 +28,7 @@ class FlutterWindow : public Win32Window {
   bool OnCreate() override;
   void OnDestroy() override;
   void OnVisibilityChanged(bool visible) override;
+  void RequestExit() override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
                          LPARAM const lparam) noexcept override;
 
@@ -42,6 +43,7 @@ class FlutterWindow : public Win32Window {
   // device on the same adapter notices the loss; the app then saves and
   // relaunches itself.
   void StartGpuWatch();
+  void FinishExit();
   void CheckGpu();
   void OnGpuLost();
   void FinishGpuRecovery();
@@ -53,6 +55,7 @@ class FlutterWindow : public Win32Window {
   ULONGLONG started_at_ = 0;
   int gpu_relaunch_count_ = 0;
   bool start_hidden_ = false;
+  bool exit_requested_ = false;
   bool gpu_lost_ = false;
   bool gpu_recovery_done_ = false;
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

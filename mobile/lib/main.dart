@@ -6143,7 +6143,7 @@ class _BridgePageState extends State<BridgePage> {
           LettSubpageHeader(title: tr('Мост LettList'), scrolled: scrolled),
       body: Builder(
         builder: (context) => ListenableBuilder(
-          listenable: widget.library,
+          listenable: widget.library.withSyncStatus,
           builder: (context, _) {
             final lt = context.lt;
             final library = widget.library;

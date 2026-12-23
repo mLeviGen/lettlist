@@ -193,7 +193,7 @@ class _LettHubPageState extends State<LettHubPage> {
         ),
         body: Builder(
           builder: (context) => ListenableBuilder(
-            listenable: library,
+            listenable: library.withSyncStatus,
             builder: (context, _) {
               final connected = library.hubConnected;
               final user = library.hubUser;

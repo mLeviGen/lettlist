@@ -53,6 +53,10 @@ class Win32Window {
   virtual void OnDestroy();
   virtual void OnVisibilityChanged(bool visible);
 
+  // The user asked to quit. Subclasses may finish pending work first, but
+  // must end up calling ExitApplication().
+  virtual void RequestExit();
+
  private:
   friend class WindowClassRegistrar;
 
