@@ -14,6 +14,21 @@ import 'profile_section.dart';
 import 'themes.dart';
 import 'updates.dart';
 
+/// A page the desktop "forward" button can open again after it was closed.
+/// Pages that return a result stay plain routes: nobody would receive it.
+class HistoryPageRoute extends MaterialPageRoute<void> {
+  HistoryPageRoute({required super.builder, this.reopenIf});
+
+  /// Tells whether the page still has something to show.
+  final bool Function()? reopenIf;
+
+  bool get canReopen => reopenIf?.call() ?? true;
+
+  /// A closed route cannot be pushed again, so reopening needs a new one.
+  HistoryPageRoute copy() =>
+      HistoryPageRoute(builder: builder, reopenIf: reopenIf);
+}
+
 /// Ctrl+V anywhere in an edit dialog pastes the cover, except while another
 /// text field is focused: that field must receive the paste itself.
 class CoverPasteShortcut extends StatelessWidget {

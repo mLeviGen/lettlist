@@ -301,7 +301,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 0),
                 child: UpdateBanner(
                   onOpen: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(builder: (_) => const UpdatesPage()),
+                    HistoryPageRoute(builder: (_) => const UpdatesPage()),
                   ),
                 ),
               ),
@@ -2362,9 +2362,11 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   void _detail(BuildContext navContext, Fields title) {
     if (category(title) == 'Тайтлы') library.opened(title);
+    final id = title['Id'] as String;
     Navigator.of(navContext).push(
-      MaterialPageRoute<void>(
-        builder: (_) => TitlePage(library: library, id: title['Id'] as String),
+      HistoryPageRoute(
+        builder: (_) => TitlePage(library: library, id: id),
+        reopenIf: () => library.title(id) != null,
       ),
     );
   }

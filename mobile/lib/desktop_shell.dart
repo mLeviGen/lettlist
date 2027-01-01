@@ -71,21 +71,32 @@ class DesktopWindowChannel {
 }
 
 class _DesktopNavObserver extends NavigatorObserver {
-  _DesktopNavObserver(this.onChanged);
+  _DesktopNavObserver({
+    required this.onChanged,
+    required this.onPushed,
+    required this.onPopped,
+  });
 
   final VoidCallback onChanged;
+  final void Function(Route<dynamic> route, Route<dynamic>? previousRoute)
+  onPushed;
+  final ValueChanged<Route<dynamic>> onPopped;
 
   void _notify() {
     WidgetsBinding.instance.addPostFrameCallback((_) => onChanged());
   }
 
   @override
-  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _notify();
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    onPushed(route, previousRoute);
+    _notify();
+  }
 
   @override
-  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
-      _notify();
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    onPopped(route);
+    _notify();
+  }
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
@@ -175,16 +186,38 @@ class DesktopShell extends StatefulWidget {
 
 enum _DesktopOverlay { none, menu, profile }
 
+/// Where "forward" leads: a tab, or a page that was closed on top of one.
+sealed class _ForwardStep {
+  const _ForwardStep();
+}
+
+class _ForwardTab extends _ForwardStep {
+  const _ForwardTab(this.tab);
+
+  final int tab;
+}
+
+class _ForwardPage extends _ForwardStep {
+  const _ForwardPage(this.route);
+
+  final HistoryPageRoute route;
+}
+
 class _DesktopShellState extends State<DesktopShell> {
   late final ProfileAccountController _account = ProfileAccountController(
     library: widget.library,
   );
   final GlobalKey<NavigatorState> _contentNavKey = GlobalKey<NavigatorState>();
   late final _DesktopNavObserver _navObserver = _DesktopNavObserver(
-    _syncNestedNavState,
+    onChanged: _syncNestedNavState,
+    onPushed: _onRoutePushed,
+    onPopped: _onRoutePopped,
   );
   final List<int> _backTabs = [];
-  final List<int> _forwardTabs = [];
+  final List<_ForwardStep> _forward = [];
+  bool _forwardChanged = false;
+  bool _reopeningPage = false;
+  bool _leavingTab = false;
   bool _nestedCanPop = false;
   _DesktopOverlay _overlay = _DesktopOverlay.none;
   bool _maximized = false;
@@ -192,7 +225,12 @@ class _DesktopShellState extends State<DesktopShell> {
   final ValueNotifier<double> _scrollProgress = ValueNotifier<double>(0);
 
   bool get _canGoBack => _nestedCanPop || _backTabs.isNotEmpty;
-  bool get _canGoForward => _forwardTabs.isNotEmpty;
+  bool get _canGoForward => _forward.any(_canReopen);
+
+  bool _canReopen(_ForwardStep step) => switch (step) {
+    _ForwardTab() => true,
+    _ForwardPage(:final route) => route.canReopen,
+  };
 
   @override
   void initState() {
@@ -223,8 +261,25 @@ class _DesktopShellState extends State<DesktopShell> {
     super.dispose();
   }
 
+  void _onRoutePushed(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    // Dialogs and menus are not navigation, and neither is the root view.
+    if (_reopeningPage || previousRoute == null || route is! PageRoute) return;
+    _forward.clear();
+    _forwardChanged = true;
+  }
+
+  void _onRoutePopped(Route<dynamic> route) {
+    if (_leavingTab || route is! HistoryPageRoute || !route.canReopen) return;
+    _forward.add(_ForwardPage(route));
+    _forwardChanged = true;
+  }
+
   void _syncNestedNavState() {
     if (!mounted) return;
+    if (_forwardChanged) {
+      _forwardChanged = false;
+      setState(() {});
+    }
     final canPop = _contentNavKey.currentState?.canPop() ?? false;
     if (canPop != _nestedCanPop) {
       _scrollProgress.value = 0;
@@ -277,7 +332,11 @@ class _DesktopShellState extends State<DesktopShell> {
 
   void _navigateTab(int nextTab, {bool recordHistory = true}) {
     _closeOverlay();
+    // Pages closed by a tab change belong to the tab being left. Choosing the
+    // current tab only closes them, like "back", so they can be reopened.
+    _leavingTab = nextTab != widget.selectedTab;
     _contentNavKey.currentState?.popUntil((route) => route.isFirst);
+    _leavingTab = false;
     if (nextTab == widget.selectedTab) {
       if (_scrollProgress.value != 0) {
         _scrollProgress.value = 0;
@@ -286,7 +345,7 @@ class _DesktopShellState extends State<DesktopShell> {
     }
     if (recordHistory) {
       _backTabs.add(widget.selectedTab);
-      _forwardTabs.clear();
+      _forward.clear();
     }
     widget.onSelectTab(nextTab);
   }
@@ -300,16 +359,30 @@ class _DesktopShellState extends State<DesktopShell> {
     }
     if (_backTabs.isEmpty) return;
     final prev = _backTabs.removeLast();
-    _forwardTabs.add(widget.selectedTab);
+    _forward.add(_ForwardTab(widget.selectedTab));
     _navigateTab(prev, recordHistory: false);
   }
 
   void _goForward() {
     _closeOverlay();
-    if (_forwardTabs.isEmpty) return;
-    final next = _forwardTabs.removeLast();
-    _backTabs.add(widget.selectedTab);
-    _navigateTab(next, recordHistory: false);
+    // Skip pages whose title has been deleted since.
+    while (_forward.isNotEmpty && !_canReopen(_forward.last)) {
+      _forward.removeLast();
+    }
+    if (_forward.isEmpty) return;
+    switch (_forward.removeLast()) {
+      case _ForwardTab(:final tab):
+        _backTabs.add(widget.selectedTab);
+        _navigateTab(tab, recordHistory: false);
+      case _ForwardPage(:final route):
+        final nav = _contentNavKey.currentState;
+        if (nav == null) return;
+        _reopeningPage = true;
+        nav.popUntil((route) => route is PageRoute);
+        unawaited(nav.push<void>(route.copy()));
+        _reopeningPage = false;
+        _forwardChanged = true;
+    }
   }
 
   bool _onContentScroll(ScrollNotification notification) {
@@ -333,7 +406,7 @@ class _DesktopShellState extends State<DesktopShell> {
   void _openSubpage(WidgetBuilder builder) {
     _closeOverlay();
     _contentNavKey.currentState?.push<void>(
-      MaterialPageRoute<void>(builder: builder),
+      HistoryPageRoute(builder: builder),
     );
   }
 
@@ -1826,7 +1899,7 @@ class _DesktopSettingsViewState extends State<_DesktopSettingsView> {
                             color: lt.dim,
                           ),
                           onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute<void>(
+                            HistoryPageRoute(
                               builder: (_) => const UpdatesPage(),
                             ),
                           ),
