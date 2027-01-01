@@ -4506,6 +4506,132 @@ class _CollectionCardShellState extends State<_CollectionCardShell> {
   }
 }
 
+/// Ручной ввод оценки одного критерия рядом с ползунком.
+class _CriterionField extends StatefulWidget {
+  const _CriterionField({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+    super.key,
+  });
+  final String label;
+  final double? value;
+  final ValueChanged<double?> onChanged;
+
+  @override
+  State<_CriterionField> createState() => _CriterionFieldState();
+}
+
+class _CriterionFieldState extends State<_CriterionField> {
+  static final _allowed = RegExp(r'^\d{0,2}([.,]\d?)?$');
+  late final TextEditingController _controller = TextEditingController(
+    text: _format(widget.value),
+  );
+  final FocusNode _focus = FocusNode();
+  // onTap может прийти и до, и после получения фокуса, поэтому взводим заранее.
+  bool _selectOnTap = true;
+
+  static String _format(double? value) =>
+      value == null ? '' : formatRating(value);
+
+  static double? _parse(String raw) {
+    final parsed = double.tryParse(
+      raw.replaceAll(',', '.').replaceFirst(RegExp(r'\.$'), ''),
+    );
+    return parsed == null
+        ? null
+        : (parsed.clamp(0.0, 10.0) * 10).round() / 10.0;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  @override
+  void didUpdateWidget(_CriterionField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Недописанное «7,» не трогаем: его значение уже совпадает.
+    if (_parse(_controller.text) != widget.value) _showValue();
+  }
+
+  void _showValue() {
+    final text = _format(widget.value);
+    if (_controller.text == text) return;
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _onFocus() {
+    if (_focus.hasFocus) return;
+    _selectOnTap = true;
+    _showValue();
+  }
+
+  void _onTap() {
+    if (!_selectOnTap) return;
+    _selectOnTap = false;
+    _controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _controller.text.length,
+    );
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocus);
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lt = context.lt;
+    return SizedBox(
+      width: 46,
+      child: Semantics(
+        label: widget.label,
+        child: TextField(
+          controller: _controller,
+          focusNode: _focus,
+          textAlign: TextAlign.center,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            TextInputFormatter.withFunction(
+              (before, after) => _allowed.hasMatch(after.text) ? after : before,
+            ),
+          ],
+          onTap: _onTap,
+          onChanged: (raw) {
+            _selectOnTap = false;
+            final next = _parse(raw);
+            if (next != widget.value) widget.onChanged(next);
+          },
+          style: TextStyle(
+            color: lt.ink,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '—',
+            fillColor: lt.raised,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 4,
+              vertical: 7,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class TitlePage extends StatefulWidget {
   const TitlePage({required this.library, required this.id, super.key});
   final MobileLibrary library;
@@ -4618,6 +4744,20 @@ class _TitlePageState extends State<TitlePage> {
       });
     }
   }
+
+  void _setDraftCriterion(String key, double? value) => setState(() {
+    if (value == null) {
+      _draftCriteria.remove(key);
+    } else {
+      _draftCriteria[key] = value;
+    }
+    final avg = MobileLibrary.averageRatingCriteria(_draftCriteria);
+    if (avg != null) {
+      _draftRating = avg;
+      _ratingController.text = formatRating(avg);
+    }
+    _ratingDirty = true;
+  });
 
   void _saveRatingDraft(BuildContext context) {
     _commitRatingText();
@@ -5228,8 +5368,9 @@ class _TitlePageState extends State<TitlePage> {
                                                   data: SliderTheme.of(context)
                                                       .copyWith(
                                                         padding:
-                                                            const EdgeInsets.symmetric(
-                                                              horizontal: 4,
+                                                            const EdgeInsets.only(
+                                                              left: 4,
+                                                              right: 14,
                                                             ),
                                                       ),
                                                   child: Slider(
@@ -5238,47 +5379,30 @@ class _TitlePageState extends State<TitlePage> {
                                                     max: 10,
                                                     divisions: 100,
                                                     label: formatRating(val ?? 0),
-                                                    onChanged: (v) => setState(() {
-                                                      final rounded =
-                                                          (v * 10).round() / 10.0;
-                                                      _draftCriteria[c.key] =
-                                                          rounded;
-                                                      final avg =
-                                                          MobileLibrary.averageRatingCriteria(
-                                                            _draftCriteria,
-                                                          );
-                                                      _draftRating = avg;
-                                                      _ratingController.text =
-                                                          avg == null
-                                                          ? ''
-                                                          : formatRating(avg);
-                                                      _ratingDirty = true;
-                                                    }),
+                                                    onChanged: (v) =>
+                                                        _setDraftCriterion(
+                                                          c.key,
+                                                          (v * 10).round() /
+                                                              10.0,
+                                                        ),
                                                   ),
                                                 ),
                                               ),
-                                              SizedBox(
-                                                width: 30,
-                                                child: Text(
-                                                  val != null
-                                                      ? formatRating(val)
-                                                      : '—',
-                                                  textAlign: TextAlign.right,
-                                                  style: TextStyle(
-                                                    color: val != null
-                                                        ? lt.ink
-                                                        : lt.quiet,
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontFeatures: const [
-                                                      FontFeature
-                                                          .tabularFigures(),
-                                                    ],
-                                                  ),
+                                              _CriterionField(
+                                                key: ValueKey(
+                                                  'criterion-${c.key}',
                                                 ),
+                                                label: tr(c.label),
+                                                value: val,
+                                                onChanged: (v) =>
+                                                    _setDraftCriterion(
+                                                      c.key,
+                                                      v,
+                                                    ),
                                               ),
                                               SizedBox(
                                                 width: 24,
+                                                height: 40,
                                                 child: val != null
                                                     ? IconButton(
                                                         tooltip: tr('Сбросить'),
@@ -5289,30 +5413,10 @@ class _TitlePageState extends State<TitlePage> {
                                                             EdgeInsets.zero,
                                                         iconSize: 15,
                                                         onPressed: () =>
-                                                            setState(() {
-                                                              _draftCriteria
-                                                                  .remove(
-                                                                    c.key,
-                                                                  );
-                                                              if (_draftCriteria
-                                                                  .isNotEmpty) {
-                                                                final avg =
-                                                                    MobileLibrary.averageRatingCriteria(
-                                                                      _draftCriteria,
-                                                                    );
-                                                                _draftRating =
-                                                                    avg;
-                                                                _ratingController
-                                                                        .text =
-                                                                    avg == null
-                                                                    ? ''
-                                                                    : formatRating(
-                                                                        avg,
-                                                                      );
-                                                              }
-                                                              _ratingDirty =
-                                                                  true;
-                                                            }),
+                                                            _setDraftCriterion(
+                                                              c.key,
+                                                              null,
+                                                            ),
                                                         icon: Icon(
                                                           Icons.close_rounded,
                                                           color: lt.dim,
