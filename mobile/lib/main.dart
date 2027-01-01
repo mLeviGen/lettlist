@@ -5170,7 +5170,7 @@ class _TitlePageState extends State<TitlePage> {
                               Expanded(
                                 child: Text(
                                   criteria.isEmpty
-                                      ? tr('Оценка по 5 критериям')
+                                      ? tr('Оценка по 6 критериям')
                                       : trCriteriaHeader(
                                           criteria.length,
                                           kRatingCriteria.length,

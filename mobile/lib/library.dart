@@ -2079,16 +2079,36 @@ class MobileLibrary extends ChangeNotifier {
 
   Map<String, double> titleRatingCriteria(Fields title) {
     final raw = title['RatingCriteria'];
-    if (raw is! Map) return const {};
     final out = <String, double>{};
-    for (final entry in raw.entries) {
-      final k = entry.key;
-      final v = entry.value;
-      if (k is! String || !_ratingCriterionKeys.contains(k)) continue;
-      if (v is! num || v.isNaN || !v.isFinite) continue;
+    void read(Object? k, Object? v) {
+      if (k is! String || !_ratingCriterionKeys.contains(k)) return;
+      if (v is! num || v.isNaN || !v.isFinite) return;
       out[k] = (v.clamp(0.0, 10.0) * 10).round() / 10.0;
     }
+
+    if (raw is Map) raw.forEach(read);
+    // Версии до «Идеи» сбрасывают оценку, не зная об этом поле.
+    if (titleRating(title) != null) read('idea', title[_ratingIdeaField]);
     return out;
+  }
+
+  static bool _hasRatingCriteriaFields(Fields title) =>
+      title.containsKey('RatingCriteria') ||
+      title.containsKey(_ratingIdeaField);
+
+  static void _writeRatingCriteria(Fields title, Map<String, double> criteria) {
+    final shared = Map<String, double>.of(criteria);
+    final idea = shared.remove('idea');
+    if (shared.isEmpty) {
+      title.remove('RatingCriteria');
+    } else {
+      title['RatingCriteria'] = shared;
+    }
+    if (idea == null) {
+      title.remove(_ratingIdeaField);
+    } else {
+      title[_ratingIdeaField] = idea;
+    }
   }
 
   void setTitleRating(String titleId, double? rating) {
@@ -2099,7 +2119,7 @@ class MobileLibrary extends ChangeNotifier {
         : (rating.clamp(0.0, 10.0) * 10).round() / 10.0;
     final existing = titleRating(current);
     final hasRatingKey = current.containsKey('Rating');
-    final hasCriteriaKey = current.containsKey('RatingCriteria');
+    final hasCriteriaKey = _hasRatingCriteriaFields(current);
     if (existing == next &&
         hasRatingKey == (next != null) &&
         (next != null || !hasCriteriaKey)) {
@@ -2108,7 +2128,7 @@ class MobileLibrary extends ChangeNotifier {
     final updated = Map<String, dynamic>.of(current);
     if (next == null) {
       updated.remove('Rating');
-      updated.remove('RatingCriteria');
+      _writeRatingCriteria(updated, const {});
     } else {
       updated['Rating'] = next;
     }
@@ -2132,16 +2152,12 @@ class MobileLibrary extends ChangeNotifier {
     final sameCriteria =
         existingCriteria.length == normalized.length &&
         existingCriteria.entries.every((e) => normalized[e.key] == e.value) &&
-        (current.containsKey('RatingCriteria') == normalized.isNotEmpty);
+        _hasRatingCriteriaFields(current) == normalized.isNotEmpty;
     if (sameCriteria && titleRating(current) == nextRating) return;
 
     final updated = Map<String, dynamic>.of(current);
-    if (normalized.isEmpty) {
-      updated.remove('RatingCriteria');
-    } else {
-      updated['RatingCriteria'] = normalized;
-      updated['Rating'] = nextRating;
-    }
+    _writeRatingCriteria(updated, normalized);
+    if (normalized.isNotEmpty) updated['Rating'] = nextRating;
     _records['title/$titleId'] = pack(updated);
     _changed();
   }
@@ -2184,8 +2200,7 @@ class MobileLibrary extends ChangeNotifier {
         existingCriteria.entries.every(
           (e) => normalizedCriteria[e.key] == e.value,
         ) &&
-        (current.containsKey('RatingCriteria') ==
-            normalizedCriteria.isNotEmpty);
+        _hasRatingCriteriaFields(current) == normalizedCriteria.isNotEmpty;
     if (existingRating == nextRating &&
         (current.containsKey('Rating') == (nextRating != null)) &&
         sameCriteria) {
@@ -2194,14 +2209,10 @@ class MobileLibrary extends ChangeNotifier {
     final updated = Map<String, dynamic>.of(current);
     if (nextRating == null) {
       updated.remove('Rating');
-      updated.remove('RatingCriteria');
+      _writeRatingCriteria(updated, const {});
     } else {
       updated['Rating'] = nextRating;
-      if (normalizedCriteria.isEmpty) {
-        updated.remove('RatingCriteria');
-      } else {
-        updated['RatingCriteria'] = normalizedCriteria;
-      }
+      _writeRatingCriteria(updated, normalizedCriteria);
     }
     _records['title/$titleId'] = pack(updated);
     _changed();
@@ -3400,7 +3411,12 @@ const List<({String key, String label})> kRatingCriteria = [
   (key: 'visual', label: 'Визуал'),
   (key: 'sound', label: 'Звук'),
   (key: 'pacing', label: 'Темп'),
+  (key: 'idea', label: 'Идея'),
 ];
+
+/// «Идея» лежит отдельно от RatingCriteria: версии с пятью критериями
+/// перезаписывают RatingCriteria целиком, а незнакомые поля тайтла сохраняют.
+const _ratingIdeaField = 'RatingIdea';
 
 const Set<String> _ratingCriterionKeys = {
   'plot',
@@ -3408,6 +3424,7 @@ const Set<String> _ratingCriterionKeys = {
   'visual',
   'sound',
   'pacing',
+  'idea',
 };
 
 Map<String, double> parseRatingCriteriaFromNotes(String? notes) {

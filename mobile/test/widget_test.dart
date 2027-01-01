@@ -788,10 +788,11 @@ void main() {
       expect(library.titleRating(library.title('desktop-t1')!), 8.5);
       expect(find.text('Изменено'), findsNothing);
 
-      await tester.tap(find.text('Оценка по 5 критериям'));
+      await tester.tap(find.text('Оценка по 6 критериям'));
       await tester.pumpAndSettle();
       expect(find.text('Сюжет'), findsOneWidget);
       expect(find.text('Темп'), findsOneWidget);
+      expect(find.text('Идея'), findsOneWidget);
       await tester.tap(find.byType(Slider).at(1));
       await tester.pumpAndSettle();
       expect(find.text('Изменено'), findsOneWidget);
@@ -801,7 +802,7 @@ void main() {
         library.titleRatingCriteria(library.title('desktop-t1')!)['plot'],
         isNotNull,
       );
-      expect(find.text('Критерии оценки · 1 из 5'), findsOneWidget);
+      expect(find.text('Критерии оценки · 1 из 6'), findsOneWidget);
       await tester.tap(find.byTooltip('Назад'));
       await tester.pumpAndSettle();
       expect(find.text('Очередь просмотра'), findsOneWidget);
@@ -926,7 +927,7 @@ void main() {
   );
 
   testWidgets(
-    'Mobile 360dp layout handles Done filters and expandable 5-criteria rating guard without overflow',
+    'Mobile 360dp layout handles Done filters and expandable 6-criteria rating guard without overflow',
     (tester) async {
       tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1;
@@ -960,8 +961,8 @@ void main() {
 
       await tester.tap(find.text('Мобильный тайтл'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Оценка по 5 критериям'));
-      await tester.tap(find.text('Оценка по 5 критериям'));
+      await tester.ensureVisible(find.text('Оценка по 6 критериям'));
+      await tester.tap(find.text('Оценка по 6 критериям'));
       await tester.pumpAndSettle();
       expect(find.text('Сюжет'), findsOneWidget);
       await tester.ensureVisible(find.byType(Slider).at(1));
@@ -1033,8 +1034,8 @@ void main() {
       await tester.tap(find.text('English Title Test'));
       await tester.pumpAndSettle();
       expect(find.text('Rating'), findsOneWidget);
-      expect(find.text('Rate by 5 criteria'), findsOneWidget);
-      await tester.tap(find.text('Rate by 5 criteria'));
+      expect(find.text('Rate by 6 criteria'), findsOneWidget);
+      await tester.tap(find.text('Rate by 6 criteria'));
       await tester.pumpAndSettle();
       expect(find.text('Plot'), findsOneWidget);
       await tester.tap(find.byType(Slider).at(1));
