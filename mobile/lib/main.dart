@@ -3952,6 +3952,10 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 }
 
+/// Заметки сохраняются, когда поле теряет фокус, карточка закрывается или
+/// приложение уходит в фон. Таймер только страхует от сбоя при долгой паузе.
+const _notesIdleSave = Duration(seconds: 10);
+
 class _FloatingContinueCard extends StatefulWidget {
   const _FloatingContinueCard({
     required this.library,
@@ -4005,6 +4009,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
   void initState() {
     super.initState();
     _notesFocus.addListener(_onFocusChange);
+    widget.library.addDraft(_commitNotes);
   }
 
   @override
@@ -4013,6 +4018,12 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
     if (oldWidget.expanded != widget.expanded &&
         !MediaQuery.disableAnimationsOf(context)) {
       _pulseController.forward(from: 0);
+    }
+    if (oldWidget.expanded && !widget.expanded && _dirty) {
+      // Во время сборки менять библиотеку нельзя.
+      scheduleMicrotask(() {
+        if (mounted) _commitNotes();
+      });
     }
     final incoming = widget.title['Notes'] as String? ?? '';
     if (!_notesFocus.hasFocus && !_dirty && _notesController.text != incoming) {
@@ -4027,7 +4038,7 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
   void _onNotesChanged(String _) {
     _dirty = true;
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 450), _commitNotes);
+    _debounce = Timer(_notesIdleSave, _commitNotes);
   }
 
   void _commitNotes() {
@@ -4046,6 +4057,12 @@ class _FloatingContinueCardState extends State<_FloatingContinueCard>
   @override
   void dispose() {
     _debounce?.cancel();
+    final library = widget.library..removeDraft(_commitNotes);
+    if (_dirty) {
+      final id = widget.title['Id'] as String;
+      final text = _notesController.text;
+      scheduleMicrotask(() => library.setTitleNotes(id, text));
+    }
     _pulseController.dispose();
     _notesFocus.removeListener(_onFocusChange);
     _notesFocus.dispose();
@@ -4669,6 +4686,7 @@ class _TitlePageState extends State<TitlePage> {
   void initState() {
     super.initState();
     _notesFocus.addListener(_onNotesFocus);
+    library.addDraft(_commitNotes);
     _ratingFocus.addListener(_onRatingFocus);
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       unawaited(refreshShikimoriTitles(library, onlyId: widget.id));
@@ -4780,7 +4798,7 @@ class _TitlePageState extends State<TitlePage> {
     _notesDirty = true;
     if (!wasDirty && mounted) setState(() {});
     _notesDebounce?.cancel();
-    _notesDebounce = Timer(const Duration(milliseconds: 450), _commitNotes);
+    _notesDebounce = Timer(_notesIdleSave, _commitNotes);
   }
 
   void _commitNotes({bool showToast = false, BuildContext? toastContext}) {
@@ -4805,6 +4823,12 @@ class _TitlePageState extends State<TitlePage> {
   @override
   void dispose() {
     _notesDebounce?.cancel();
+    final library = widget.library..removeDraft(_commitNotes);
+    if (_notesDirty) {
+      final id = widget.id;
+      final text = _notesController.text;
+      scheduleMicrotask(() => library.setTitleNotes(id, text));
+    }
     _notesFocus.removeListener(_onNotesFocus);
     _notesFocus.dispose();
     _notesController.dispose();

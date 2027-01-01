@@ -1015,6 +1015,7 @@ class MobileLibrary extends ChangeNotifier {
   }
 
   void active(bool active) {
+    if (!active) _commitDrafts();
     _active = active;
     if (active) {
       unawaited(sync());
@@ -3270,7 +3271,23 @@ class MobileLibrary extends ChangeNotifier {
     _push = Timer(const Duration(seconds: 2), () => unawaited(sync()));
   }
 
-  Future<void> flush() => _writes;
+  final Set<void Function()> _drafts = {};
+
+  /// Поле с ещё не сохранённым текстом: [commit] вызывается, когда приложение
+  /// уходит в фон или закрывается.
+  void addDraft(void Function() commit) => _drafts.add(commit);
+  void removeDraft(void Function() commit) => _drafts.remove(commit);
+
+  void _commitDrafts() {
+    for (final commit in _drafts.toList()) {
+      commit();
+    }
+  }
+
+  Future<void> flush() {
+    _commitDrafts();
+    return _writes;
+  }
 
   Future<void> _save() {
     if (!persist) {
