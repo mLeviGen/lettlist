@@ -17,7 +17,7 @@ import 'themes.dart';
 import 'ui_parts.dart';
 
 /// Версия приложения для подписей в интерфейсе (синхронизировать с pubspec.yaml).
-const String kAppVersion = '1.1.11';
+const String kAppVersion = '1.1.12';
 
 const String _repo = 'mLeviGen/lettlist';
 
